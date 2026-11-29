@@ -168,31 +168,114 @@ export function asphaltTexture() {
   return asphaltPBR().map;
 }
 
-/** Hormigón con juntas de paneles, churretes y mapas PBR. */
+/** Arena compactada de desierto con dunas suaves y grava (PBR completo). */
+export function sandPBR() {
+  return cached('sand-pbr', () => {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    ctx.fillStyle = '#a8875a';
+    ctx.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += 2) {
+      const wave = Math.sin((y / S) * Math.PI * 10) * 8;
+      ctx.fillStyle = `rgba(198,162,110,${0.12 + 0.06 * Math.sin(y * 0.08)})`;
+      ctx.fillRect(0, y, S, 2);
+      if (wave > 4) {
+        ctx.fillStyle = 'rgba(110,82,48,0.08)';
+        ctx.fillRect(0, y, S, 1);
+      }
+    }
+    addBlotches(ctx, S, 24, '135,100,62', 70, 0.22);
+    addBlotches(ctx, S, 18, '215,182,132', 55, 0.16);
+    addNoise(ctx, S, 26);
+    return {
+      map: toTexture(c, 8, 8),
+      normalMap: canvasToNormal(c, 1.8, 8, 8),
+      roughnessMap: canvasToScalar(c, 0.82, 0.98, true, 8, 8),
+    };
+  });
+}
+
+/** Asfalto oscuro húmedo para mapa nocturno/neón (PBR completo). */
+export function darkAsphaltPBR() {
+  return cached('dark-asphalt-pbr', () => {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    ctx.fillStyle = '#25272d';
+    ctx.fillRect(0, 0, S, S);
+    addBlotches(ctx, S, 35, '14,16,20', 85, 0.35);
+    addBlotches(ctx, S, 18, '62,68,82', 65, 0.15);
+    addCracks(ctx, S, 12, 'rgba(10,11,14,0.75)', 1.5);
+    addNoise(ctx, S, 26);
+    return {
+      map: toTexture(c, 8, 8),
+      normalMap: canvasToNormal(c, 2.0, 8, 8),
+      roughnessMap: canvasToScalar(c, 0.48, 0.88, true, 8, 8),
+    };
+  });
+}
+
+/** Hormigón industrial con losas y juntas de dilatación (PBR completo). */
+export function industrialFloorPBR() {
+  return cached('industrial-floor-pbr', () => {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S);
+    ctx.fillStyle = '#5a5f64';
+    ctx.fillRect(0, 0, S, S);
+    addBlotches(ctx, S, 26, '42,46,50', 75, 0.22);
+    addBlotches(ctx, S, 16, '115,120,126', 50, 0.14);
+    ctx.strokeStyle = 'rgba(25,28,32,0.65)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(2, 2, S - 4, S - 4);
+    ctx.beginPath();
+    ctx.moveTo(S / 2, 0); ctx.lineTo(S / 2, S);
+    ctx.moveTo(0, S / 2); ctx.lineTo(S, S / 2);
+    ctx.stroke();
+    addCracks(ctx, S, 6, 'rgba(30,32,36,0.45)', 1);
+    addNoise(ctx, S, 20);
+    return {
+      map: toTexture(c, 10, 10),
+      normalMap: canvasToNormal(c, 1.8, 10, 10),
+      roughnessMap: canvasToScalar(c, 0.65, 0.92, true, 10, 10),
+    };
+  });
+}
+
+/** Hormigón con juntas de paneles, desgaste suave y mapas PBR. */
 export function concretePBR(rx = 1, ry = 1) {
   return cached(`concrete-pbr-${rx}-${ry}`, () => {
     const S = 512;
     const [c, ctx] = makeCanvas(S);
-    ctx.fillStyle = '#8a857b';
+    ctx.fillStyle = '#8b867d';
     ctx.fillRect(0, 0, S, S);
-    addBlotches(ctx, S, 30, '60,55,48', 80, 0.3);
-    for (let i = 0; i < 25; i++) {
-      const x = Math.random() * S;
-      const g = ctx.createLinearGradient(0, 0, 0, S);
-      g.addColorStop(0, 'rgba(50,45,38,0.35)');
-      g.addColorStop(1, 'rgba(50,45,38,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(x, 0, rand(3, 12), rand(S * 0.3, S));
+    addBlotches(ctx, S, 24, '70,66,60', 65, 0.14);
+    addBlotches(ctx, S, 16, '155,150,140', 55, 0.12);
+    // Degradado sutil de humedad/suciedad en la base del muro
+    const baseGrad = ctx.createLinearGradient(0, S * 0.65, 0, S);
+    baseGrad.addColorStop(0, 'rgba(38,34,28,0)');
+    baseGrad.addColorStop(1, 'rgba(38,34,28,0.28)');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, S * 0.65, S, S * 0.35);
+    // Juntas de encofrado horizontales y verticales limpias
+    ctx.fillStyle = 'rgba(42,38,32,0.55)';
+    ctx.fillRect(0, 0, 3, S);
+    ctx.fillRect(S / 2, 0, 2, S);
+    ctx.fillRect(0, S / 2, S, 2);
+    ctx.fillRect(0, S - 4, S, 4);
+    // Puntos de tirantes de encofrado
+    ctx.fillStyle = 'rgba(45,40,34,0.45)';
+    for (const px of [S * 0.25, S * 0.75]) {
+      for (const py of [S * 0.25, S * 0.75]) {
+        ctx.beginPath();
+        ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
-    ctx.fillStyle = 'rgba(40,36,30,0.8)';
-    ctx.fillRect(0, 0, 4, S);
-    ctx.fillRect(0, S - 6, S, 6);
-    addCracks(ctx, S, 6, 'rgba(40,36,30,0.6)', 1);
-    addNoise(ctx, S, 30);
+    addCracks(ctx, S, 4, 'rgba(40,36,30,0.4)', 1);
+    addNoise(ctx, S, 20);
     return {
       map: toTexture(c, rx, ry),
-      normalMap: canvasToNormal(c, 2.2, rx, ry),
-      roughnessMap: canvasToScalar(c, 0.78, 0.98, true, rx, ry),
+      normalMap: canvasToNormal(c, 1.8, rx, ry),
+      roughnessMap: canvasToScalar(c, 0.78, 0.96, true, rx, ry),
     };
   });
 }
@@ -293,7 +376,7 @@ export function burlapTexture() {
   return burlapPBR().map;
 }
 
-/** Metal pintado y rayado (vehículos, barriles, armas) con PBR. */
+/** Metal pintado y rayado (vehículos, barriles, armas) con PBR limpio. */
 export function paintedMetalPBR(hex) {
   return cached(`metal-pbr-${hex}`, () => {
     const S = 256;
@@ -301,22 +384,33 @@ export function paintedMetalPBR(hex) {
     const [r, g, b] = hexToRgb(hex);
     ctx.fillStyle = `rgb(${r},${g},${b})`;
     ctx.fillRect(0, 0, S, S);
-    addBlotches(ctx, S, 15, '25,22,18', 50, 0.35);
-    addBlotches(ctx, S, 10, '110,65,30', 25, 0.35);
-    ctx.strokeStyle = 'rgba(180,170,150,0.18)';
-    for (let i = 0; i < 45; i++) {
+    // Variación tonal sutil sin manchas oscuras exageradas
+    addBlotches(ctx, S, 8, `${Math.max(0, r - 18)},${Math.max(0, g - 18)},${Math.max(0, b - 18)}`, 45, 0.16);
+    addBlotches(ctx, S, 6, `${Math.min(255, r + 20)},${Math.min(255, g + 20)},${Math.min(255, b + 16)}`, 36, 0.14);
+    // Líneas de panelado y remaches
+    ctx.strokeStyle = 'rgba(15,15,12,0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(2, 2, S - 4, S - 4);
+    ctx.beginPath();
+    ctx.moveTo(0, S / 2);
+    ctx.lineTo(S, S / 2);
+    ctx.stroke();
+    // Rayaduras metálicas finas
+    ctx.strokeStyle = 'rgba(205,200,185,0.16)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 32; i++) {
       ctx.beginPath();
       const x = Math.random() * S, y = Math.random() * S;
       ctx.moveTo(x, y);
-      ctx.lineTo(x + rand(-25, 25), y + rand(-6, 6));
+      ctx.lineTo(x + rand(-22, 22), y + rand(-3, 3));
       ctx.stroke();
     }
-    addNoise(ctx, S, 22);
+    addNoise(ctx, S, 12);
     return {
       map: toTexture(c),
-      normalMap: canvasToNormal(c, 1.8),
-      roughnessMap: canvasToScalar(c, 0.35, 0.85, true),
-      metalnessMap: canvasToScalar(c, 0.3, 0.78, false),
+      normalMap: canvasToNormal(c, 1.3),
+      roughnessMap: canvasToScalar(c, 0.45, 0.82, true),
+      metalnessMap: canvasToScalar(c, 0.15, 0.42, false),
     };
   });
 }
@@ -369,26 +463,26 @@ export function gunMetalDetailMaps() {
   });
 }
 
-/** Decal procedural de impacto de bala. */
+/** Decal procedural de impacto de bala (nítido y compacto). */
 export function bulletDecalTexture() {
   return cached('decal-bullet', () => {
     const S = 64;
     const [c, ctx] = makeCanvas(S);
     const cx = S / 2;
-    const g = ctx.createRadialGradient(cx, cx, 1, cx, cx, cx * 0.85);
-    g.addColorStop(0, 'rgba(8,7,6,0.95)');
-    g.addColorStop(0.28, 'rgba(20,18,16,0.85)');
-    g.addColorStop(0.55, 'rgba(60,54,46,0.45)');
+    const g = ctx.createRadialGradient(cx, cx, 1, cx, cx, cx * 0.58);
+    g.addColorStop(0, 'rgba(10,9,8,0.96)');
+    g.addColorStop(0.24, 'rgba(24,22,20,0.88)');
+    g.addColorStop(0.45, 'rgba(95,88,78,0.42)');
     g.addColorStop(1, 'rgba(60,54,46,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, S, S);
-    ctx.strokeStyle = 'rgba(15,13,11,0.65)';
-    ctx.lineWidth = 1.2;
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2 + Math.random() * 0.4;
+    ctx.strokeStyle = 'rgba(20,18,16,0.58)';
+    ctx.lineWidth = 1.0;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.random() * 0.4;
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * 5, cx + Math.sin(a) * 5);
-      ctx.lineTo(cx + Math.cos(a) * rand(14, 26), cx + Math.sin(a) * rand(14, 26));
+      ctx.moveTo(cx + Math.cos(a) * 3, cx + Math.sin(a) * 3);
+      ctx.lineTo(cx + Math.cos(a) * rand(8, 15), cx + Math.sin(a) * rand(8, 15));
       ctx.stroke();
     }
     const t = toTexture(c);

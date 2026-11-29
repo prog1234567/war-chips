@@ -210,6 +210,7 @@ class SlotMachine {
       g.add(this.light);
     }
 
+    this.world = world;
     this.collider = world.addCollider(cfg.x, 0, cfg.z, 1.25, 2.5, 0.95, cfg.ry);
     this.enabled = true;
 
@@ -224,6 +225,25 @@ class SlotMachine {
     this.enabled = Boolean(on);
     this.group.visible = this.enabled;
     this.collider?.setActive(this.enabled);
+  }
+
+  reattachToWorld(world) {
+    this.world = world;
+    this.collider = world.addCollider(this.cfg.x, 0, this.cfg.z, 1.25, 2.5, 0.95, this.cfg.ry);
+    this.collider.setActive(this.enabled);
+  }
+
+  /** Elimina la máquina de la escena y libera sus geometrías/materiales. */
+  dispose(scene) {
+    scene.remove(this.group);
+    this.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (!o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) m.dispose();
+    });
+    for (const tex of this.reelTex ?? []) tex.dispose();
+    this.signMat?.map?.dispose();
   }
 
   setReelSymbol(tex, key) {
@@ -416,22 +436,37 @@ export class SlotSystem {
   constructor({ scene, world, effects, ui }) {
     this.effects = effects;
     this.ui = ui;
-    this.baseMachines = CONFIG.slots.machines.map((cfg) => new SlotMachine(cfg, scene, world));
-    this.extraMachines = (CONFIG.slots.extraMachines ?? []).map((cfg) => {
-      const m = new SlotMachine(cfg, scene, world);
-      m.setEnabled(false);
-      return m;
-    });
-    this.machines = [...this.baseMachines, ...this.extraMachines];
+    this.scene = scene;
+    this.world = world;
+    this.unlockedIds = new Set();
+    this.machines = [];
+    this.baseMachines = [];
+    this.extraMachines = [];
     this.overlay = new SlotOverlay();
     this.spin = null;
     this.time = 0;
     this.forcedPrize = null; // depuración: premio de la siguiente tirada
+    this.rebuild(world);
 
     // Callbacks que conecta main.js
     this.getCoins = () => 0;
     this.onSpend = null;     // (cost) => boolean   (¿se pudo pagar?)
     this.onPrize = null;     // (id, prize, machine) => { detail }
+  }
+
+  /** Reconstruye las máquinas con los puntos de aparición del mapa activo. */
+  rebuild(world = this.world) {
+    this.world = world;
+    for (const m of this.machines) m.dispose(this.scene);
+    const cfgs = world?.currentMap?.spawns?.slots ?? CONFIG.slots.machines;
+    this.baseMachines = cfgs.filter((c) => !c.id).map((cfg) => new SlotMachine(cfg, this.scene, world));
+    this.extraMachines = cfgs.filter((c) => c.id).map((cfg) => {
+      const m = new SlotMachine(cfg, this.scene, world);
+      m.setEnabled(false);
+      return m;
+    });
+    this.machines = [...this.baseMachines, ...this.extraMachines];
+    this.setUnlockedMachines(this.unlockedIds);
   }
 
   /** true mientras se está jugando (el jugador no puede moverse ni disparar). */
@@ -453,6 +488,11 @@ export class SlotSystem {
     this.resetUses();
   }
 
+  /** Re-registra los colisionadores de las máquinas tras reconstruir el mapa. */
+  reattachToWorld(world) {
+    for (const m of this.machines) m.reattachToWorld(world);
+  }
+
   /** Depuración: recorre los premios para forzar el de la siguiente tirada. */
   cycleForcedPrize() {
     const ids = Object.keys(CONFIG.slots.prizes);
@@ -463,8 +503,9 @@ export class SlotSystem {
 
   /** Activa o desactiva las máquinas extra desbloqueadas en el Arsenal. */
   setUnlockedMachines(enabledIds) {
+    this.unlockedIds = new Set(enabledIds ?? []);
     for (const m of this.extraMachines) {
-      m.setEnabled(enabledIds?.has(m.cfg.id) ?? false);
+      m.setEnabled(this.unlockedIds.has(m.cfg.id));
     }
   }
 

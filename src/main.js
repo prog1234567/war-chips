@@ -33,6 +33,7 @@ import { SaveStore, Settings, Records } from './save.js';
 import { ProgressionSystem } from './progression.js';
 import { ChestSystem } from './chests.js';
 import { Menu } from './menu.js';
+import { getMap, nextMapId, unlockedMaps } from './maps.js';
 
 // ---------- Renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -68,6 +69,22 @@ const ssaoPass = new SSAOPass(scene, camera, window.innerWidth, window.innerHeig
 ssaoPass.kernelRadius = ssaoCfg.kernelRadius;
 ssaoPass.minDistance = ssaoCfg.minDistance;
 ssaoPass.maxDistance = ssaoCfg.maxDistance;
+const _origSsaoRender = ssaoPass.render.bind(ssaoPass);
+ssaoPass.render = (ren, writeBuffer, readBuffer, deltaTime, maskActive) => {
+  const hiddenForSsao = [];
+  scene.traverse((obj) => {
+    if (!obj.visible) return;
+    if (obj.isSprite || obj.isPoints || obj.userData.noSSAO || obj.material?.transparent) {
+      obj.visible = false;
+      hiddenForSsao.push(obj);
+    }
+  });
+  try {
+    _origSsaoRender(ren, writeBuffer, readBuffer, deltaTime, maskActive);
+  } finally {
+    for (let i = 0; i < hiddenForSsao.length; i++) hiddenForSsao[i].visible = true;
+  }
+};
 composer.addPass(ssaoPass);
 
 const bloom = CONFIG.render.bloom;
@@ -229,11 +246,90 @@ const fsm = new GameStateMachine(STATES.MENU);
 const game = {
   mode: null, modeId: null, coins: 0, coinsEarned: 0, coinsSpent: 0, coinsLost: 0, kills: 0,
   hitStop: 0, wasCrouching: false, waitingRoulette: false, pendingRouletteWave: 0,
+  mapMode: 'rotation', fixedMapId: CONFIG.maps.defaultId, startMapId: CONFIG.maps.defaultId,
+  transitioning: false, debugStats: CONFIG.debug.showStats,
 };
 const timers = []; // acciones retrasadas: { t, fn }
 const later = (t, fn) => timers.push({ t, fn });
 
 const _tmp = new THREE.Vector3();
+
+// =============================================================
+//  Mapas: selección, reconstrucción y rotación
+// =============================================================
+function unlockedMapIds() {
+  return unlockedMaps(progression.getLevelInfo().level).map((m) => m.id);
+}
+
+/** Mapa inicial según el modo elegido en el menú de mapas. */
+function selectedStartMapId() {
+  const allowed = unlockedMapIds();
+  const wanted = settings.get('mapId') ?? CONFIG.maps.defaultId;
+  const mode = settings.get('mapMode') ?? 'rotation';
+  if (mode === 'fixed' && allowed.includes(wanted)) return wanted;
+  if (allowed.includes(CONFIG.maps.defaultId)) return CONFIG.maps.defaultId;
+  return allowed[0] ?? CONFIG.maps.defaultId;
+}
+
+/**
+ * Reconstruye el mundo y recoloca los sistemas anclados al mapa.
+ * No toca salud, armas, fichas ni combo: solo geometría y posiciones.
+ */
+function applyMap(mapId, { teleport = false } = {}) {
+  const map = world.rebuild(mapId);
+  slots.rebuild(world);
+  chests.rebuild(world);
+  if (teleport) player.placeAt(world.getPlayerSpawn());
+  ui.setMapName(map.nombre);
+  return map;
+}
+
+function nextRunMapId() {
+  const allowed = unlockedMapIds();
+  if (allowed.length < 2) return null;
+  const id = nextMapId(world.currentMap.id, CONFIG.maps.rotation.order, allowed);
+  return id === world.currentMap.id ? null : id;
+}
+
+/** Tras la ruleta (o la pausa entre oleadas) decide si toca cambiar de mapa. */
+function finishIntermission(wave) {
+  if (maybeRotateMap(wave)) return;
+  waves.locked = false;
+  waves.timer = CONFIG.roulette.nextWaveCountdown;
+  input.requestLock();
+}
+
+function maybeRotateMap(wave) {
+  if (game.mapMode !== 'rotation' || !CONFIG.maps.rotation.enabled) return false;
+  const every = CONFIG.maps.rotation.everyWaves;
+  if (!every || wave <= 0 || wave % every !== 0) return false;
+  const nextId = nextRunMapId();
+  if (!nextId) return false;
+  startMapTransition(nextId);
+  return true;
+}
+
+/** Pantalla de carga + reconstrucción del mapa conservando la partida. */
+function startMapTransition(mapId) {
+  if (game.transitioning) return;
+  const map = getMap(mapId);
+  const tr = CONFIG.maps.transition;
+  game.transitioning = true;
+  waves.locked = true;
+  ui.showMapLoading(map, tr);
+  input.exitLock();
+
+  later(tr.loadDelay, () => {
+    applyMap(mapId, { teleport: true });
+    waves.timer = CONFIG.maps.rotation.nextWaveCountdown;
+    later(tr.holdTime, () => {
+      ui.hideMapLoading();
+      game.transitioning = false;
+      waves.locked = false;
+      if (fsm.is(STATES.PLAYING) && !roulette.isOpen) input.requestLock();
+    });
+  });
+}
 
 function addCoins(n) {
   game.coins += n;
@@ -280,6 +376,10 @@ weapons.onHits = (hits, dir, inst) => {
         _hitNormal.copy(dir).negate();
       }
       effects.impact(hit.point, 'world', null, _hitNormal, data.surface || 'concrete');
+      const barrel = data.explosive;
+      if (barrel && !barrel.exploded && world.detonateExplosive(barrel)) {
+        explode(barrel.pos, barrel.radius, barrel.damage, true);
+      }
       if (inst.def.splash) explode(hit.point, inst.def.splash.radius, inst.def.damage * inst.def.splash.factor * mul, false);
       continue;
     }
@@ -661,9 +761,7 @@ roulette.onTrap = (trap) => {
 roulette.onHistoryChange = (h) => ui.setRouletteHistory(h);
 roulette.onClose = () => {
   ui.setRouletteMode(false);
-  waves.locked = false;
-  waves.timer = CONFIG.roulette.nextWaveCountdown;
-  input.requestLock();
+  finishIntermission(game.pendingRouletteWave || waves.wave);
 };
 
 // =============================================================
@@ -692,12 +790,19 @@ waves.onWaveCleared = (n) => {
   music.setCombat(false);
   coins.attractAllCoins(); // todas las fichas del suelo vuelan hacia ti
   progression.recordWaveClear(n);
+  game.pendingRouletteWave = n;
+  waves.locked = true;
   if (game.mode?.roulette) {
-    waves.locked = true;
-    game.pendingRouletteWave = n;
     later(CONFIG.roulette.openDelay, () => {
       if (fsm.is(STATES.PLAYING) && waves.state === 'intermission' && waves.locked) {
         game.waitingRoulette = true;
+      }
+    });
+  } else {
+    // Sin casino: misma pausa, luego rotación de mapa o siguiente oleada.
+    later(CONFIG.roulette.openDelay, () => {
+      if (fsm.is(STATES.PLAYING) && waves.state === 'intermission' && waves.locked && !game.transitioning) {
+        finishIntermission(n);
       }
     });
   }
@@ -744,6 +849,8 @@ function cleanArena() {
   game.wasCrouching = false;
   game.waitingRoulette = false;
   game.pendingRouletteWave = 0;
+  game.transitioning = false;
+  ui.hideMapLoading();
   ui.setHealth(player.health, player.maxHealth);
   ui.setWave(0);
   ui.setCoins(0);
@@ -753,7 +860,13 @@ function startRun(modeId) {
   cleanArena();
   const mods = progression.getLoadoutModifiers();
   applyLoadoutToSystems();
-  player.reset(mods);
+
+  game.mapMode = settings.get('mapMode') ?? 'rotation';
+  game.fixedMapId = settings.get('mapId') ?? CONFIG.maps.defaultId;
+  game.startMapId = selectedStartMapId();
+  applyMap(game.startMapId, { teleport: false });
+
+  player.reset(mods, world.getPlayerSpawn());
   weapons.reset(mods.startWeapon);
   progression.beginRun();
 
@@ -806,21 +919,22 @@ function updateMenuCamera(dt) {
   }
 
   // Humo de los bidones en llamas
+  const amb = world.currentMap.ambience ?? {};
   smokeTimer += dt;
-  if (smokeTimer >= m.fireSmokeInterval) {
+  if (amb.smoke !== false && smokeTimer >= m.fireSmokeInterval) {
     smokeTimer = 0;
     for (const f of world.fires) effects.smoke(f.pos);
   }
 
   // Motas de polvo flotando frente a la cámara
-  moteAccum += dt * m.motesPerSecond;
+  moteAccum += dt * (amb.motes ?? m.motesPerSecond);
   camera.getWorldDirection(_camForward);
   while (moteAccum >= 1) {
     moteAccum -= 1;
     _motePos.copy(camera.position)
       .addScaledVector(_camForward, 3 + Math.random() * 10)
       .add(new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 14));
-    effects.mote(_motePos);
+    effects.mote(_motePos, amb.moteColor);
   }
 }
 
@@ -952,6 +1066,21 @@ function debugKeys() {
       ui.toast(`DEBUG: +${d.chipsAmount} fichas`, '#f2c14e');
     }
   }
+  if (input.consumePress(d.nextMapKey)) {
+    if (game.transitioning || slots.busy || roulette.isOpen) {
+      ui.toast('DEBUG: espera a terminar la interacción', '#ff6e61');
+    } else {
+      const id = nextMapId(world.currentMap.id, 'fixed', unlockedMapIds());
+      applyMap(id, { teleport: true });
+      waves.locked = false;
+      ui.toast(`DEBUG: ZONA → ${world.currentMap.nombre}`, '#00f0ff');
+    }
+  }
+  if (input.consumePress(d.statsKey)) {
+    game.debugStats = !game.debugStats;
+    if (!game.debugStats) ui.setDebugStats(null);
+    ui.toast(`DEBUG: contador ${game.debugStats ? 'ON' : 'OFF'}`, '#d8d4c4');
+  }
 }
 
 // =============================================================
@@ -983,8 +1112,8 @@ function updatePlaying(dt) {
     return;
   }
 
-  // Mientras juegas a la tragaperras o a la ruleta: no te mueves ni disparas
-  const busy = slots.busy || roulette.isOpen;
+  // Mientras juegas a la tragaperras, la ruleta o cambias de mapa: no te mueves ni disparas
+  const busy = slots.busy || roulette.isOpen || game.transitioning;
   player.inputEnabled = !busy;
   player.focus = slots.focusPoint;
   player.zoomFov = slots.busy ? 50 : weapons.zoomFov;
@@ -1096,22 +1225,24 @@ let fpsAccum = 0;
 let fpsFrames = 0;
 let currentFps = 60;
 let dynTimer = 0;
+let debugAccum = 0;
 
 function updateAtmosphere(dt) {
   if (fsm.is(STATES.MENU)) return; // el menú ya emite humo y motas en updateMenuCamera
+  const amb = world.currentMap.ambience ?? {};
   smokeTimer += dt;
-  if (smokeTimer >= CONFIG.menu.fireSmokeInterval) {
+  if (amb.smoke !== false && smokeTimer >= CONFIG.menu.fireSmokeInterval) {
     smokeTimer = 0;
     for (const f of world.fires) effects.smoke(f.pos);
   }
-  moteAccum += dt * (currentPreset.motesPerSecond ?? 20);
+  moteAccum += dt * (amb.motes ?? currentPreset.motesPerSecond ?? 20);
   camera.getWorldDirection(_camForward);
   while (moteAccum >= 1) {
     moteAccum -= 1;
     _motePos.copy(camera.position)
       .addScaledVector(_camForward, 3 + Math.random() * 11)
       .add(_tmp.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 14));
-    effects.mote(_motePos);
+    effects.mote(_motePos, amb.moteColor);
   }
 }
 
@@ -1148,6 +1279,19 @@ function loop() {
   }
   ui.setFps(settings.get('showFps'), currentFps);
   updateDynamicResolution(rawDt);
+
+  if (CONFIG.debug.enabled) {
+    debugAccum += rawDt;
+    if (debugAccum >= 0.5) {
+      debugAccum = 0;
+      if (game.debugStats) {
+        const info = renderer.info;
+        ui.setDebugStats(
+          `GEO ${info.memory.geometries} · TEX ${info.memory.textures} · CALLS ${info.render.calls} · TRI ${info.render.triangles}`
+        );
+      }
+    }
+  }
 
   audioKeys();
   world.update(dt);

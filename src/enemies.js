@@ -108,8 +108,19 @@ export class EnemyManager {
     return e;
   }
 
-  /** Punto sobre uno de los muros, lejos del jugador. Devuelve también la normal hacia dentro. */
-  randomEdgePosition(world, player) {
+  /** Punto de aparición del mapa activo, lejos del jugador. */
+  randomEdgePosition(world, player, boss = false) {
+    const spawns = boss
+      ? world.currentMap?.spawns?.bosses
+      : world.currentMap?.spawns?.enemies;
+    if (spawns?.length) {
+      const valid = spawns.filter((s) =>
+        Math.hypot(s.x - player.position.x, s.z - player.position.z) >= CONFIG.enemies.minSpawnDistance
+      );
+      const pool = valid.length ? valid : spawns;
+      const s = pool[Math.floor(Math.random() * pool.length)];
+      return { x: s.x, z: s.z, inX: s.inX ?? 0, inZ: s.inZ ?? 1 };
+    }
     const lim = world.half - 0.4;
     let r = null;
     for (let tries = 0; tries < 12; tries++) {
@@ -407,14 +418,17 @@ export class WaveManager {
     this.onWaveCleared?.(this.wave);
   }
 
-  /** Elige un tipo por sorteo ponderado; los pesos dependen de la oleada. */
+  /** Elige un tipo por sorteo ponderado; los pesos dependen de la oleada y del mapa. */
   pickType(wave = this.wave) {
     wave = Math.max(1, wave);
+    const mix = this.world?.currentMap?.enemyMix ?? null;
     const entries = [];
     let total = 0;
     for (const [key, c] of Object.entries(CONFIG.waves.composition)) {
       if (wave < c.fromWave) continue;
-      const weight = Math.min(c.max, c.weight + (wave - c.fromWave) * c.perWave);
+      let weight = Math.min(c.max, c.weight + (wave - c.fromWave) * c.perWave);
+      if (mix) weight *= mix[key] ?? 1;
+      if (weight <= 0) continue;
       entries.push([key, weight]);
       total += weight;
     }
@@ -423,7 +437,7 @@ export class WaveManager {
       r -= weight;
       if (r <= 0) return key;
     }
-    return entries[0][0];
+    return entries[0]?.[0] ?? 'grunt';
   }
 
   update(dt) {
@@ -437,8 +451,9 @@ export class WaveManager {
       case 'spawning':
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0 && this.enemies.count < CONFIG.waves.maxAlive) {
-          const s = this.enemies.randomEdgePosition(this.world, this.player);
-          const type = this.bossPending && this.toSpawn <= 1 ? 'boss' : this.pickType();
+          const isBoss = this.bossPending && this.toSpawn <= 1;
+          const s = this.enemies.randomEdgePosition(this.world, this.player, isBoss);
+          const type = isBoss ? 'boss' : this.pickType();
           if (type === 'boss') this.bossPending = false;
           this.enemies.spawn(type, s.x, s.z, this.wave, s.inX, s.inZ, this.activeModifiers);
           this.toSpawn--;

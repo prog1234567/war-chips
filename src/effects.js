@@ -401,7 +401,7 @@ export class Effects {
         this.debris.burst(point, this._concrete, 1, n(5), 1.5, 4, 0.4, 0.8, 0.6);
         this.sparks.burst(point, this._spark, 1, n(2), 2, 5, 0.08, 0.2, 0.3);
       }
-      if (normal) this.bulletDecals.spawn(point, normal, 0.18 + Math.random() * 0.08);
+      if (normal) this.bulletDecals.spawn(point, normal, 0.085 + Math.random() * 0.04);
     } else if (kind === 'armor') {
       this.sparks.burst(point, this._spark, 1, n(8), 3, 8, 0.1, 0.3, 0.3);
       this.debris.burst(point, this._c.set(color ?? 0x333333), 1, n(2), 1, 3, 0.3, 0.6, 0.4);
@@ -487,11 +487,11 @@ export class Effects {
     this.dust.burst(pos, this._darkDust, 0.35, 1, 0.2, 0.8, 1.2, 2, 1.5);
   }
 
-  /** Motas de polvo flotando en el aire (fondo del menú). */
-  mote(pos) {
+  /** Motas de polvo flotando en el aire (fondo del menú / ambiente del mapa). */
+  mote(pos, color = null) {
     this.dust.emit(
       pos.x, pos.y, pos.z,
-      this._dustColor, 0.28,
+      color == null ? this._dustColor : this._c.set(color), 0.28,
       (Math.random() - 0.5) * 0.35,
       0.1 + Math.random() * 0.25,
       (Math.random() - 0.5) * 0.35,

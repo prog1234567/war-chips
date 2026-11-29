@@ -19,9 +19,9 @@ export const CONFIG = {
     },
     ssao: {
       kernelSize: 16,
-      kernelRadius: 0.85,
-      minDistance: 0.001,
-      maxDistance: 0.08,
+      kernelRadius: 0.65,
+      minDistance: 0.006,
+      maxDistance: 0.14,
     },
     dof: {
       focus: 19,
@@ -83,6 +83,23 @@ export const CONFIG = {
     size: 64,                 // lado de la base (unidades ≈ metros)
     wallHeight: 4.5,
     wallThickness: 1,
+  },
+
+  // --- Mapas y rotación automática ---
+  maps: {
+    defaultId: 'outpost',     // mapa inicial si no hay selección guardada
+    rotation: {
+      enabled: true,          // la rotación se activa desde el menú de mapas
+      everyWaves: 3,          // cambia de mapa tras completar estas oleadas
+      order: 'fixed',         // 'fixed' = orden de MAPS · 'random' = sin repetir
+      nextWaveCountdown: 4,   // cuenta atrás tras el fundido del nuevo mapa
+    },
+    transition: {
+      loadDelay: 0.45,        // tiempo con la pantalla de carga antes de construir
+      holdTime: 1.15,         // tiempo mínimo visible con el nombre de la zona
+      fadeOut: 0.35,          // duración del fundido a negro (CSS)
+      fadeIn: 0.45,           // duración del fundido de vuelta (CSS)
+    },
   },
 
   // --- Jugador ---
@@ -439,6 +456,8 @@ export const CONFIG = {
       quality: 'high',        // 'low' | 'medium' | 'high' | 'ultra' (se conectará más adelante)
       showFps: false,
       lastMode: 'arcade',
+      mapMode: 'rotation',     // 'rotation' | 'fixed'
+      mapId: 'outpost',        // mapa fijo elegido en el menú de mapas
     },
     ranges: {
       sensitivity: [0.2, 3, 0.05],
@@ -453,6 +472,9 @@ export const CONFIG = {
     chipsAmount: 100,
     forcePrizeKey: 'KeyJ',    // elige el premio de la siguiente tirada (pulsa varias veces)
     clearWaveKey: 'KeyL',     // termina la oleada actual y da fichas (para probar la ruleta rápido)
+    nextMapKey: 'KeyN',       // salta al siguiente mapa al instante
+    statsKey: 'KeyP',         // muestra/oculta geometrías y texturas de renderer.info
+    showStats: true,          // arranca con el contador visible
   },
 
   // --- Enemigos (soldados) ---

@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import * as TX from './textures.js';
 import { getGlowTexture } from './effects.js';
+import { MAPS, getMap, pickRandomMap } from './maps.js';
 
 const COLORS = {
   olive: 0x56603a,
@@ -30,12 +31,22 @@ export class World {
     this.fires = [];
     this.towerLights = [];
     this.sunLight = null;
+    this.hemiLight = null;
     this.godrayGroup = null;
     this.skyMat = null;
     this.time = 0;
+    this.currentMap = MAPS[0];
+    this.explosiveBarrels = [];
+    this.lamps = [];
+    this._renderer = null;
+    this._envRT = null;
+    this._lastPreset = null;
+    // Recursos creados por el mapa actual y liberados al reconstruir.
+    this._owned = { geo: new Set(), mat: new Set(), tex: new Set() };
 
     this.root = new THREE.Group();          // todo lo visible (proyecta sombras)
     this.colliderGroup = new THREE.Group(); // cajas invisibles para el raycast
+    this.colliderGroup.visible = false;     // oculto al renderer y a SSAOPass (el Raycaster sigue impactando)
     scene.add(this.root, this.colliderGroup);
 
     this.unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -45,18 +56,78 @@ export class World {
     this.sunDir = new THREE.Vector3(-0.55, 0.3, -0.78).normalize();
 
     this.buildSky();
+    this.buildLights();
+    this.rebuild(MAPS[0].id);
+  }
+
+  /** Reconstruye la arena con el mapa indicado (o uno aleatorio si no se especifica). */
+  rebuild(mapId = null) {
+    const map = mapId ? getMap(mapId) : pickRandomMap();
+    // Liberar todo lo que creó el mapa anterior antes de vaciar el árbol.
+    if (this.currentMap?.dispose) this.currentMap.dispose(this);
+    else this.releaseOwned();
+    this.removeTowerLights();
+
+    this.root.clear();
+    this.colliderGroup.clear();
+    this.colliders.length = 0;
+    this.solidMeshes.length = 0;
+    this.fires.length = 0;
+    this.explosiveBarrels.length = 0;
+    this.lamps.length = 0;
+    this.currentMap = map;
+
+    this.sunDir.set(...map.sunDir).normalize();
+    if (this.scene.fog) {
+      this.scene.fog.color.setHex(map.fogColor);
+      this.scene.fog.density = map.fogDensity;
+    }
+
+    // Actualizar cielo y luces del mapa
+    if (this.skyMat) {
+      const s = map.sky;
+      this.skyMat.uniforms.uSunDir.value.copy(this.sunDir);
+      this.skyMat.uniforms.uTop.value.set(...s.top);
+      this.skyMat.uniforms.uMid.value.set(...s.mid);
+      this.skyMat.uniforms.uLow.value.set(...s.low);
+      this.skyMat.uniforms.uSunGlow.value.set(...s.sunGlow);
+      this.skyMat.uniforms.uCloudDark.value.set(...s.cloudDark);
+      this.skyMat.uniforms.uCloudLit.value.set(...s.cloudLit);
+      this.skyMat.uniforms.uStarIntensity.value = s.starIntensity;
+    }
+    if (this.hemiLight && this.sunLight) {
+      const L = map.lighting;
+      this.hemiLight.color.setHex(L.hemiSky);
+      this.hemiLight.groundColor.setHex(L.hemiGround);
+      this.hemiLight.intensity = L.hemiIntensity;
+      this.sunLight.color.setHex(L.sunColor);
+      this.sunLight.intensity = L.sunIntensity;
+      this.sunLight.position.copy(this.sunDir).multiplyScalar(60);
+    }
+    if (this._renderer) {
+      this.initEnvMap(this._renderer);
+    }
+
     this.buildGround();
     this.buildWalls();
     this.buildLayout();
-    this.buildLights();
     this.buildGodrays();
 
-    // Sombras en todo lo construido
     this.root.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = !o.userData.noCast;
       o.receiveShadow = true;
     });
+
+    if (this._lastPreset) {
+      this.setQuality(this._lastPreset);
+    }
+    return map;
+  }
+
+  /** Carga un mapa aleatorio distinto al actual y devuelve su definición. */
+  loadRandomMap() {
+    return this.rebuild(null);
   }
 
   // =============================================================
@@ -69,10 +140,56 @@ export class World {
     return this.matCache.get(key);
   }
 
+  /** Material básico compartido (luces, cristales, halos). */
+  basicMat(key, params) {
+    if (!this.matCache.has(key)) {
+      this.matCache.set(key, new THREE.MeshBasicMaterial({ ...params }));
+    }
+    return this.matCache.get(key);
+  }
+
+  /** Material para líneas (cables, alambradas). */
+  lineMat(key, params) {
+    if (!this.matCache.has(key)) {
+      this.matCache.set(key, new THREE.LineBasicMaterial({ ...params }));
+    }
+    return this.matCache.get(key);
+  }
+
   boxGeo(w, h, d) {
     const key = `${w}|${h}|${d}`;
     if (!this.geoCache.has(key)) this.geoCache.set(key, new THREE.BoxGeometry(w, h, d));
     return this.geoCache.get(key);
+  }
+
+  /** Geometría compartida con clave (esferas, cilindros, conos...). */
+  geo(key, factory) {
+    if (!this.geoCache.has(key)) this.geoCache.set(key, factory());
+    return this.geoCache.get(key);
+  }
+
+  /** Marca una geometría/material/textura como propiedad del mapa actual. */
+  trackGeo(geo) { this._owned.geo.add(geo); return geo; }
+  trackMat(mat) { this._owned.mat.add(mat); return mat; }
+  trackTex(tex) { this._owned.tex.add(tex); return tex; }
+
+  /** Libera geometrías, materiales y texturas creados por el mapa actual. */
+  releaseOwned() {
+    for (const g of this._owned.geo) g.dispose();
+    for (const m of this._owned.mat) m.dispose();
+    for (const t of this._owned.tex) t.dispose();
+    this._owned.geo.clear();
+    this._owned.mat.clear();
+    this._owned.tex.clear();
+  }
+
+  /** Quita del árbol de escena los focos de las torres (no cuelgan de root). */
+  removeTowerLights() {
+    for (const spot of this.towerLights) {
+      this.scene.remove(spot, spot.target);
+      spot.dispose?.();
+    }
+    this.towerLights.length = 0;
   }
 
   group(x, y, z, ry = 0) {
@@ -92,7 +209,7 @@ export class World {
   }
 
   cyl(parent, r, h, seg, mat, x, y, z) {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat);
+    const m = new THREE.Mesh(this.geo(`cyl|${r}|${h}|${seg}`, () => new THREE.CylinderGeometry(r, r, h, seg)), mat);
     m.position.set(x, y, z);
     parent.add(m);
     return m;
@@ -141,14 +258,16 @@ export class World {
 
   /** Genera un mapa de entorno procedural (cielo + sol bajo + suelo) para reflejos PBR. */
   initEnvMap(renderer) {
+    this._renderer = renderer;
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
     const geo = new THREE.SphereGeometry(20, 24, 16);
     const pos = geo.attributes.position;
     const cols = [];
-    const top = new THREE.Color(0x283552);
-    const mid = new THREE.Color(0xd28b54);
-    const low = new THREE.Color(0x3a2e23);
+    const skyCfg = this.currentMap.sky;
+    const top = new THREE.Color(skyCfg.envTop);
+    const mid = new THREE.Color(skyCfg.envMid);
+    const low = new THREE.Color(skyCfg.envLow);
     const c = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i) / 20;
@@ -162,14 +281,16 @@ export class World {
     // Disco solar en el envMap para reflejos especulares naturales
     const sunDisc = new THREE.Mesh(
       new THREE.SphereGeometry(2.6, 12, 8),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.0, 1.35, 0.85) })
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(...skyCfg.sunGlow).multiplyScalar(1.6) })
     );
     sunDisc.position.copy(this.sunDir).multiplyScalar(16);
     envScene.add(sunDisc);
 
+    if (this._envRT) this._envRT.dispose();
     const rt = pmrem.fromScene(envScene, 0.04);
+    this._envRT = rt;
     this.scene.environment = rt.texture;
-    this.scene.environmentIntensity = 0.72;
+    this.scene.environmentIntensity = skyCfg.envIntensity;
     geo.dispose();
     sunDisc.geometry.dispose();
     sunDisc.material.dispose();
@@ -177,11 +298,12 @@ export class World {
   }
 
   // =============================================================
-  //  Cielo de atardecer procedural (nubes + estrellas + sol)
+  //  Cielo procedural parametrizable por mapa (nubes + estrellas + sol)
   // =============================================================
   buildSky() {
     const R = 400;
     const geo = new THREE.SphereGeometry(R, 36, 20);
+    const s = this.currentMap.sky;
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       fog: false,
@@ -189,6 +311,13 @@ export class World {
       uniforms: {
         uTime: { value: 0 },
         uSunDir: { value: this.sunDir.clone() },
+        uTop: { value: new THREE.Vector3(...s.top) },
+        uMid: { value: new THREE.Vector3(...s.mid) },
+        uLow: { value: new THREE.Vector3(...s.low) },
+        uSunGlow: { value: new THREE.Vector3(...s.sunGlow) },
+        uCloudDark: { value: new THREE.Vector3(...s.cloudDark) },
+        uCloudLit: { value: new THREE.Vector3(...s.cloudLit) },
+        uStarIntensity: { value: s.starIntensity },
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -199,6 +328,13 @@ export class World {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform vec3 uSunDir;
+        uniform vec3 uTop;
+        uniform vec3 uMid;
+        uniform vec3 uLow;
+        uniform vec3 uSunGlow;
+        uniform vec3 uCloudDark;
+        uniform vec3 uCloudLit;
+        uniform float uStarIntensity;
         varying vec3 vDir;
 
         float hash(vec2 p) {
@@ -226,20 +362,17 @@ export class World {
         void main() {
           vec3 d = normalize(vDir);
           float y = d.y;
-          vec3 top = vec3(0.08, 0.11, 0.21);
-          vec3 mid = vec3(0.76, 0.45, 0.25);
-          vec3 low = vec3(0.28, 0.21, 0.16);
           vec3 col = y > 0.0
-            ? mix(mid, top, pow(y, 0.52))
-            : mix(mid, low, min(1.0, -y * 5.0));
+            ? mix(uMid, uTop, pow(y, 0.52))
+            : mix(uMid, uLow, min(1.0, -y * 5.0));
 
-          // Resplandor solar
+          // Resplandor solar / lunar
           float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
-          col += vec3(1.0, 0.62, 0.30) * pow(sunDot, 10.0) * 0.55;
-          col += vec3(1.4, 1.0, 0.65) * smoothstep(0.996, 0.9995, sunDot) * 1.4;
+          col += uSunGlow * pow(sunDot, 10.0) * 0.55;
+          col += (uSunGlow * 1.35) * smoothstep(0.996, 0.9995, sunDot) * 1.4;
 
           // Estrellas sutiles en el cenit
-          if (y > 0.18) {
+          if (uStarIntensity > 0.01 && y > 0.14) {
             vec2 starUv = d.xz / (y + 0.35) * 95.0;
             vec2 sid = floor(starUv);
             float h = hash(sid);
@@ -247,8 +380,8 @@ export class World {
               vec2 f = fract(starUv) - 0.5;
               float dist = length(f);
               float twinkle = 0.65 + 0.35 * sin(uTime * 2.5 + h * 120.0);
-              float star = smoothstep(0.22, 0.0, dist) * twinkle * smoothstep(0.18, 0.55, y);
-              col += vec3(0.9, 0.95, 1.0) * star * 0.9;
+              float star = smoothstep(0.22, 0.0, dist) * twinkle * smoothstep(0.14, 0.5, y);
+              col += vec3(0.9, 0.95, 1.0) * star * uStarIntensity;
             }
           }
 
@@ -257,9 +390,7 @@ export class World {
             vec2 cuv = d.xz / (y + 0.18) * 1.35 + vec2(uTime * 0.008, uTime * 0.004);
             float c = fbm(cuv);
             float cloud = smoothstep(0.46, 0.78, c) * smoothstep(0.02, 0.22, y);
-            vec3 cloudDark = vec3(0.24, 0.21, 0.26);
-            vec3 cloudLit = vec3(0.98, 0.68, 0.44);
-            vec3 cloudCol = mix(cloudDark, cloudLit, 0.35 + 0.65 * pow(sunDot, 2.0));
+            vec3 cloudCol = mix(uCloudDark, uCloudLit, 0.35 + 0.65 * pow(sunDot, 2.0));
             col = mix(col, cloudCol, cloud * 0.72);
           }
 
@@ -272,25 +403,30 @@ export class World {
   }
 
   // =============================================================
-  //  Suelo de asfalto con charcos húmedos + marcas pintadas
+  //  Suelo tematizado por mapa + marcas pintadas + charcos
   // =============================================================
   buildGround() {
     const size = CONFIG.arena.size;
-    const pbr = TX.asphaltPBR();
+    const groundKind = this.currentMap.ground;
+    const pbr = groundKind === 'sand' ? TX.sandPBR()
+      : groundKind === 'darkAsphalt' ? TX.darkAsphaltPBR()
+      : groundKind === 'industrial' ? TX.industrialFloorPBR()
+      : TX.asphaltPBR();
+
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(size, size),
-      this.mat('asphalt', {
+      this.geo(`floor|${size}`, () => new THREE.PlaneGeometry(size, size)),
+      this.mat(`ground-${groundKind}`, {
         map: pbr.map,
         normalMap: pbr.normalMap,
         normalScale: new THREE.Vector2(0.8, 0.8),
         roughnessMap: pbr.roughnessMap,
         roughness: 1.0,
-        metalness: 0.08,
+        metalness: groundKind === 'darkAsphalt' ? 0.16 : 0.06,
       })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.userData.noCast = true;
-    floor.userData.surface = 'concrete';
+    floor.userData.surface = groundKind === 'sand' ? 'sand' : 'concrete';
     this.root.add(floor);
     this.solidMeshes.push(floor);
 
@@ -306,44 +442,57 @@ export class World {
       this.root.add(m);
     };
 
-    // Helipuerto en el centro (punto de inicio del jugador)
-    const white = decal(0xd8d0b0, 0.5);
-    flat(new THREE.RingGeometry(4.2, 4.6, 48), white, 0, 0);
-    flat(new THREE.PlaneGeometry(0.5, 3.2), white, -1, 0);
-    flat(new THREE.PlaneGeometry(0.5, 3.2), white, 1, 0);
-    flat(new THREE.PlaneGeometry(2, 0.45), white, 0, 0);
+    // Marca central (helipuerto / zona de despliegue)
+    const ringColor = groundKind === 'darkAsphalt' ? 0x4df3ff : groundKind === 'sand' ? 0xc2b28a : 0xd8d0b0;
+    const white = decal(ringColor, groundKind === 'darkAsphalt' ? 0.65 : 0.5);
+    flat(this.geo('ring-deploy', () => new THREE.RingGeometry(4.2, 4.6, 48)), white, 0, 0);
+    flat(this.geo('deploy-h', () => new THREE.PlaneGeometry(0.5, 3.2)), white, -1, 0);
+    flat(this.geo('deploy-h', () => new THREE.PlaneGeometry(0.5, 3.2)), white, 1, 0);
+    flat(this.geo('deploy-w', () => new THREE.PlaneGeometry(2, 0.45)), white, 0, 0);
 
-    // Plazas de aparcamiento junto al camión
-    const yellow = decal(0xc9a43a, 0.45);
-    for (const x of [4, 8.5, 13, 17.5]) flat(new THREE.PlaneGeometry(0.2, 7), yellow, x, 25);
-    // Línea discontinua de rodadura
-    for (let z = -26; z < 20; z += 3) flat(new THREE.PlaneGeometry(0.25, 1.6), yellow, -9, z);
+    const lineColor = groundKind === 'darkAsphalt' ? 0xff4dd2 : 0xc9a43a;
+    const accentLine = decal(lineColor, 0.45);
+    if (groundKind === 'outpost' || groundKind === 'asphalt') {
+      for (const x of [4, 8.5, 13, 17.5]) flat(this.geo('line-v', () => new THREE.PlaneGeometry(0.2, 7)), accentLine, x, 25);
+      for (let z = -26; z < 20; z += 3) flat(this.geo('line-s', () => new THREE.PlaneGeometry(0.25, 1.6)), accentLine, -9, z);
+    } else if (groundKind === 'industrial') {
+      for (const x of [-18, 18]) {
+        for (let z = -24; z < 24; z += 4) flat(this.geo('line-s2', () => new THREE.PlaneGeometry(0.28, 2.2)), accentLine, x, z);
+      }
+    } else if (groundKind === 'darkAsphalt') {
+      for (let z = -26; z <= 26; z += 4) {
+        flat(this.geo('line-s3', () => new THREE.PlaneGeometry(0.22, 2.0)), accentLine, -16, z);
+        flat(this.geo('line-s3', () => new THREE.PlaneGeometry(0.22, 2.0)), accentLine, 16, z);
+      }
+    }
 
-    // Charcos húmedos individuales (no repetidos) con reflejo suave
-    const puddleMat = this.mat('puddle', {
-      color: 0x16181c,
-      alphaMap: TX.puddleAlphaTexture(),
-      roughness: 0.16,
-      metalness: 0.25,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-    });
-    const puddleGeo = new THREE.PlaneGeometry(1, 1);
-    for (const [px, pz, sx, sz, rot] of [
-      [-6.5, 5.5, 4.2, 2.8, 0.4],
-      [7.8, -6.2, 5.0, 3.4, -0.5],
-      [-15.0, -12.0, 3.8, 2.6, 1.1],
-      [14.5, 13.0, 4.5, 3.0, 0.2],
-    ]) {
-      const p = new THREE.Mesh(puddleGeo, puddleMat);
-      p.rotation.set(-Math.PI / 2, 0, rot);
-      p.scale.set(sx, sz, 1);
-      p.position.set(px, 0.014, pz);
-      p.userData.noCast = true;
-      this.root.add(p);
+    if (groundKind !== 'sand') {
+      // Charcos húmedos individuales (no repetidos) con reflejo suave
+      const puddleMat = this.mat('puddle', {
+        color: 0x16181c,
+        alphaMap: TX.puddleAlphaTexture(),
+        roughness: 0.14,
+        metalness: 0.28,
+        transparent: true,
+        opacity: groundKind === 'darkAsphalt' ? 0.82 : 0.7,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+      });
+      const puddleGeo = this.geo('puddle', () => new THREE.PlaneGeometry(1, 1));
+      for (const [px, pz, sx, sz, rot] of [
+        [-6.5, 5.5, 4.2, 2.8, 0.4],
+        [7.8, -6.2, 5.0, 3.4, -0.5],
+        [-15.0, -12.0, 3.8, 2.6, 1.1],
+        [14.5, 13.0, 4.5, 3.0, 0.2],
+      ]) {
+        const p = new THREE.Mesh(puddleGeo, puddleMat);
+        p.rotation.set(-Math.PI / 2, 0, rot);
+        p.scale.set(sx, sz, 1);
+        p.position.set(px, 0.014, pz);
+        p.userData.noCast = true;
+        this.root.add(p);
+      }
     }
   }
 
@@ -355,7 +504,8 @@ export class World {
     const half = this.half;
 
     const cpbr = TX.concretePBR(size / 4, 1);
-    const wallMat = new THREE.MeshStandardMaterial({
+    const wallMat = this.mat(`wall-${this.currentMap.wallColor}`, {
+      color: this.currentMap.wallColor,
       map: cpbr.map,
       normalMap: cpbr.normalMap,
       normalScale: new THREE.Vector2(0.7, 0.7),
@@ -379,7 +529,7 @@ export class World {
     const perSide = Math.floor(size / spacing) + 1;
     const posts = new THREE.InstancedMesh(this.boxGeo(0.06, 1, 0.06), postMat, perSide * 4);
     const dummy = new THREE.Object3D();
-    const wireMat = new THREE.LineBasicMaterial({ color: 0x24221f });
+    const wireMat = this.lineMat('wireLine', { color: 0x24221f });
     let n = 0;
     const sides = [
       { axis: 'x', fixed: -half - 0.2, inward: 1 },
@@ -411,7 +561,8 @@ export class World {
         }
       }
       for (const pts of wires) {
-        this.root.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), wireMat));
+        const geo = this.trackGeo(new THREE.BufferGeometry().setFromPoints(pts));
+        this.root.add(new THREE.Line(geo, wireMat));
       }
     }
     posts.count = n;
@@ -436,57 +587,10 @@ export class World {
   }
 
   // =============================================================
-  //  Distribución de la base
+  //  Distribución del mapa actual
   // =============================================================
   buildLayout() {
-    // Contenedores (el segundo está apilado encima del primero)
-    this.container(-23, -10, Math.PI / 2, COLORS.rust);
-    this.container(-23, -10, Math.PI / 2 + 0.04, COLORS.olive, 2.6);
-    this.container(-23, 2, Math.PI / 2, COLORS.blue);
-    this.container(22, 16, 0, COLORS.olive);
-    this.container(14, -24, 0, COLORS.rust);
-    this.container(25, -6, Math.PI / 2, COLORS.blue);
-
-    // Torres de vigilancia en esquinas opuestas
-    this.watchtower(-27.5, 27.5);
-    this.watchtower(27.5, -27.5);
-
-    // Vehículos
-    this.truck(11, 23, Math.PI / 2 + 0.08);
-    this.jeep(-14, 20, -0.5);
-
-    // Sacos terreros
-    this.sandbags(0, -11, 6, 0);
-    this.sandbags(-8, 7, 4, Math.PI / 2);
-    this.sandbags(9, 6, 5, 0.35);
-    this.sandbags(-13, -18, 5, 0.6);
-    this.sandbags(17, 0, 4, Math.PI / 2);
-    this.sandbags(-4, 22, 4, 0);
-
-    // Barreras de hormigón
-    this.jersey(-3, -20, Math.PI / 2);
-    this.jersey(0.2, -20, Math.PI / 2);
-    this.jersey(20, 7, 0);
-    this.jersey(20, 10.2, 0);
-    this.jersey(-18, -2, 0.3);
-
-    // Erizos checos
-    for (const [x, z] of [[-8, -25], [-4, -27], [6, -17], [26, 8], [-26, 15]]) this.hedgehog(x, z);
-
-    // Bidones (uno de ellos ardiendo)
-    for (const [x, z, c] of [
-      [-27, 6, COLORS.rust], [-26.2, 6.8, COLORS.olive], [-27.3, 7.5, COLORS.blue],
-      [26, 24, COLORS.rust], [25.2, 25, COLORS.olive], [5, -27, COLORS.blue], [-17, 25, COLORS.rust],
-    ]) this.barrel(x, z, c);
-    this.fireBarrel(-1, 14);
-    this.fireBarrel(24, -16);
-
-    // Cajas de munición
-    this.crate(12, 0, -4, 1.0, 0.1);
-    this.crate(13.1, 0, -4, 1.0, -0.05);
-    this.crate(12.5, 1.0, -4, 0.9, 0.3);
-    this.crate(-10, 0, -6, 1.1, 0.4);
-    this.crate(-19, 0, 24, 1.0, 0);
+    this.currentMap.build(this, COLORS);
   }
 
   // =============================================================
@@ -588,10 +692,11 @@ export class World {
   /** Bidón con fuego: luz cálida parpadeante (no es neón, es ambiente). */
   fireBarrel(x, z) {
     const g = this.barrel(x, z, COLORS.rust);
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    const spriteMat = this.trackMat(new THREE.SpriteMaterial({
       map: getGlowTexture(), color: 0xff8a3a, blending: THREE.AdditiveBlending,
       depthWrite: false, transparent: true,
     }));
+    const sprite = new THREE.Sprite(spriteMat);
     sprite.position.set(0, 1.15, 0);
     sprite.scale.setScalar(1.1);
     g.add(sprite);
@@ -647,8 +752,8 @@ export class World {
     const lamp = this.box(g, 0.36, 0.3, 0.4, metal, 0.9, H + 1.3, 1.35);
     lamp.rotation.x = 0.35;
     const lens = new THREE.Mesh(
-      new THREE.CircleGeometry(0.14, 16),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.2, 2), toneMapped: false })
+      this.geo('tower-lens', () => new THREE.CircleGeometry(0.14, 16)),
+      this.basicMat('towerLens', { color: new THREE.Color(2.2, 2.2, 2), toneMapped: false })
     );
     lens.position.set(0, 0, 0.21);
     lens.userData.noCast = true;
@@ -683,35 +788,81 @@ export class World {
       map: tpbr.map, normalMap: tpbr.normalMap, roughnessMap: tpbr.roughnessMap, metalnessMap: tpbr.metalnessMap,
       metalness: 1.0, roughness: 1.0,
     });
-    const dark = this.mat('vehicle-dark', { color: 0x262622, metalness: 0.5, roughness: 0.6 });
-    const glass = this.mat('glass', { color: COLORS.glass, metalness: 0.8, roughness: 0.1 });
-    const rubber = this.mat('rubber', { color: COLORS.rubber, roughness: 0.95 });
+    const dark = this.mat('vehicle-dark', { color: 0x2b2d28, metalness: 0.45, roughness: 0.58 });
+    const steelRim = this.mat('vehicle-rim', { color: 0x5d6254, metalness: 0.65, roughness: 0.42 });
+    const glass = this.mat('glass', { color: 0x1c252b, metalness: 0.75, roughness: 0.14 });
+    const rubber = this.mat('rubber', { color: 0x252522, roughness: 0.88, metalness: 0.05 });
+    const headlight = this.mat('headlight', { color: 0xfff0c8, emissive: 0xffd27a, emissiveIntensity: 0.5, roughness: 0.2 });
+    const taillight = this.mat('taillight', { color: 0x8a1818, emissive: 0x660a0a, emissiveIntensity: 0.4, roughness: 0.3 });
     const bpbr = TX.burlapPBR();
-    const canvas = this.mat('canvas', { map: bpbr.map, normalMap: bpbr.normalMap, color: 0x6b6d47, roughness: 0.95, side: THREE.DoubleSide });
+    const canvas = this.mat('canvas', { map: bpbr.map, normalMap: bpbr.normalMap, color: 0x73764f, roughness: 0.92, side: THREE.DoubleSide });
 
-    this.box(g, 2.2, 0.4, 6.8, dark, 0, 0.85, 0);           // chasis
-    this.box(g, 2.3, 1.5, 1.9, body, 0, 1.8, 1.7);          // cabina
-    this.box(g, 2.1, 0.8, 1.0, body, 0, 1.45, 3.0);         // capó
-    this.box(g, 2.0, 0.6, 0.05, glass, 0, 2.15, 2.66);      // parabrisas
-    this.box(g, 1.6, 0.6, 0.05, dark, 0, 1.4, 3.52);        // rejilla
-    this.box(g, 2.3, 0.15, 4.2, body, 0, 1.15, -1.3);       // caja
-    for (const sx of [-1.11, 1.11]) this.box(g, 0.08, 0.6, 4.2, body, sx, 1.5, -1.3);
-    this.box(g, 2.3, 0.6, 0.08, body, 0, 1.5, -3.4);
-    // Lona: medio tubo a lo largo del camión
-    const cover = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 4.2, 16, 1, true, -Math.PI / 2, Math.PI), canvas);
+    // Chasis y parachoques
+    this.box(g, 2.15, 0.36, 6.9, dark, 0, 0.82, 0);
+    this.box(g, 2.38, 0.26, 0.28, dark, 0, 0.84, 3.55);   // parachoques delantero
+    this.box(g, 2.32, 0.22, 0.22, dark, 0, 0.82, -3.5);   // parachoques trasero
+    // Depósitos de combustible laterales + tubo de escape
+    this.cyl(g, 0.24, 1.05, 12, dark, -1.06, 0.74, 0.45).rotation.x = Math.PI / 2;
+    this.cyl(g, 0.06, 1.9, 8, dark, 1.16, 1.85, 0.65);
+
+    // Cabina, techo y capó con relieve
+    this.box(g, 2.28, 1.48, 1.9, body, 0, 1.76, 1.72);
+    this.box(g, 2.32, 0.12, 1.96, body, 0, 2.54, 1.72);   // visera/techo cabina
+    this.box(g, 2.08, 0.78, 1.08, body, 0, 1.42, 3.04);   // capó
+    this.box(g, 2.02, 0.58, 0.06, glass, 0, 2.12, 2.68);  // parabrisas
+    this.box(g, 0.05, 0.54, 0.95, glass, -1.14, 2.1, 1.9); // ventanillas laterales
+    this.box(g, 0.05, 0.54, 0.95, glass, 1.14, 2.1, 1.9);
+    // Retrovisores y manillas
+    for (const sx of [-1.24, 1.24]) {
+      this.box(g, 0.06, 0.28, 0.14, dark, sx, 2.06, 2.45);
+      this.box(g, 0.14, 0.04, 0.04, dark, sx * 0.95, 2.06, 2.45);
+      this.box(g, 0.04, 0.06, 0.18, dark, sx * 0.94, 1.56, 1.65);
+    }
+    // Rejilla frontal y faros
+    this.box(g, 1.5, 0.56, 0.07, dark, 0, 1.38, 3.58);
+    for (const fx of [-0.88, 0.88]) {
+      this.box(g, 0.22, 0.16, 0.08, headlight, fx, 1.24, 3.58);
+      this.box(g, 0.22, 0.14, 0.08, taillight, fx, 0.96, -3.52);
+    }
+    // Guardabarros delanteros
+    for (const sx of [-1.08, 1.08]) {
+      this.box(g, 0.38, 0.12, 1.15, body, sx, 1.12, 2.4);
+    }
+
+    // Caja trasera con tablones laterales y lona con costillas
+    this.box(g, 2.34, 0.16, 4.25, body, 0, 1.14, -1.32);
+    for (const sx of [-1.13, 1.13]) this.box(g, 0.09, 0.66, 4.25, body, sx, 1.52, -1.32);
+    this.box(g, 2.34, 0.66, 0.09, body, 0, 1.52, -3.42);
+    const cover = new THREE.Mesh(new THREE.CylinderGeometry(1.14, 1.14, 4.22, 16, 1, true, -Math.PI / 2, Math.PI), canvas);
     cover.rotation.x = Math.PI / 2;
-    cover.position.set(0, 1.8, -1.3);
+    cover.position.set(0, 1.84, -1.32);
     g.add(cover);
-    // Ruedas
-    const wheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.35, 16).rotateZ(Math.PI / 2);
+    // Arcos de refuerzo sobre la lona
+    for (const rz of [0.65, -0.35, -1.35, -2.35, -3.3]) {
+      const rib = new THREE.Mesh(new THREE.CylinderGeometry(1.16, 1.16, 0.08, 16, 1, true, -Math.PI / 2, Math.PI), dark);
+      rib.rotation.x = Math.PI / 2;
+      rib.position.set(0, 1.84, rz);
+      g.add(rib);
+    }
+
+    // Ruedas con llanta metálica y buje central
+    const wheelGeo = this.geo('truck-wheel', () => new THREE.CylinderGeometry(0.5, 0.5, 0.36, 18).rotateZ(Math.PI / 2));
+    const rimGeo = this.geo('truck-rim', () => new THREE.CylinderGeometry(0.28, 0.28, 0.39, 14).rotateZ(Math.PI / 2));
+    const hubGeo = this.geo('truck-hub', () => new THREE.CylinderGeometry(0.11, 0.11, 0.42, 10).rotateZ(Math.PI / 2));
     for (const wz of [2.4, -0.8, -2.5]) {
       for (const sx of [-1.05, 1.05]) {
         const w = new THREE.Mesh(wheelGeo, rubber);
         w.position.set(sx, 0.5, wz);
         g.add(w);
+        const r = new THREE.Mesh(rimGeo, steelRim);
+        r.position.set(sx, 0.5, wz);
+        g.add(r);
+        const h = new THREE.Mesh(hubGeo, dark);
+        h.position.set(sx, 0.5, wz);
+        g.add(h);
       }
     }
-    this.addCollider(x, 0, z, 2.4, 3, 7, ry, 'metal');
+    this.addCollider(x, 0, z, 2.45, 2.95, 7.1, ry, 'metal');
   }
 
   jeep(x, z, ry) {
@@ -722,11 +873,13 @@ export class World {
       map: jpbr.map, normalMap: jpbr.normalMap, roughnessMap: jpbr.roughnessMap, metalnessMap: jpbr.metalnessMap,
       metalness: 1.0, roughness: 1.0,
     });
-    const dark = this.mat('vehicle-dark', { color: 0x262622, metalness: 0.5, roughness: 0.6 });
-    const glass = this.mat('glass', { color: COLORS.glass, metalness: 0.8, roughness: 0.1 });
-    const rubber = this.mat('rubber', { color: COLORS.rubber, roughness: 0.95 });
+    const dark = this.mat('vehicle-dark', { color: 0x2b2d28, metalness: 0.45, roughness: 0.58 });
+    const steelRim = this.mat('vehicle-rim', { color: 0x5d6254, metalness: 0.65, roughness: 0.42 });
+    const glass = this.mat('glass', { color: 0x1c252b, metalness: 0.75, roughness: 0.14 });
+    const rubber = this.mat('rubber', { color: 0x252522, roughness: 0.88, metalness: 0.05 });
 
     this.box(g, 1.8, 0.7, 3.6, body, 0, 0.85, 0);
+    this.box(g, 1.84, 0.18, 0.2, dark, 0, 0.58, 1.85);
     this.box(g, 1.7, 0.25, 1.2, body, 0, 1.3, 1.1);
     this.box(g, 1.7, 0.6, 0.05, glass, 0, 1.55, 0.45);
     for (const sx of [-0.45, 0.45]) this.box(g, 0.5, 0.5, 0.5, dark, sx, 1.3, -0.4);
@@ -734,12 +887,16 @@ export class World {
     this.beam(g, new THREE.Vector3(-0.85, 1.2, -0.9), new THREE.Vector3(-0.85, 2.0, -0.9), 0.07, dark);
     this.beam(g, new THREE.Vector3(0.85, 1.2, -0.9), new THREE.Vector3(0.85, 2.0, -0.9), 0.07, dark);
     this.beam(g, new THREE.Vector3(-0.85, 2.0, -0.9), new THREE.Vector3(0.85, 2.0, -0.9), 0.07, dark);
-    const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.3, 16).rotateZ(Math.PI / 2);
+    const wheelGeo = this.geo('jeep-wheel', () => new THREE.CylinderGeometry(0.42, 0.42, 0.3, 16).rotateZ(Math.PI / 2));
+    const rimGeo = this.geo('jeep-rim', () => new THREE.CylinderGeometry(0.24, 0.24, 0.33, 12).rotateZ(Math.PI / 2));
     for (const wz of [1.15, -1.15]) {
       for (const sx of [-0.92, 0.92]) {
         const w = new THREE.Mesh(wheelGeo, rubber);
         w.position.set(sx, 0.42, wz);
         g.add(w);
+        const r = new THREE.Mesh(rimGeo, steelRim);
+        r.position.set(sx, 0.42, wz);
+        g.add(r);
       }
     }
     const spare = new THREE.Mesh(wheelGeo, rubber);
@@ -750,10 +907,11 @@ export class World {
 
     // Fuego y humo en el capó del jeep averiado
     const hoodWorld = new THREE.Vector3(0, 1.48, 1.15).applyAxisAngle(new THREE.Vector3(0, 1, 0), ry).add(new THREE.Vector3(x, 0, z));
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    const spriteMat = this.trackMat(new THREE.SpriteMaterial({
       map: getGlowTexture(), color: 0xff7a28, blending: THREE.AdditiveBlending,
       depthWrite: false, transparent: true,
     }));
+    const sprite = new THREE.Sprite(spriteMat);
     sprite.position.set(0, 1.55, 1.15);
     sprite.scale.setScalar(0.9);
     sprite.userData.noCast = true;
@@ -764,6 +922,244 @@ export class World {
     this.fires.push({ sprite, light, seed: Math.random() * 10, pos: hoodWorld, baseScale: 0.9, baseIntensity: 4 });
   }
 
+  // =============================================================
+  //  Props temáticos (ruinas, desierto, industria)
+  // =============================================================
+  /** Edificio derrumbado con plantas irregulares, ventanas y hierros. */
+  ruinedBuilding(x, z, ry, w = 10, h = 8, d = 6) {
+    const g = this.group(x, 0, z, ry);
+    const cpbr = TX.concretePBR();
+    const concrete = this.mat('ruin-concrete', {
+      map: cpbr.map, normalMap: cpbr.normalMap, roughnessMap: cpbr.roughnessMap, roughness: 1.0, color: 0x8d857c,
+    });
+    const dark = this.mat('ruin-dark', { color: 0x1c1a18, roughness: 0.95 });
+    const rebar = this.mat('rebar', { color: 0x5a3a28, metalness: 0.6, roughness: 0.7 });
+    const floors = 3;
+    const fh = h / floors;
+
+    for (let i = 0; i < floors; i++) {
+      const y = i * fh;
+      const shrink = i * 0.55;
+      // Losa de planta (a veces falta una esquina)
+      this.box(g, w - shrink, 0.22, d - shrink * 0.6, concrete, 0, y + 0.11, 0);
+      // Muros parciales: nunca completos, con huecos de ventanas
+      const segs = 3;
+      for (let s = 0; s < segs; s++) {
+        if (Math.random() < 0.25) continue;
+        const sw = (w - shrink) / segs;
+        const sx = -(w - shrink) / 2 + sw * (s + 0.5);
+        this.box(g, sw - 0.35, fh * 0.9, 0.34, concrete, sx, y + fh * 0.45, -(d - shrink * 0.6) / 2 + 0.17);
+        if (Math.random() < 0.6) {
+          this.box(g, sw - 0.35, fh * 0.9, 0.34, concrete, sx, y + fh * 0.45, (d - shrink * 0.6) / 2 - 0.17);
+        }
+      }
+      // Huecos oscuros tipo ventana en la fachada
+      for (let k = -1; k <= 1; k++) {
+        if (Math.random() < 0.35) continue;
+        this.box(g, 1.1, fh * 0.42, 0.06, dark, k * (w / 3.4), y + fh * 0.55, -(d - shrink * 0.6) / 2 - 0.02);
+      }
+      // Vigas caídas
+      if (i > 0) {
+        const beam = this.box(g, w * 0.7, 0.18, 0.18, rebar, 0.4, y + fh * 0.7, 0.5);
+        beam.rotation.z = 0.35 + Math.random() * 0.3;
+      }
+    }
+
+    // Hierros retorcidos en la azotea
+    for (let i = 0; i < 7; i++) {
+      const r = this.box(g, 0.06, 1.2 + Math.random() * 1.4, 0.06, rebar,
+        (Math.random() - 0.5) * w * 0.7, h + 0.5, (Math.random() - 0.5) * d * 0.5);
+      r.rotation.z = (Math.random() - 0.5) * 1.1;
+      r.rotation.x = (Math.random() - 0.5) * 0.8;
+    }
+
+    this.addCollider(x, 0, z, w, h, d, ry, 'concrete');
+  }
+
+  /** Montón de escombros y bloques de hormigón. */
+  rubblePile(x, z, scale = 1) {
+    const g = this.group(x, 0, z, Math.random() * Math.PI);
+    const cpbr = TX.concretePBR();
+    const concrete = this.mat('rubble-concrete', {
+      map: cpbr.map, normalMap: cpbr.normalMap, roughnessMap: cpbr.roughnessMap, roughness: 1.0, color: 0x8a8278,
+    });
+    const brick = this.mat('rubble-brick', { color: 0x6e4032, roughness: 0.95 });
+    for (let i = 0; i < 12; i++) {
+      const s = (0.3 + Math.random() * 0.75) * scale;
+      const m = this.box(g, s, s * 0.55, s * (0.7 + Math.random() * 0.6),
+        Math.random() < 0.7 ? concrete : brick,
+        (Math.random() - 0.5) * 3.2 * scale,
+        s * 0.25 + Math.random() * 0.35 * scale,
+        (Math.random() - 0.5) * 3.0 * scale);
+      m.rotation.set(Math.random() * 0.7, Math.random() * Math.PI, Math.random() * 0.7);
+    }
+    this.addCollider(x, 0, z, 2.2 * scale, 0.75 * scale, 2.0 * scale, 0, 'concrete');
+  }
+
+  /** Bidón rojo explosivo: al recibir un disparo detona y daña en área. */
+  explosiveBarrel(x, z) {
+    const g = this.barrel(x, z, 0xb52a1a);
+    const band = this.mat('explosive-band', { color: 0xffc400, roughness: 0.6, metalness: 0.2 });
+    this.cyl(g, 0.31, 0.1, 14, band, 0, 0.52, 0);
+    this.cyl(g, 0.31, 0.1, 14, band, 0, 0.28, 0);
+    // Triángulo de peligro simple (dos barras cruzadas)
+    const warn = this.mat('explosive-warn', { color: 0x1a1410, roughness: 0.8 });
+    const a = this.box(g, 0.04, 0.24, 0.02, warn, -0.07, 0.68, 0.301);
+    a.rotation.z = 0.6;
+    const b = this.box(g, 0.04, 0.24, 0.02, warn, 0.07, 0.68, 0.301);
+    b.rotation.z = -0.6;
+
+    const mesh = this.solidMeshes[this.solidMeshes.length - 1];
+    const collider = this.colliders[this.colliders.length - 1];
+    const rec = {
+      x, z, pos: new THREE.Vector3(x, 0.8, z), radius: 4.6, damage: 150,
+      mesh, collider, group: g, exploded: false,
+    };
+    if (mesh) mesh.userData.explosive = rec;
+    this.explosiveBarrels.push(rec);
+    return rec;
+  }
+
+  /** Detona un bidón: oculta la malla y desactiva su colisión. */
+  detonateExplosive(rec) {
+    if (!rec || rec.exploded) return false;
+    rec.exploded = true;
+    rec.group.visible = false;
+    if (rec.collider) rec.collider.active = false;
+    const i = this.solidMeshes.indexOf(rec.mesh);
+    if (i >= 0) this.solidMeshes.splice(i, 1);
+    return true;
+  }
+
+  /** Duna de arena (media esfera aplastada, sin colisión). */
+  dune(x, z, rx = 10, rz = 8, h = 1.3) {
+    const geo = this.geo('dune', () => new THREE.SphereGeometry(1, 22, 10, 0, Math.PI * 2, 0, Math.PI / 2));
+    const pbr = TX.sandPBR();
+    const mat = this.mat('dune-sand', {
+      map: pbr.map, normalMap: pbr.normalMap, roughnessMap: pbr.roughnessMap, roughness: 1.0,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, -0.12, z);
+    m.scale.set(rx, h, rz);
+    m.rotation.y = Math.random() * Math.PI;
+    m.receiveShadow = true;
+    m.userData.noCast = true;
+    this.root.add(m);
+  }
+
+  /** Tienda de campaña tipo A. */
+  tent(x, z, ry, color = 0x6b6446) {
+    const g = this.group(x, 0, z, ry);
+    const bpbr = TX.burlapPBR();
+    const canvas = this.mat(`tent-${color}`, {
+      map: bpbr.map, normalMap: bpbr.normalMap, color, roughness: 0.94, side: THREE.DoubleSide,
+    });
+    const pole = this.mat('tent-pole', { color: 0x4a3a26, roughness: 0.8 });
+    const W = 3.4, D = 4.4, H = 1.9;
+    const left = this.box(g, W * 0.62, 0.06, D, canvas, -W * 0.24, H * 0.5, 0);
+    left.rotation.z = 0.62;
+    const right = this.box(g, W * 0.62, 0.06, D, canvas, W * 0.24, H * 0.5, 0);
+    right.rotation.z = -0.62;
+    this.box(g, W, H, 0.08, canvas, 0, H * 0.5, -D / 2);
+    for (const sx of [-W / 2, W / 2]) {
+      this.box(g, 0.08, H, 0.08, pole, sx, H / 2, -D / 2);
+      this.box(g, 0.08, H, 0.08, pole, sx, H / 2, D / 2);
+    }
+    this.box(g, 0.08, 0.08, D, pole, 0, H, 0);
+    this.addCollider(x, 0, z, W, H, D, ry, 'concrete');
+  }
+
+  /** Grupo de rocas del cañón. */
+  rockCluster(x, z, scale = 1) {
+    const g = this.group(x, 0, z, Math.random() * Math.PI);
+    const rock = this.mat('rock', { color: 0x6d6254, roughness: 0.96, metalness: 0.02 });
+    const geos = [
+      this.geo('rock-a', () => new THREE.DodecahedronGeometry(1, 0)),
+      this.geo('rock-b', () => new THREE.IcosahedronGeometry(1, 0)),
+    ];
+    for (let i = 0; i < 4; i++) {
+      const s = (0.6 + Math.random() * 0.9) * scale;
+      const m = new THREE.Mesh(geos[i % geos.length], rock);
+      m.position.set((Math.random() - 0.5) * 2.6 * scale, s * 0.55, (Math.random() - 0.5) * 2.2 * scale);
+      m.scale.set(s, s * (0.7 + Math.random() * 0.5), s);
+      m.rotation.set(Math.random(), Math.random() * Math.PI, Math.random());
+      m.castShadow = m.receiveShadow = true;
+      g.add(m);
+    }
+    this.addCollider(x, 0, z, 2.6 * scale, 1.8 * scale, 2.4 * scale, 0, 'concrete');
+  }
+
+  /** Farola (o luz de emergencia) con halo y parpadeo suave. */
+  streetLamp(x, z, color = 0xffb43a, height = 4.6) {
+    const g = this.group(x, 0, z, Math.random() * Math.PI);
+    const metal = this.mat('lamp-metal', { color: 0x2f3236, metalness: 0.7, roughness: 0.4 });
+    this.cyl(g, 0.09, height, 8, metal, 0, height / 2, 0);
+    this.box(g, 0.7, 0.08, 0.08, metal, 0.32, height - 0.12, 0);
+    const head = this.box(g, 0.42, 0.16, 0.26, metal, 0.64, height - 0.2, 0);
+    head.rotation.z = 0.18;
+    const lens = this.box(g, 0.3, 0.04, 0.18,
+      this.basicMat(`lamp-lens-${color}`, { color: new THREE.Color(color).multiplyScalar(2.4), toneMapped: false }),
+      0.64, height - 0.29, 0);
+    lens.userData.noCast = true;
+    const spriteMat = this.trackMat(new THREE.SpriteMaterial({
+      map: getGlowTexture(), color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55,
+    }));
+    const halo = new THREE.Sprite(spriteMat);
+    halo.position.set(0.64, height - 0.3, 0);
+    halo.scale.setScalar(1.7);
+    halo.userData.noCast = true;
+    g.add(halo);
+    const light = new THREE.PointLight(color, 7, 15, 1.6);
+    light.position.set(0.64, height - 0.35, 0);
+    g.add(light);
+    this.lamps.push({ light, base: 7, seed: Math.random() * 10, halo, baseScale: 1.7 });
+    this.addCollider(x, 0, z, 0.3, height, 0.3, 0, 'metal');
+  }
+
+  /** Pórtico industrial de acero. */
+  gantryArch(x, z, ry = 0) {
+    const g = this.group(x, 0, z, ry);
+    const pbr = TX.paintedMetalPBR(0x5a6068);
+    const metal = this.mat('gantry-metal', {
+      map: pbr.map, normalMap: pbr.normalMap, roughnessMap: pbr.roughnessMap, metalnessMap: pbr.metalnessMap,
+      metalness: 1.0, roughness: 1.0,
+    });
+    const H = 4.8, W = 5.6;
+    for (const sx of [-W / 2, W / 2]) {
+      this.box(g, 0.36, H, 0.36, metal, sx, H / 2, 0);
+      this.box(g, 0.9, 0.18, 0.9, metal, sx, 0.09, 0);
+    }
+    this.box(g, W + 0.8, 0.36, 0.42, metal, 0, H - 0.18, 0);
+    this.beam(g, new THREE.Vector3(-W / 2, 0.6, 0), new THREE.Vector3(W / 2, H - 0.6, 0), 0.12, metal);
+    this.beam(g, new THREE.Vector3(W / 2, 0.6, 0), new THREE.Vector3(-W / 2, H - 0.6, 0), 0.12, metal);
+    g.updateMatrixWorld(true);
+    for (const sx of [-W / 2, W / 2]) {
+      const p = g.localToWorld(new THREE.Vector3(sx, 0, 0));
+      this.addCollider(p.x, 0, p.z, 0.42, H, 0.42, ry, 'metal');
+    }
+  }
+
+  /** Tubería industrial elevada con soportes. */
+  pipeRun(x, z, ry, length = 10, height = 2.7, color = 0x7a5a3a) {
+    const g = this.group(x, 0, z, ry);
+    const pbr = TX.paintedMetalPBR(color);
+    const mat = this.mat(`pipe-${color}`, {
+      map: pbr.map, normalMap: pbr.normalMap, roughnessMap: pbr.roughnessMap, metalnessMap: pbr.metalnessMap,
+      metalness: 1.0, roughness: 1.0,
+    });
+    const flange = this.mat('pipe-flange', { color: 0x2a2c2e, metalness: 0.8, roughness: 0.4 });
+    const pipe = this.cyl(g, 0.26, length, 14, mat, 0, height, 0);
+    pipe.rotation.z = Math.PI / 2;
+    for (const lx of [-length * 0.3, 0, length * 0.3]) {
+      const f = this.cyl(g, 0.31, 0.12, 14, flange, lx, height, 0);
+      f.rotation.z = Math.PI / 2;
+    }
+    for (const lx of [-length * 0.38, length * 0.38]) {
+      this.box(g, 0.12, height, 0.12, mat, lx, height / 2, 0);
+      this.box(g, 0.7, 0.1, 0.12, mat, lx, height - 0.06, 0);
+    }
+    this.addCollider(x, 0, z, length, 0.55, 0.7, ry, 'metal');
+  }
   // =============================================================
   //  Iluminación de atardecer
   // =============================================================
@@ -818,6 +1214,22 @@ export class World {
       f.light.intensity = (f.baseIntensity ?? 6) * k;
       f.sprite.scale.setScalar((f.baseScale ?? 1.1) * k);
     }
+    for (const l of this.lamps) {
+      const t = this.time * 3 + l.seed;
+      const k = 0.82 + Math.sin(t) * 0.12 + Math.sin(t * 2.3) * 0.06;
+      l.light.intensity = l.base * k;
+      l.halo.scale.setScalar(l.baseScale * (0.9 + k * 0.12));
+    }
+  }
+
+  // =============================================================
+  //  Puntos de aparición del mapa activo
+  // =============================================================
+  get spawns() { return this.currentMap.spawns ?? {}; }
+
+  getPlayerSpawn() {
+    const p = this.spawns.player ?? { x: 0, z: 0, yaw: 0 };
+    return { x: p.x ?? 0, z: p.z ?? 0, yaw: p.yaw ?? 0 };
   }
 
   // =============================================================

@@ -30,11 +30,11 @@ export class Player {
     this.reset();
   }
 
-  reset(mods = {}) {
+  reset(mods = {}, spawn = null) {
     const cfg = CONFIG.player;
-    this.position.set(0, 0, 0);
+    this.position.set(spawn?.x ?? 0, 0, spawn?.z ?? 0);
     this.velocity.set(0, 0, 0);
-    this.yaw = 0;
+    this.yaw = spawn?.yaw ?? 0;
     this.pitch = 0;
     this.roll = 0;
     this.recoilPitch = 0;
@@ -69,6 +69,21 @@ export class Player {
 
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
+    this.updateCamera();
+  }
+
+  /** Teletransporta al jugador a un punto de aparición sin tocar salud, armas ni fichas. */
+  placeAt(spawn) {
+    if (!spawn) return;
+    this.position.set(spawn.x ?? 0, 0, spawn.z ?? 0);
+    this.velocity.set(0, 0, 0);
+    this.yaw = spawn.yaw ?? 0;
+    this.pitch = 0;
+    this.roll = 0;
+    this.recoilPitch = 0;
+    this.onGround = true;
+    this.dashT = 0;
+    this.sliding = false;
     this.updateCamera();
   }
 

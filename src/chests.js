@@ -212,18 +212,18 @@ class SupplyCrate {
     this.beamMesh = new THREE.Mesh(beamGeo, this.beamMat);
     this.beamGroup.add(this.beamMesh);
 
-    // Baliza sutil para localizar cofres caídos desde lejos
+    // Baliza sutil para localizar cofres sin halo excesivo
     this.beaconMat = new THREE.SpriteMaterial({
       map: getGlowTexture(),
       color: displayColor,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       transparent: true,
-      opacity: isPaid ? 0.42 : 0.65,
+      opacity: isPaid ? 0.2 : 0.34,
     });
     this.halo = new THREE.Sprite(this.beaconMat);
-    this.halo.position.set(0, H + 0.35, 0);
-    this.halo.scale.set(1.9 * scale, 1.9 * scale, 1);
+    this.halo.position.set(0, H + 0.16, 0);
+    this.halo.scale.set(0.95 * scale, 0.72 * scale, 1);
     this.group.add(this.halo);
 
     if (!isPaid) {
@@ -241,13 +241,37 @@ class SupplyCrate {
       this.group.add(this.pillar);
     }
 
+    this._boxDims = { x, z, w: W + 0.1, h: H + lidH + 0.1, d: D + 0.1, ry };
     if (isPaid && world) {
-      world.addCollider(x, 0, z, W + 0.1, H + lidH + 0.1, D + 0.1, ry, 'metal');
+      this.registerCollider(world);
     }
 
     this.group.updateMatrixWorld(true);
     this.worldPos = new THREE.Vector3(x, y, z);
     this.topPos = new THREE.Vector3(x, y + H + 0.2, z);
+  }
+
+  registerCollider(world) {
+    if (!this.isPaid || !world) return;
+    const { x, z, w, h, d, ry } = this._boxDims;
+    world.addCollider(x, 0, z, w, h, d, ry, 'metal');
+  }
+
+  /** Quita el cofre de la escena y libera sus recursos. */
+  dispose(scene) {
+    scene.remove(this.group);
+    const shared = new Set(Object.values(SHARED));
+    this.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (!o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) if (!shared.has(m)) m.dispose();
+    });
+    this.beamMesh?.geometry?.dispose();
+    this.beamMat?.dispose();
+    this.beaconMat?.dispose();
+    this.pillar?.geometry?.dispose();
+    this.pillar?.material?.dispose();
   }
 
   setRarityColor(rarityKey) {
@@ -281,7 +305,7 @@ class SupplyCrate {
     this.color.setHex(0xffb43a);
     this.trimMat.color.copy(this.color).multiplyScalar(2.0);
     this.beaconMat.color.copy(this.color);
-    this.beaconMat.opacity = 0.42;
+    this.beaconMat.opacity = 0.2;
   }
 }
 
@@ -298,16 +322,25 @@ export class ChestSystem {
     this.effects = effects;
     this.overlay = new ChestCardOverlay();
 
-    this.paidChests = CONFIG.chests.paidChests.map((cfg) =>
-      new SupplyCrate({ isPaid: true, paidCfg: cfg, rarity: 'rare', x: cfg.x, y: 0, z: cfg.z, ry: cfg.ry }, scene, world)
-    );
+    this.paidChests = [];
     this.droppedChests = [];
     this.time = 0;
+    this.rebuild(world);
 
     // Callbacks hacia main.js
     this.getCoins = () => 0;
     this.onSpend = null;  // (cost) => boolean
     this.onReward = null; // (rewardCfg, rarityKey, chest) => string (texto detalle)
+  }
+
+  /** Reconstruye los cofres de pago en los puntos del mapa activo. */
+  rebuild(world = this.world) {
+    this.world = world;
+    for (const c of this.paidChests) c.dispose(this.scene);
+    const cfgs = world?.currentMap?.spawns?.chests ?? CONFIG.chests.paidChests;
+    this.paidChests = cfgs.map((cfg) =>
+      new SupplyCrate({ isPaid: true, paidCfg: cfg, rarity: 'rare', x: cfg.x, y: 0, z: cfg.z, ry: cfg.ry }, this.scene, world)
+    );
   }
 
   /** Llamado al inicio de cada oleada: rearma los cofres de pago. */
@@ -321,6 +354,11 @@ export class ChestSystem {
     this.droppedChests.length = 0;
     this.resetPaidUses();
     this.overlay.hide();
+  }
+
+  /** Re-registra los colisionadores de cofres de pago tras reconstruir el mapa. */
+  reattachToWorld(world) {
+    for (const c of this.paidChests) c.registerCollider(world);
   }
 
   /** Decide si un enemigo muerto suelta un cofre militar y lo instancia. */
@@ -439,10 +477,10 @@ export class ChestSystem {
       if (c.state === 'idle') {
         const pulse = 0.85 + Math.sin(this.time * 4 + c.seed) * 0.2;
         if (c.isPaid && c.usesLeft <= 0) {
-          c.beaconMat.opacity = 0.1;
+          c.beaconMat.opacity = 0.06;
           c.trimMat.color.setHex(0x333333);
         } else {
-          c.beaconMat.opacity = (c.isPaid ? 0.38 : 0.58) * pulse;
+          c.beaconMat.opacity = (c.isPaid ? 0.2 : 0.34) * pulse;
           if (!c.isPaid) {
             c.age += dt;
             // Parpadea en los últimos 6 segundos antes de expirar
