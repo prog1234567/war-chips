@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { getGlowTexture } from './effects.js';
-import { buildWeaponModel } from './weaponModels.js';
+import { buildWeaponModel, applyWeaponSkin } from './weaponModels.js';
 
 export class WeaponSystem {
   constructor(camera, scene) {
@@ -117,8 +117,13 @@ export class WeaponSystem {
   /** FOV de apuntado (solo armas con zoom). */
   get zoomFov() { return this.aiming ? this.current.def.zoomFov : null; }
 
-  reset() {
-    this.inventory = [this.make(CONFIG.weapons.startWeapon)];
+  setSkin(skinId) {
+    applyWeaponSkin(skinId);
+  }
+
+  reset(startWeapon = CONFIG.weapons.startWeapon) {
+    const startId = CONFIG.weapons.types[startWeapon] ? startWeapon : CONFIG.weapons.startWeapon;
+    this.inventory = [this.make(startId)];
     this.index = 0;
     this.cooldown = 0;
     this.recoil = 0;

@@ -1,42 +1,46 @@
 // =============================================================
-//  Menu: gestión de pantallas (menú principal, selección de modo,
-//  opciones, créditos, pausa y game over) con transiciones suaves
-//  y sonidos de interfaz.
+//  Menu: gestión de pantallas (menú principal, Arsenal, selección
+//  de modo, opciones con borrado seguro, créditos, pausa y game over)
+//  con transiciones suaves y sonidos de interfaz.
 // =============================================================
 
 import { CONFIG } from './config.js';
 import { listModes, isPlayable } from './modes.js';
 import { initAudio, sfx } from './audio.js';
+import { levelFromTotalXp } from './progression.js';
 
 const $ = (id) => document.getElementById(id);
 
-const QUALITY_LABELS = {
-  low: 'BAJA',
-  medium: 'MEDIA',
-  high: 'ALTA',
-  ultra: 'ULTRA',
-};
-
 export class Menu {
   /**
-   * @param {{ settings: import('./storage.js').Settings, records: import('./storage.js').Records }} deps
+   * @param {{
+   *   settings: import('./save.js').Settings,
+   *   records: import('./save.js').Records,
+   *   progression: import('./progression.js').ProgressionSystem
+   * }} deps
    */
-  constructor({ settings, records }) {
+  constructor({ settings, records, progression }) {
     this.settings = settings;
     this.records = records;
-    this.current = null;       // 'main' | 'modes' | 'options' | 'credits' | 'pause' | 'gameover' | null
+    this.progression = progression;
+    this.current = null;
     this.optionsReturn = 'main';
+    this.arsenalTab = 'gear';
+    this._goAnimId = null;
+
     this.selectedMode = settings.get('lastMode') || CONFIG.modes.defaultMode;
     if (!isPlayable(this.selectedMode)) this.selectedMode = CONFIG.modes.defaultMode;
 
     // Callbacks hacia main.js
-    this.onPlay = null;        // (modeId) => void
-    this.onResume = null;      // () => void
-    this.onRetry = null;       // () => void
-    this.onQuitToMenu = null;  // () => void
+    this.onPlay = null;         // (modeId) => void
+    this.onResume = null;       // () => void
+    this.onRetry = null;        // () => void
+    this.onQuitToMenu = null;   // () => void
+    this.onWipeProgress = null; // () => void
 
     this.screens = {
       main: $('screen-main'),
+      arsenal: $('screen-arsenal'),
       modes: $('screen-modes'),
       options: $('screen-options'),
       credits: $('screen-credits'),
@@ -46,11 +50,16 @@ export class Menu {
 
     this.bindEvents();
     this.syncOptionsUI();
+    this.syncMainProfile();
   }
 
   /** Muestra una pantalla con fundido suave, o `null` para ocultar todas. */
   show(name) {
     if (this.current === name) return;
+    if (this._goAnimId && name !== 'gameover') {
+      cancelAnimationFrame(this._goAnimId);
+      this._goAnimId = null;
+    }
     this.current = name;
     for (const [key, el] of Object.entries(this.screens)) {
       if (!el) continue;
@@ -58,6 +67,8 @@ export class Menu {
       el.classList.toggle('active', active);
       el.setAttribute('aria-hidden', active ? 'false' : 'true');
     }
+    if (name === 'main') this.syncMainProfile();
+    if (name === 'arsenal') this.renderArsenal();
     if (name === 'modes') this.renderModes();
     if (name === 'options') this.syncOptionsUI();
   }
@@ -68,15 +79,14 @@ export class Menu {
 
   // ---------- Eventos de botones ----------
   bindEvents() {
-    // Sonido hover global en botones y tarjetas interactivas
     document.addEventListener('mouseover', (e) => {
-      const btn = e.target.closest('.m-btn, .mode-card, .opt-seg button');
+      const btn = e.target.closest('.m-btn, .mode-card, .opt-seg button, .a-tab, .arsenal-card.interactive');
       if (!btn || btn === this._lastHover) return;
       this._lastHover = btn;
       sfx.uiHover();
     });
     document.addEventListener('mouseout', (e) => {
-      const btn = e.target.closest('.m-btn, .mode-card, .opt-seg button');
+      const btn = e.target.closest('.m-btn, .mode-card, .opt-seg button, .a-tab, .arsenal-card.interactive');
       if (btn && btn === this._lastHover) this._lastHover = null;
     });
 
@@ -92,20 +102,59 @@ export class Menu {
 
     // Menú principal
     onClick('btn-play', () => this.onPlay?.(this.selectedMode));
+    onClick('btn-arsenal', () => this.show('arsenal'));
     onClick('btn-modes', () => this.show('modes'));
     onClick('btn-options', () => { this.optionsReturn = 'main'; this.show('options'); });
     onClick('btn-credits', () => this.show('credits'));
 
+    // Arsenal
+    onClick('btn-arsenal-back', () => this.show('main'), true);
+    const tabsEl = $('arsenal-tabs');
+    if (tabsEl) {
+      tabsEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('.a-tab');
+        if (!btn) return;
+        initAudio();
+        sfx.uiClick();
+        this.arsenalTab = btn.dataset.tab;
+        this.renderArsenal();
+      });
+    }
+
     // Selección de modo
     onClick('btn-modes-back', () => this.show('main'), true);
 
-    // Opciones
+    // Opciones + confirmación de borrado de progreso
     onClick('btn-options-back', () => this.show(this.optionsReturn), true);
     onClick('btn-options-reset', () => {
       for (const [k, v] of Object.entries(CONFIG.settings.defaults)) {
         this.settings.set(k, v);
       }
       this.syncOptionsUI();
+    });
+
+    const wipeModal = $('modal-confirm-wipe');
+    onClick('btn-wipe-progress', () => {
+      if (wipeModal) {
+        wipeModal.classList.remove('hidden');
+        wipeModal.setAttribute('aria-hidden', 'false');
+      }
+    });
+    onClick('btn-wipe-cancel', () => {
+      if (wipeModal) {
+        wipeModal.classList.add('hidden');
+        wipeModal.setAttribute('aria-hidden', 'true');
+      }
+    }, true);
+    onClick('btn-wipe-confirm', () => {
+      if (wipeModal) {
+        wipeModal.classList.add('hidden');
+        wipeModal.setAttribute('aria-hidden', 'true');
+      }
+      this.onWipeProgress?.();
+      this.syncMainProfile();
+      if (this.current === 'arsenal') this.renderArsenal();
+      if (this.current === 'modes') this.renderModes();
     });
 
     // Créditos
@@ -120,7 +169,7 @@ export class Menu {
     onClick('btn-retry', () => this.onRetry?.());
     onClick('btn-gameover-menu', () => this.onQuitToMenu?.(), true);
 
-    // Controles de opciones (sliders, calidad, FPS)
+    // Sliders y switches de opciones
     this.bindSlider('opt-master', 'masterVolume', (v) => `${Math.round(v * 100)}%`);
     this.bindSlider('opt-music', 'musicVolume', (v) => `${Math.round(v * 100)}%`);
     this.bindSlider('opt-sfx', 'sfxVolume', (v) => `${Math.round(v * 100)}%`);
@@ -189,6 +238,263 @@ export class Menu {
     }
   }
 
+  // ---------- Perfil en menú principal ----------
+  syncMainProfile() {
+    if (!this.progression) return;
+    const info = this.progression.getLevelInfo();
+    const rank = this.progression.getRank(info.level);
+    const daily = this.progression.getDailyMissions();
+    const done = daily.filter((m) => m.state.completed).length;
+
+    const rEl = $('mp-rank');
+    const lEl = $('mp-level');
+    const fEl = $('mp-xp-fill');
+    const tEl = $('mp-xp-text');
+    const dEl = $('mp-daily-badge');
+    if (rEl) rEl.textContent = rank;
+    if (lEl) lEl.textContent = `NIVEL ${info.level}`;
+    if (fEl) fEl.style.width = `${Math.round(info.progress * 100)}%`;
+    if (tEl) tEl.textContent = `${info.xpIntoLevel} / ${info.xpForNext} XP`;
+    if (dEl) dEl.textContent = `MISIONES: ${done}/${daily.length}`;
+  }
+
+  // ---------- Arsenal ----------
+  renderArsenal() {
+    const prog = this.progression;
+    if (!prog) return;
+    const info = prog.getLevelInfo();
+    const rank = prog.getRank(info.level);
+    const stats = prog.stats;
+
+    $('ar-rank').textContent = rank;
+    $('ar-level').textContent = `NIVEL ${info.level}`;
+    $('ar-xp-fill').style.width = `${Math.round(info.progress * 100)}%`;
+    $('ar-xp-text').textContent = `${info.xpIntoLevel} / ${info.xpForNext} XP`;
+    $('ar-stats-line').textContent = `${stats.totalKills} bajas · Oleada ${stats.bestWave} · ${stats.chestsOpened} cofres`;
+
+    for (const btn of $('arsenal-tabs').querySelectorAll('.a-tab')) {
+      btn.classList.toggle('active', btn.dataset.tab === this.arsenalTab);
+    }
+
+    const content = $('arsenal-content');
+    content.innerHTML = '';
+
+    if (this.arsenalTab === 'gear') {
+      this._renderGearTab(content);
+    } else if (this.arsenalTab === 'upgrades') {
+      this._renderUpgradesTab(content);
+    } else if (this.arsenalTab === 'missions') {
+      this._renderMissionsTab(content);
+    } else {
+      this._renderAchievementsTab(content);
+    }
+  }
+
+  _renderGearTab(root) {
+    const prog = this.progression;
+    const unlocks = CONFIG.progression.unlocks;
+    const weapons = unlocks.filter((u) => u.category === 'startWeapon');
+    const skins = unlocks.filter((u) => u.category === 'skin');
+
+    const wSec = document.createElement('div');
+    wSec.className = 'arsenal-section';
+    wSec.innerHTML = '<div class="ar-sec-title">ARMAS INICIALES</div><div class="arsenal-grid"></div>';
+    const wGrid = wSec.querySelector('.arsenal-grid');
+
+    for (const item of weapons) {
+      const unlocked = prog.isUnlocked(item.id);
+      const equipped = prog.equipped.startWeapon === item.weaponId;
+      const wDef = CONFIG.weapons.types[item.weaponId];
+      const statsTxt = wDef
+        ? `Daño ${wDef.damage}${wDef.pellets > 1 ? `×${wDef.pellets}` : ''} · Cadencia ${wDef.fireRate}/s · Carg. ${wDef.magazine}`
+        : '';
+
+      const card = document.createElement('div');
+      card.className = `arsenal-card ${unlocked ? 'interactive' : 'locked'} ${equipped ? 'equipped' : ''}`;
+      card.innerHTML = `
+        <div class="ac-head">
+          <span class="ac-icon">${item.icon}</span>
+          <div>
+            <div class="ac-lvl">NIVEL ${item.level}</div>
+            <div class="ac-name">${item.name}</div>
+          </div>
+        </div>
+        <div class="ac-desc">${item.desc}</div>
+        ${statsTxt ? `<div class="ac-meta">${statsTxt}</div>` : ''}
+        <div class="ac-foot">
+          <span class="ac-status">${!unlocked ? `BLOQUEADO (NV. ${item.level})` : equipped ? '★ EQUIPADA' : 'EQUIPAR'}</span>
+        </div>
+      `;
+      if (unlocked) {
+        card.addEventListener('click', () => {
+          initAudio();
+          sfx.uiClick();
+          prog.equipStartWeapon(item.weaponId);
+          this.renderArsenal();
+        });
+      } else {
+        card.addEventListener('click', () => { initAudio(); sfx.denied(); });
+      }
+      wGrid.appendChild(card);
+    }
+    root.appendChild(wSec);
+
+    const sSec = document.createElement('div');
+    sSec.className = 'arsenal-section';
+    sSec.innerHTML = '<div class="ar-sec-title">APARIENCIAS DE ARMA</div><div class="arsenal-grid"></div>';
+    const sGrid = sSec.querySelector('.arsenal-grid');
+
+    for (const item of skins) {
+      const unlocked = prog.isUnlocked(item.id);
+      const equipped = prog.equipped.weaponSkin === item.skinId;
+      const pal = CONFIG.progression.skins[item.skinId];
+      const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
+      const swatches = pal
+        ? `<div class="skin-swatches">
+             <i style="background:${hex(pal.metal)}"></i>
+             <i style="background:${hex(pal.polymer)}"></i>
+             <i style="background:${hex(pal.tan)}"></i>
+             ${pal.accent ? `<i class="glow" style="background:${hex(pal.accent)}"></i>` : ''}
+           </div>`
+        : '';
+
+      const card = document.createElement('div');
+      card.className = `arsenal-card ${unlocked ? 'interactive' : 'locked'} ${equipped ? 'equipped' : ''}`;
+      card.innerHTML = `
+        <div class="ac-head">
+          <span class="ac-icon">${item.icon}</span>
+          <div>
+            <div class="ac-lvl">NIVEL ${item.level}</div>
+            <div class="ac-name">${item.name}</div>
+          </div>
+        </div>
+        ${swatches}
+        <div class="ac-desc">${item.desc}</div>
+        <div class="ac-foot">
+          <span class="ac-status">${!unlocked ? `BLOQUEADO (NV. ${item.level})` : equipped ? '★ EQUIPADA' : 'EQUIPAR'}</span>
+        </div>
+      `;
+      if (unlocked) {
+        card.addEventListener('click', () => {
+          initAudio();
+          sfx.uiClick();
+          prog.equipSkin(item.skinId);
+          this.renderArsenal();
+        });
+      } else {
+        card.addEventListener('click', () => { initAudio(); sfx.denied(); });
+      }
+      sGrid.appendChild(card);
+    }
+    root.appendChild(sSec);
+  }
+
+  _renderUpgradesTab(root) {
+    const prog = this.progression;
+    const unlocks = CONFIG.progression.unlocks;
+    const perks = unlocks.filter((u) => u.category === 'perk');
+    const casino = unlocks.filter((u) => u.category === 'casino');
+
+    const renderGroup = (title, items, activeList, toggleFn) => {
+      const sec = document.createElement('div');
+      sec.className = 'arsenal-section';
+      sec.innerHTML = `<div class="ar-sec-title">${title}</div><div class="arsenal-grid"></div>`;
+      const grid = sec.querySelector('.arsenal-grid');
+      for (const item of items) {
+        const unlocked = prog.isUnlocked(item.id);
+        const active = unlocked && activeList.includes(item.id);
+        const card = document.createElement('div');
+        card.className = `arsenal-card ${unlocked ? 'interactive' : 'locked'} ${active ? 'equipped' : ''}`;
+        card.innerHTML = `
+          <div class="ac-head">
+            <span class="ac-icon">${item.icon}</span>
+            <div>
+              <div class="ac-lvl">NIVEL ${item.level}</div>
+              <div class="ac-name">${item.name}</div>
+            </div>
+          </div>
+          <div class="ac-desc">${item.desc}</div>
+          <div class="ac-foot">
+            <span class="ac-status">${!unlocked ? `BLOQUEADO (NV. ${item.level})` : active ? '★ ACTIVA (clic para desactivar)' : 'INACTIVA (clic para activar)'}</span>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          initAudio();
+          if (!unlocked) { sfx.denied(); return; }
+          sfx.uiClick();
+          toggleFn(item.id);
+          this.renderArsenal();
+        });
+        grid.appendChild(card);
+      }
+      root.appendChild(sec);
+    };
+
+    renderGroup('MEJORAS PERMANENTES', perks, prog.equipped.perks, (id) => prog.togglePerk(id));
+    renderGroup('TRAGAPERRAS Y RULETA', casino, prog.equipped.casino, (id) => prog.toggleCasino(id));
+  }
+
+  _renderMissionsTab(root) {
+    const missions = this.progression.getDailyMissions();
+    const sec = document.createElement('div');
+    sec.className = 'arsenal-section';
+    sec.innerHTML = '<div class="ar-sec-title">MISIONES DIARIAS (ROTACIÓN DIARIA)</div><div class="missions-list"></div>';
+    const list = sec.querySelector('.missions-list');
+
+    for (const { cfg, state } of missions) {
+      const pct = Math.min(100, Math.round((state.progress / cfg.target) * 100));
+      const row = document.createElement('div');
+      row.className = `mission-row ${state.completed ? 'completed' : ''}`;
+      row.innerHTML = `
+        <div class="ms-main">
+          <div class="ms-title">${cfg.title}</div>
+          <div class="ms-desc">${cfg.desc}</div>
+          <div class="ms-bar"><div class="ms-bar-fill" style="width:${pct}%"></div></div>
+        </div>
+        <div class="ms-right">
+          <div class="ms-progress">${state.progress} / ${cfg.target}</div>
+          <div class="ms-rewards">
+            ${cfg.rewardXp ? `<span>+${cfg.rewardXp} XP</span>` : ''}
+            ${cfg.rewardChips ? `<span class="chip-r">+${cfg.rewardChips} FICHAS</span>` : ''}
+          </div>
+          <div class="ms-badge">${state.completed ? '✓ COMPLETADA' : 'EN CURSO'}</div>
+        </div>
+      `;
+      list.appendChild(row);
+    }
+    root.appendChild(sec);
+  }
+
+  _renderAchievementsTab(root) {
+    const items = this.progression.getAchievements();
+    const unlockedCount = items.filter((a) => a.unlocked).length;
+    const sec = document.createElement('div');
+    sec.className = 'arsenal-section';
+    sec.innerHTML = `<div class="ar-sec-title">LOGROS (${unlockedCount} / ${items.length})</div><div class="arsenal-grid"></div>`;
+    const grid = sec.querySelector('.arsenal-grid');
+
+    for (const { cfg, unlocked, current } of items) {
+      const card = document.createElement('div');
+      card.className = `arsenal-card ${unlocked ? 'equipped' : 'locked'}`;
+      card.innerHTML = `
+        <div class="ac-head">
+          <span class="ac-icon">${cfg.icon}</span>
+          <div>
+            <div class="ac-lvl">+${cfg.xp} XP</div>
+            <div class="ac-name">${cfg.name}</div>
+          </div>
+        </div>
+        <div class="ac-desc">${cfg.desc}</div>
+        <div class="ac-meta">${current} / ${cfg.target}</div>
+        <div class="ac-foot">
+          <span class="ac-status">${unlocked ? '★ DESBLOQUEADO' : 'BLOQUEADO'}</span>
+        </div>
+      `;
+      grid.appendChild(card);
+    }
+    root.appendChild(sec);
+  }
+
   // ---------- Tarjetas de modos ----------
   renderModes() {
     const grid = $('modes-grid');
@@ -247,15 +553,99 @@ export class Menu {
     }
   }
 
-  // ---------- Game Over ----------
-  showGameOver(result, { newBest = false } = {}) {
+  // ---------- Game Over con resumen y animación de XP / nivel ----------
+  showGameOver(result, { newBest = false, progressionSummary = null } = {}) {
     $('go-score').textContent = result?.score ?? 0;
     $('go-wave').textContent = result?.wave ?? 0;
     $('go-kills').textContent = result?.kills ?? 0;
-    $('go-coins').textContent = result?.coins ?? 0;
     $('go-combo').textContent = result?.bestCombo ?? 0;
+    $('go-coins-won').textContent = `+${result?.coins ?? 0}`;
+    $('go-coins-lost').textContent = result?.coinsLost ? `-${result.coinsLost}` : '0';
+
     const badge = $('go-new-best');
     if (badge) badge.classList.toggle('hidden', !newBest);
+
     this.show('gameover');
+    this.animateGameOverXp(progressionSummary);
+  }
+
+  animateGameOverXp(summary) {
+    if (this._goAnimId) {
+      cancelAnimationFrame(this._goAnimId);
+      this._goAnimId = null;
+    }
+    const panel = $('go-xp-panel');
+    if (!panel || !summary) return;
+
+    const { startTotalXp, endTotalXp, xpEarned, breakdown, newUnlocks } = summary;
+    const lvlBadge = $('go-level');
+    const rankEl = $('go-rank');
+    const gainEl = $('go-xp-gain');
+    const barEl = $('go-xp-bar');
+    const progEl = $('go-xp-progress');
+    const breakEl = $('go-xp-breakdown');
+    const lvlUpEl = $('go-lvl-up');
+    const unlocksEl = $('go-unlocks');
+
+    lvlUpEl.classList.add('hidden');
+
+    const parts = [];
+    if (breakdown.kills) parts.push(`Bajas +${breakdown.kills}`);
+    if (breakdown.waves) parts.push(`Oleadas +${breakdown.waves}`);
+    if (breakdown.chests) parts.push(`Cofres +${breakdown.chests}`);
+    if (breakdown.prizes) parts.push(`Premios +${breakdown.prizes}`);
+    if (breakdown.missions) parts.push(`Misiones +${breakdown.missions}`);
+    if (breakdown.achievements) parts.push(`Logros +${breakdown.achievements}`);
+    breakEl.textContent = parts.join(' · ');
+
+    if (newUnlocks?.length) {
+      unlocksEl.classList.remove('hidden');
+      unlocksEl.innerHTML = `<div class="go-unlock-title">★ NUEVOS DESBLOQUEOS DEL ARSENAL</div>
+        <div class="go-unlock-list">${newUnlocks.map((u) => `<span>${u.icon} ${u.name}</span>`).join('')}</div>`;
+    } else {
+      unlocksEl.classList.add('hidden');
+      unlocksEl.innerHTML = '';
+    }
+
+    const startInfo = levelFromTotalXp(startTotalXp);
+    let shownLevel = startInfo.level;
+    rankEl.textContent = this.progression.getRank(shownLevel);
+    lvlBadge.textContent = `NIVEL ${shownLevel}`;
+    gainEl.textContent = '+0 XP';
+    barEl.style.width = `${(startInfo.progress * 100).toFixed(2)}%`;
+    progEl.textContent = `${startInfo.xpIntoLevel} / ${startInfo.xpForNext} XP`;
+
+    const dur = Math.min(2400, Math.max(700, xpEarned * 6));
+    const t0 = performance.now();
+    const tick = (now) => {
+      const u = Math.min(1, (now - t0) / dur);
+      const eased = 1 - Math.pow(1 - u, 3);
+      const curXp = Math.round(startTotalXp + (endTotalXp - startTotalXp) * eased);
+      const curGain = Math.round(xpEarned * eased);
+      const info = levelFromTotalXp(curXp);
+
+      gainEl.textContent = `+${curGain} XP`;
+      barEl.style.width = `${(info.progress * 100).toFixed(2)}%`;
+      progEl.textContent = `${info.xpIntoLevel} / ${info.xpForNext} XP`;
+
+      if (info.level > shownLevel) {
+        shownLevel = info.level;
+        lvlBadge.textContent = `NIVEL ${shownLevel}`;
+        rankEl.textContent = this.progression.getRank(shownLevel);
+        lvlUpEl.classList.remove('hidden');
+        sfx.levelUp();
+        lvlBadge.animate(
+          [{ transform: 'scale(1.5)', color: '#ffd23a' }, { transform: 'scale(1)', color: '' }],
+          { duration: 420, easing: 'cubic-bezier(.2,1.6,.4,1)' }
+        );
+      }
+
+      if (u < 1 && this.current === 'gameover') {
+        this._goAnimId = requestAnimationFrame(tick);
+      } else {
+        this._goAnimId = null;
+      }
+    };
+    this._goAnimId = requestAnimationFrame(tick);
   }
 }

@@ -210,13 +210,20 @@ class SlotMachine {
       g.add(this.light);
     }
 
-    world.addCollider(cfg.x, 0, cfg.z, 1.25, 2.5, 0.95, cfg.ry);
+    this.collider = world.addCollider(cfg.x, 0, cfg.z, 1.25, 2.5, 0.95, cfg.ry);
+    this.enabled = true;
 
     g.updateMatrixWorld(true);
     this.front = g.localToWorld(new THREE.Vector3(0, 0, 1.0));       // donde se pone el jugador
     this.focusPoint = g.localToWorld(new THREE.Vector3(0, 1.62, 0.25)); // pantalla
     this.trayPoint = g.localToWorld(new THREE.Vector3(0, 0.6, 0.6));    // sale el premio
     this.signPoint = g.localToWorld(new THREE.Vector3(0, 2.3, 0.2));
+  }
+
+  setEnabled(on) {
+    this.enabled = Boolean(on);
+    this.group.visible = this.enabled;
+    this.collider?.setActive(this.enabled);
   }
 
   setReelSymbol(tex, key) {
@@ -409,7 +416,13 @@ export class SlotSystem {
   constructor({ scene, world, effects, ui }) {
     this.effects = effects;
     this.ui = ui;
-    this.machines = CONFIG.slots.machines.map((cfg) => new SlotMachine(cfg, scene, world));
+    this.baseMachines = CONFIG.slots.machines.map((cfg) => new SlotMachine(cfg, scene, world));
+    this.extraMachines = (CONFIG.slots.extraMachines ?? []).map((cfg) => {
+      const m = new SlotMachine(cfg, scene, world);
+      m.setEnabled(false);
+      return m;
+    });
+    this.machines = [...this.baseMachines, ...this.extraMachines];
     this.overlay = new SlotOverlay();
     this.spin = null;
     this.time = 0;
@@ -448,18 +461,56 @@ export class SlotSystem {
     return this.forcedPrize;
   }
 
+  /** Activa o desactiva las máquinas extra desbloqueadas en el Arsenal. */
+  setUnlockedMachines(enabledIds) {
+    for (const m of this.extraMachines) {
+      m.setEnabled(enabledIds?.has(m.cfg.id) ?? false);
+    }
+  }
+
   nearestMachine(player) {
     let best = null, bestD = CONFIG.slots.interactRange;
     for (const m of this.machines) {
+      if (!m.enabled) continue;
       const d = Math.hypot(player.position.x - m.front.x, player.position.z - m.front.z);
       if (d < bestD) { best = m; bestD = d; }
     }
     return best;
   }
 
-  update(dt, player, input) {
+  /** Devuelve el aviso y datos de interacción si hay una máquina cerca. */
+  nearestInteractable(player) {
+    if (this.spin) return null;
+    const m = this.nearestMachine(player);
+    if (!m) return null;
+    const dist = Math.hypot(player.position.x - m.front.x, player.position.z - m.front.z);
+    const cost = m.cfg.cost;
+    let text, bad = false, canPlay = false;
+    if (m.jammed) { text = `${m.cfg.name} — ATASCADA hasta la próxima oleada`; bad = true; }
+    else if (m.usesLeft <= 0) { text = `${m.cfg.name} — sin tiradas en esta oleada`; bad = true; }
+    else {
+      const enough = this.getCoins() >= cost;
+      text = `[E] Jugar ${m.cfg.name} · coste: ${cost} fichas · tiradas ${m.usesLeft}/${m.cfg.usesPerWave}`;
+      if (!enough) { text += ' · FICHAS INSUFICIENTES'; bad = true; }
+      canPlay = enough;
+    }
+    return { machine: m, dist, text, bad, canPlay };
+  }
+
+  interact(info) {
+    if (info.canPlay && this.onSpend?.(info.machine.cfg.cost)) {
+      this.start(info.machine);
+      return true;
+    }
+    sfx.denied();
+    this.ui.shakePrompt();
+    return false;
+  }
+
+  update(dt, player, input, { managePrompt = true } = {}) {
     this.time += dt;
     for (const m of this.machines) {
+      if (!m.enabled) continue;
       m.update(dt, this.time);
       // Máquina atascada: echa humo
       if (m.jammed) {
@@ -481,24 +532,15 @@ export class SlotSystem {
       return;
     }
 
+    if (!managePrompt) return;
+
     // --- Proximidad y aviso "[E] Jugar" ---
-    const m = this.nearestMachine(player);
-    if (!m) { this.ui.showPrompt(null); return; }
-    const cost = m.cfg.cost;
-    let text, bad = false, canPlay = false;
-    if (m.jammed) { text = `${m.cfg.name} — ATASCADA hasta la próxima oleada`; bad = true; }
-    else if (m.usesLeft <= 0) { text = `${m.cfg.name} — sin tiradas en esta oleada`; bad = true; }
-    else {
-      const enough = this.getCoins() >= cost;
-      text = `[E] Jugar ${m.cfg.name} · coste: ${cost} fichas · tiradas ${m.usesLeft}/${m.cfg.usesPerWave}`;
-      if (!enough) { text += ' · FICHAS INSUFICIENTES'; bad = true; }
-      canPlay = enough;
-    }
-    this.ui.showPrompt(text, bad);
+    const info = this.nearestInteractable(player);
+    if (!info) { this.ui.showPrompt(null); return; }
+    this.ui.showPrompt(info.text, info.bad);
 
     if (input.consumePress('KeyE')) {
-      if (canPlay && this.onSpend?.(cost)) this.start(m);
-      else { sfx.denied(); this.ui.shakePrompt(); }
+      this.interact(info);
     }
   }
 

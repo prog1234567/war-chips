@@ -357,6 +357,7 @@ export class WaveManager {
     this.state = 'intermission';
     this.timer = CONFIG.waves.firstDelay;
     this.toSpawn = 0;
+    this.bossPending = false;
     this.spawnTimer = 0;
     // Si `locked` es true, la intermisión no avanza (ruleta de campaña activa).
     this.locked = false;
@@ -388,16 +389,18 @@ export class WaveManager {
     this.nextModifiers = { extraEnemies: 0, countMul: 1, speedMul: 1, damageMul: 1, healthMul: 1, labels: [] };
     const base = w.baseCount + (this.wave - 1) * w.countPerWave;
     this.toSpawn = Math.max(1, Math.round(base * this.activeModifiers.countMul) + this.activeModifiers.extraEnemies);
+    this.bossPending = w.bossEvery > 0 && this.wave % w.bossEvery === 0;
     this.spawnInterval = Math.max(w.spawnIntervalMin, w.spawnInterval - (this.wave - 1) * w.spawnIntervalDecay);
     this.spawnTimer = 0;
     this.state = 'spawning';
-    this.onWaveStart?.(this.wave);
+    this.onWaveStart?.(this.wave, this.bossPending);
   }
 
   /** Depuración: da por completada la oleada actual al instante. */
   forceClear() {
     if (this.wave === 0) this.wave = 1;
     this.toSpawn = 0;
+    this.bossPending = false;
     this.enemies.clear();
     this.state = 'intermission';
     this.timer = CONFIG.waves.intermission;
@@ -435,7 +438,9 @@ export class WaveManager {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0 && this.enemies.count < CONFIG.waves.maxAlive) {
           const s = this.enemies.randomEdgePosition(this.world, this.player);
-          this.enemies.spawn(this.pickType(), s.x, s.z, this.wave, s.inX, s.inZ, this.activeModifiers);
+          const type = this.bossPending && this.toSpawn <= 1 ? 'boss' : this.pickType();
+          if (type === 'boss') this.bossPending = false;
+          this.enemies.spawn(type, s.x, s.z, this.wave, s.inX, s.inZ, this.activeModifiers);
           this.toSpawn--;
           this.spawnTimer = this.spawnInterval;
           if (this.toSpawn <= 0) this.state = 'fighting';

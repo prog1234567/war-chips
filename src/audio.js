@@ -447,6 +447,48 @@ export const sfx = {
     sfx.explosion(true);
     sfx.jackpot();
   },
+
+  // ---------- Cofres de botín ----------
+  /** Apertura de cofre: pestillo metálico + sonido creciente de suspense. */
+  chestOpen(tier = 0, dur = 1.0) {
+    if (!ctx) return;
+    noise(0.08, { vol: 0.35, filter: 'bandpass', freq: 1400, q: 2.0 }); // pestillo
+    osc(180, 0.12, { type: 'triangle', vol: 0.22, slideTo: 95 });
+    const base = 240 + tier * 65;
+    osc(base, dur, { type: 'sawtooth', vol: 0.07, slideTo: base * 2.4, attack: 0.08, delay: 0.06 });
+    osc(base * 1.5, dur, { type: 'triangle', vol: 0.07, slideTo: base * 3.6, attack: 0.08, delay: 0.06 });
+    noise(dur * 0.9, { vol: 0.14, filter: 'bandpass', freq: 500, freqTo: 3600 + tier * 800, q: 1.8, delay: 0.06 });
+  },
+  /** Revelado de la carta del premio según la rareza (0..3). */
+  chestReveal(tier = 0) {
+    if (!ctx) return;
+    if (tier >= 3) {
+      sfx.bigWin();
+      for (let i = 0; i < 10; i++) osc(1400 + Math.random() * 2000, 0.09, { type: 'sine', vol: 0.06, delay: i * 0.045 });
+      noise(0.3, { vol: 0.28, filter: 'highpass', freq: 3000 });
+      return;
+    }
+    const chords = [
+      [440, 554, 659],
+      [523, 659, 784, 1047],
+      [587, 740, 880, 1175, 1480],
+    ];
+    const notes = chords[Math.min(tier, chords.length - 1)];
+    notes.forEach((f, i) => osc(f, 0.18, { type: tier >= 2 ? 'square' : 'triangle', vol: 0.1, delay: i * 0.055 }));
+    noise(0.18, { vol: 0.18, filter: 'highpass', freq: 2800 });
+  },
+
+  // ---------- Progresión (logros, misiones, subida de nivel) ----------
+  achievement() {
+    if (!ctx) return;
+    [523, 659, 784, 1047].forEach((f, i) => osc(f, 0.18, { type: 'triangle', vol: 0.12, delay: i * 0.07 }));
+    osc(1568, 0.35, { type: 'sine', vol: 0.09, delay: 0.28 });
+  },
+  levelUp() {
+    if (!ctx) return;
+    [392, 523, 659, 784, 1047, 1319].forEach((f, i) => osc(f, 0.2, { type: 'square', vol: 0.09, delay: i * 0.065 }));
+    osc(262, 0.65, { type: 'triangle', vol: 0.15, delay: 0.32 });
+  },
 };
 
 // =============================================================

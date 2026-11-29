@@ -68,8 +68,11 @@ export class UI {
       comboBar: $('combo-bar'),
       comboFlash: $('combo-flash'),
       streaks: $('streaks'),
+      notifications: $('notifications'),
     });
     this.lastComboCount = 0;
+    this.notifQueue = [];
+    this.notifBusy = false;
 
     // Movimiento: dash, postura, líneas de velocidad
     Object.assign(this.el, {
@@ -211,6 +214,46 @@ export class UI {
       [{ transform: 'translateX(-50%) translateX(-8px)' }, { transform: 'translateX(-50%) translateX(8px)' }, { transform: 'translateX(-50%)' }],
       { duration: 180 }
     );
+  }
+
+  /** Notificación emergente (logros, misiones, subida de nivel). */
+  pushNotification({ kind = 'achievement', icon = '★', title = '', subtitle = '', reward = '', color = '#ffd23a' }) {
+    if (!this.el.notifications) return;
+    this.notifQueue.push({ kind, icon, title, subtitle, reward, color });
+    this._flushNotifications();
+  }
+
+  _flushNotifications() {
+    if (this.notifBusy || this.notifQueue.length === 0) return;
+    const item = this.notifQueue.shift();
+    this.notifBusy = true;
+
+    const el = document.createElement('div');
+    el.className = `notif-toast k-${item.kind}`;
+    el.style.setProperty('--notif-color', item.color);
+    el.innerHTML = `
+      <div class="nt-icon">${item.icon}</div>
+      <div class="nt-body">
+        <div class="nt-kicker">${item.kind === 'mission' ? 'MISIÓN COMPLETADA' : item.kind === 'level' ? 'ASCENSO DE NIVEL' : 'LOGRO DESBLOQUEADO'}</div>
+        <div class="nt-title">${item.title}</div>
+        ${item.subtitle ? `<div class="nt-sub">${item.subtitle}</div>` : ''}
+      </div>
+      ${item.reward ? `<div class="nt-reward">${item.reward}</div>` : ''}
+    `;
+    this.el.notifications.appendChild(el);
+    el.animate(
+      [
+        { opacity: 0, transform: 'translateX(40px) scale(0.95)' },
+        { opacity: 1, transform: 'translateX(0) scale(1)', offset: 0.1 },
+        { opacity: 1, transform: 'translateX(0) scale(1)', offset: 0.86 },
+        { opacity: 0, transform: 'translateX(20px) scale(0.97)' },
+      ],
+      { duration: 3400, easing: 'ease-out' }
+    ).onfinish = () => {
+      el.remove();
+      this.notifBusy = false;
+      this._flushNotifications();
+    };
   }
 
   /** Mensaje temporal en el centro de la pantalla. */

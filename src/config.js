@@ -239,6 +239,11 @@ export const CONFIG = {
       { name: 'CALAVERA', x: -6, z: 31.4, ry: Math.PI, cost: 8, usesPerWave: 3, color: 0x7cff3a, odds: 'risky' },
       { name: 'GRAN JACKPOT', x: 18.8, z: 8.6, ry: -Math.PI / 2, cost: 40, usesPerWave: 1, color: 0xff3a3a, odds: 'highroller' },
     ],
+    // Máquinas adicionales desbloqueables por nivel (Arsenal)
+    extraMachines: [
+      { id: 'slot_vip', name: 'DIAMANTE NEGRO', x: -31.4, z: 16, ry: Math.PI / 2, cost: 28, usesPerWave: 2, color: 0x9b5cff, odds: 'vip' },
+      { id: 'slot_platinum', name: 'FORTUNA PLATINO', x: 31.4, z: -18, ry: -Math.PI / 2, cost: 50, usesPerWave: 2, color: 0x4df3ff, odds: 'platinum' },
+    ],
     // Multiplicadores de peso por rareza según el perfil de la máquina
     oddsProfiles: {
       cheap:      { common: 1.3, uncommon: 0.9, rare: 0.6, legendary: 0.4, trap: 1.0 },
@@ -246,6 +251,8 @@ export const CONFIG = {
       premium:    { common: 0.7, uncommon: 1.2, rare: 1.6, legendary: 2.2, trap: 0.8 },
       risky:      { common: 0.8, uncommon: 1.0, rare: 1.8, legendary: 1.5, trap: 2.2 },
       highroller: { common: 0.5, uncommon: 1.0, rare: 2.2, legendary: 5.0, trap: 1.2 },
+      vip:        { common: 0.55, uncommon: 1.25, rare: 2.4, legendary: 3.4, trap: 0.6 },
+      platinum:   { common: 0.35, uncommon: 1.15, rare: 2.8, legendary: 6.2, trap: 0.5 },
     },
     symbols: {
       cherry: '🍒', heart: '❤️', medkit: '🧰', ammo: '📦', shield: '🛡️',
@@ -389,6 +396,17 @@ export const CONFIG = {
       { id: 'brutal', label: 'ASALTO BRUTAL', desc: '+2 enemigos y +20% daño enemigo en la siguiente oleada', extraEnemies: 2, damageMul: 1.2 },
     ],
 
+    // Ruleta expandida desbloqueable por nivel (28 casillas en lugar de 24)
+    expanded: {
+      extraNumbers: [
+        { num: 15, color: 'red' },
+        { num: 16, color: 'black' },
+      ],
+      extraPrizeId: 'upgrade',
+      extraJackpots: 1,       // añade una segunda casilla ★777
+      plenoPayout: 14,        // mayor pago en Pleno al haber 16 números
+    },
+
     // Animación y efectos visuales
     animation: {
       spinDuration: 4.4,
@@ -481,6 +499,16 @@ export const CONFIG = {
         uniform: 0x4a4a42, vest: 0x2d2e29, helmet: 0x3a3b35,
         coins: [7, 10], ranged: null,
       },
+      boss: {
+        name: 'Jefe Comandante',
+        health: 2200, speed: 2.6, meleeDamage: 45, armor: 0.35, scale: 1.72,
+        uniform: 0x2b1d24, vest: 0x18151a, helmet: 0xb8860b,
+        coins: [20, 30],
+        ranged: {
+          range: 34, preferredRange: 17, fireInterval: 2.1,
+          burst: 5, burstInterval: 0.08, damage: 11, bulletSpeed: 46, spread: 0.04,
+        },
+      },
     },
     hitFlashTime: 0.07,       // duración del flash al recibir un impacto
     spawnDropHeight: 4.5,     // saltan desde lo alto del muro
@@ -505,6 +533,7 @@ export const CONFIG = {
     spawnIntervalMin: 0.35,
     spawnIntervalDecay: 0.06, // cada oleada aparecen más rápido
     maxAlive: 24,             // tope de enemigos vivos a la vez
+    bossEvery: 5,             // cada cuántas oleadas aparece un Jefe Comandante
     healthScalePerWave: 0.1,  // +10% de vida por oleada
     damageScalePerWave: 0.05, // +5% de daño por oleada
     speedScalePerWave: 0.02,  // +2% de velocidad por oleada
@@ -551,5 +580,156 @@ export const CONFIG = {
     casingLife: 3,
     deathDust: 30,
     deathCasings: 8,
+  },
+
+  // --- Cofres de botín (cajas de suministros militares; solo fichas virtuales) ---
+  chests: {
+    interactRange: 2.5,       // distancia para interactuar con [E]
+    dropLifetime: 48,         // segundos antes de que desaparezca una caja caída sin abrir
+    suspenseTime: 1.0,        // segundos de animación/suspense antes de revelar la carta
+    revealTime: 2.3,          // segundos que se muestra la carta revelada
+    rarities: {
+      common:    { label: 'COMÚN',      color: '#a9bd7a', hex: 0xa9bd7a, tier: 0, beamHeight: 2.2 },
+      rare:      { label: 'RARA',       color: '#4fb4ff', hex: 0x4fb4ff, tier: 1, beamHeight: 3.0 },
+      epic:      { label: 'ÉPICA',      color: '#c46bff', hex: 0xc46bff, tier: 2, beamHeight: 3.8 },
+      legendary: { label: 'LEGENDARIA', color: '#ffd23a', hex: 0xffd23a, tier: 3, beamHeight: 4.8 },
+    },
+    // Probabilidad de soltar caja al morir
+    dropChances: {
+      elite: 0.25,
+      heavy: 0.45,
+      boss:  0.75,
+    },
+    // Pesos de rareza según quién suelte la caja
+    dropRarityWeights: {
+      elite: { common: 56, rare: 30, epic: 11, legendary: 3 },
+      heavy: { common: 36, rare: 38, epic: 19, legendary: 7 },
+      boss:  { common: 8,  rare: 34, epic: 36, legendary: 22 },
+    },
+    // Cofres especiales de pago en puntos fijos del mapa (mejores probabilidades)
+    paidRarityWeights: {
+      tactical: { common: 18, rare: 46, epic: 26, legendary: 10 },
+      armored:  { common: 6,  rare: 36, epic: 40, legendary: 18 },
+      vault:    { common: 0,  rare: 22, epic: 46, legendary: 32 },
+    },
+    paidChests: [
+      { id: 'paid_north', name: 'CAJA TÁCTICA NORTE',   x: -15, z: -26, ry: 0.2,  cost: 15, usesPerWave: 1, profile: 'tactical' },
+      { id: 'paid_east',  name: 'CAJA BLINDADA ESTE',   x: 18,  z: -15, ry: -0.6, cost: 28, usesPerWave: 1, profile: 'armored' },
+      { id: 'paid_west',  name: 'CÁMARA DE SUMINISTRO', x: -22, z: 13,  ry: 1.1,  cost: 45, usesPerWave: 1, profile: 'vault' },
+    ],
+    // Contenido posible por rareza (pesos relativos)
+    rewards: {
+      common: [
+        { type: 'chips',   weight: 36, min: 8,  max: 14, label: 'RESERVA DE FICHAS', icon: '🪙' },
+        { type: 'heal',    weight: 28, amount: 35,       label: 'VENDAS DE COMBATE', icon: '❤️' },
+        { type: 'ammo',    weight: 22, chips: 4,         label: 'CAJA DE MUNICIÓN',  icon: '📦' },
+        { type: 'buff',    weight: 14, buff: 'speed',    label: 'ESTIMULANTE',       icon: '⚡' },
+      ],
+      rare: [
+        { type: 'chips',   weight: 26, min: 18, max: 30, label: 'LOTE DE FICHAS',    icon: '🪙' },
+        { type: 'heal',    weight: 18, amount: 65,       label: 'BOTIQUÍN TÁCTICO',  icon: '🩹' },
+        { type: 'buff',    weight: 20, buff: 'shield',   label: 'PLACA BALÍSTICA',   icon: '🛡️' },
+        { type: 'upgrade', weight: 20, count: 1,         label: 'MEJORA DE ARMA',    icon: '🔧' },
+        { type: 'weapon',  weight: 16,                   label: 'ARMA DE CAMPAÑA',   icon: '🔫' },
+      ],
+      epic: [
+        { type: 'chips',   weight: 22, min: 36, max: 56, label: 'ALijo DE FICHAS',   icon: '💰' },
+        { type: 'weapon',  weight: 24, upgrade: true,    label: 'ARMA MEJORADA',     icon: '🔫' },
+        { type: 'upgrade', weight: 24, count: 1, shield: 40, label: 'KIT DE ARMERÍA', icon: '🔧' },
+        { type: 'buff',    weight: 18, buff: 'doubleDamage', label: 'MUNICIÓN CALIBRADA', icon: '🔥' },
+        { type: 'heal',    weight: 12, full: true, shield: 40, label: 'TRAJE MÉDICO', icon: '✚' },
+      ],
+      legendary: [
+        { type: 'legendaryWeapon', weight: 28, chips: 30, label: 'AURUM-777 + FICHAS', icon: '★' },
+        { type: 'chips',   weight: 22, min: 75, max: 115, label: 'BOTÍN MILLONARIO',  icon: '💎' },
+        { type: 'upgrade', weight: 26, count: 2,          label: 'DOBLE MEJORA',      icon: '⚒️' },
+        { type: 'buff',    weight: 24, buff: 'invuln', extra: 'doubleDamage', label: 'SOBRECARGA TOTAL', icon: '✨' },
+      ],
+    },
+  },
+
+  // --- Progresión entre partidas, desbloqueables, misiones y logros ---
+  progression: {
+    xp: {
+      kills: { grunt: 10, rifleman: 15, elite: 35, heavy: 55, boss: 160 },
+      waveBase: 70,           // XP base al superar una oleada
+      waveStep: 15,           // XP adicional por número de oleada
+      chest: { common: 15, rare: 30, epic: 60, legendary: 120 },
+      slotWin: 15,
+      rouletteWin: 20,
+      jackpot: 150,
+    },
+    levelCurve: {
+      base: 140,              // XP necesaria para pasar del nivel 1 al 2
+      step: 75,               // incremento base por nivel
+      growth: 1.12,           // multiplicador suave de escala
+    },
+    ranks: [
+      { minLevel: 1,  title: 'RECLUTA' },
+      { minLevel: 3,  title: 'SOLDADO' },
+      { minLevel: 5,  title: 'CABO TÁCTICO' },
+      { minLevel: 8,  title: 'SARGENTO' },
+      { minLevel: 11, title: 'TENIENTE' },
+      { minLevel: 15, title: 'COMANDANTE' },
+      { minLevel: 20, title: 'LEYENDA 777' },
+    ],
+    // Apariencias visuales de armas (se aplican a los modelos 3D)
+    skins: {
+      standard: { name: 'Oliva Táctico',      metal: 0x313438, dark: 0x1d1f22, polymer: 0x4b5232, tan: 0x8a7a58, accent: null },
+      desert:   { name: 'Tormenta Arena',     metal: 0x5c5343, dark: 0x383229, polymer: 0xb69c6d, tan: 0xcab48a, accent: null },
+      carbon:   { name: 'Obsidiana Neón',     metal: 0x181b20, dark: 0x0d0f12, polymer: 0x1f2630, tan: 0x00d8ff, accent: 0x00f0ff },
+      crimson:  { name: 'Vanguardia Carmesí', metal: 0x2a1c1e, dark: 0x140d0e, polymer: 0x8a1c24, tan: 0xb82e38, accent: 0xff3a4d },
+      gold:     { name: 'Dorado 777',         metal: 0xd4a017, dark: 0x262014, polymer: 0x9e7410, tan: 0xf2c14e, accent: 0xffd23a },
+    },
+    // Catálogo de desbloqueables por nivel (añadir uno aquí lo registra en el Arsenal)
+    unlocks: [
+      { id: 'weapon_rifle',    level: 1,  category: 'startWeapon', weaponId: 'rifle',    icon: '🔫', name: 'Fusil de asalto',    desc: 'Arma inicial equilibrada con munición de reserva infinita.' },
+      { id: 'skin_standard',   level: 1,  category: 'skin',        skinId: 'standard',   icon: '🎨', name: 'Oliva Táctico',      desc: 'Acabado militar estándar de campaña.' },
+      { id: 'weapon_smg',      level: 2,  category: 'startWeapon', weaponId: 'smg',      icon: '🔫', name: 'Subfusil inicial',   desc: 'Empieza la partida con el Subfusil táctico.' },
+      { id: 'perk_chips_1',    level: 2,  category: 'perk',        effect: { startChips: 10 }, icon: '🪙', name: 'Banca Inicial I',    desc: '+10 fichas virtuales al comenzar cada partida.' },
+      { id: 'skin_desert',     level: 3,  category: 'skin',        skinId: 'desert',     icon: '🏜️', name: 'Tormenta Arena',     desc: 'Camuflaje del desierto para todo tu arsenal.' },
+      { id: 'perk_hp_1',       level: 3,  category: 'perk',        effect: { maxHealth: 15 },  icon: '❤️', name: 'Blindaje Ligero I',  desc: '+15 de salud máxima inicial (115 PS).' },
+      { id: 'weapon_shotgun',  level: 4,  category: 'startWeapon', weaponId: 'shotgun',  icon: '💥', name: 'Escopeta inicial',   desc: 'Empieza la partida con la Escopeta táctica.' },
+      { id: 'casino_slot_vip', level: 4,  category: 'casino',      machineId: 'slot_vip', icon: '🎰', name: 'Tragaperras VIP',    desc: 'Desbloquea la máquina "DIAMANTE NEGRO" en el muro oeste.' },
+      { id: 'skin_carbon',     level: 5,  category: 'skin',        skinId: 'carbon',     icon: '💠', name: 'Obsidiana Neón',     desc: 'Acabado negro mate con detalles en cian neón.' },
+      { id: 'perk_dash_1',     level: 5,  category: 'perk',        effect: { dashCooldownMul: 0.85 }, icon: '»', name: 'Propulsores I', desc: 'Reduce un 15% el enfriamiento del dash.' },
+      { id: 'casino_roulette_28', level: 6, category: 'casino',    rouletteExpanded: true, icon: '🎡', name: 'Ruleta Expandida', desc: 'Amplía la ruleta a 28 casillas (números 15-16, +Premio y +Jackpot).' },
+      { id: 'weapon_sniper',   level: 7,  category: 'startWeapon', weaponId: 'sniper',   icon: '🎯', name: 'Rifle de precisión', desc: 'Empieza la partida con el Rifle de precisión.' },
+      { id: 'perk_hp_2',       level: 7,  category: 'perk',        effect: { maxHealth: 20 },  icon: '🛡️', name: 'Blindaje Pesado II', desc: '+20 de salud máxima inicial adicional.' },
+      { id: 'skin_crimson',    level: 8,  category: 'skin',        skinId: 'crimson',    icon: '🩸', name: 'Vanguardia Carmesí', desc: 'Acabado de asalto en acero oscuro y rojo sangre.' },
+      { id: 'perk_chips_2',    level: 8,  category: 'perk',        effect: { startChips: 15 }, icon: '💰', name: 'Banca Inicial II',   desc: '+15 fichas virtuales iniciales adicionales.' },
+      { id: 'casino_slot_plat',level: 9,  category: 'casino',      machineId: 'slot_platinum', icon: '💎', name: 'Tragaperras Platino', desc: 'Desbloquea "FORTUNA PLATINO" en el muro este.' },
+      { id: 'weapon_launcher', level: 10, category: 'startWeapon', weaponId: 'launcher', icon: '💣', name: 'Lanzagranadas inicial', desc: 'Empieza la partida con el Lanzagranadas.' },
+      { id: 'perk_dash_2',     level: 10, category: 'perk',        effect: { dashCooldownMul: 0.85 }, icon: '⚡', name: 'Propulsores II', desc: 'Reduce otro 15% adicional el enfriamiento del dash.' },
+      { id: 'skin_gold',       level: 11, category: 'skin',        skinId: 'gold',       icon: '👑', name: 'Dorado 777',         desc: 'Chapado en oro de alta jerarquía para todas las armas.' },
+    ],
+    dailyCount: 3,
+    dailyMissions: [
+      { id: 'dm_kills_50',   title: 'Cazador de Base',     desc: 'Mata 50 soldados',                    event: 'kill',       target: 50, rewardXp: 140, rewardChips: 25 },
+      { id: 'dm_kills_120',  title: 'Tormenta de Plomo',   desc: 'Mata 120 soldados',                   event: 'kill',       target: 120, rewardXp: 260, rewardChips: 45 },
+      { id: 'dm_wave_10',    title: 'Resistencia Extrema', desc: 'Llega a la oleada 10 en una partida', event: 'wave',       target: 10, mode: 'max', rewardXp: 240, rewardChips: 40 },
+      { id: 'dm_wave_5',     title: 'Primera Línea',       desc: 'Llega a la oleada 5 en una partida',  event: 'wave',       target: 5,  mode: 'max', rewardXp: 120, rewardChips: 20 },
+      { id: 'dm_jackpot_1',  title: 'Golpe de Suerte',     desc: 'Gana un jackpot (tragaperras o ruleta)', event: 'jackpot', target: 1,  rewardXp: 220, rewardChips: 50 },
+      { id: 'dm_chests_4',   title: 'Saqueador Táctico',   desc: 'Abre 4 cofres de botín',              event: 'chest_open', target: 4,  rewardXp: 150, rewardChips: 30 },
+      { id: 'dm_elites_10',  title: 'Caza de Élites',      desc: 'Elimina 10 enemigos Élite o Pesado',  event: 'kill_heavy_elite', target: 10, rewardXp: 180, rewardChips: 35 },
+      { id: 'dm_combo_10',   title: 'Ritmo Letal',         desc: 'Consigue un combo de 10 bajas',       event: 'combo',      target: 10, mode: 'max', rewardXp: 160, rewardChips: 30 },
+      { id: 'dm_gamble_6',   title: 'Cliente Habitual',    desc: 'Juega 6 veces en tragaperras o ruleta', event: 'gamble',   target: 6,  rewardXp: 130, rewardChips: 25 },
+    ],
+    // Logros permanentes (añadir uno aquí lo registra y evalúa automáticamente)
+    achievements: [
+      { id: 'ach_first_blood', name: 'Primera Baja',       desc: 'Elimina a tu primer soldado.',                icon: '🎖️', stat: 'totalKills',       target: 1,   xp: 40 },
+      { id: 'ach_slayer_250',  name: 'Veterano de Acero',  desc: 'Acumula 250 bajas en total.',                 icon: '💀', stat: 'totalKills',       target: 250, xp: 200 },
+      { id: 'ach_wave_5',      name: 'Superviviente',      desc: 'Alcanza la oleada 5.',                        icon: '🛡️', stat: 'bestWave',         target: 5,   xp: 80 },
+      { id: 'ach_wave_10',     name: 'Señor de la Guerra', desc: 'Alcanza la oleada 10.',                       icon: '⚔️', stat: 'bestWave',         target: 10,  xp: 220 },
+      { id: 'ach_combo_10',    name: 'Imparable',          desc: 'Consigue un combo de 10 bajas.',              icon: '🔥', stat: 'bestCombo',        target: 10,  xp: 100 },
+      { id: 'ach_combo_20',    name: 'Masacre Total',      desc: 'Consigue un combo de 20 bajas.',              icon: '⚡', stat: 'bestCombo',        target: 20,  xp: 220 },
+      { id: 'ach_chest_1',     name: 'Buscador de Botín',  desc: 'Abre tu primer cofre de suministros.',        icon: '📦', stat: 'chestsOpened',     target: 1,   xp: 50 },
+      { id: 'ach_chest_paid',  name: 'Suministro VIP',     desc: 'Abre un cofre especial de pago.',             icon: '🔑', stat: 'paidChestsOpened', target: 1,   xp: 90 },
+      { id: 'ach_chest_leg',   name: 'Tesoro Legendario',  desc: 'Abre un cofre de rareza Legendaria.',         icon: '👑', stat: 'legendaryChests',  target: 1,   xp: 180 },
+      { id: 'ach_jackpot',     name: '¡777!',              desc: 'Gana un Jackpot en tragaperras o ruleta.',    icon: '🎰', stat: 'jackpotsWon',      target: 1,   xp: 200 },
+      { id: 'ach_boss',        name: 'Matagigantes',       desc: 'Elimina a un Jefe Comandante.',               icon: '☠️', stat: 'bossesKilled',     target: 1,   xp: 160 },
+      { id: 'ach_high_roller', name: 'Gran Apostador',     desc: 'Gasta 200 fichas en una sola partida.',       icon: '💎', stat: 'maxCoinsSpentRun', target: 200, xp: 150 },
+      { id: 'ach_level_5',     name: 'Rango Cabo',         desc: 'Alcanza el nivel 5 de jugador.',              icon: '★',  stat: 'level',            target: 5,   xp: 120 },
+    ],
   },
 };

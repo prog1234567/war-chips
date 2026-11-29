@@ -116,7 +116,8 @@ export class World {
   addCollider(x, y, z, w, h, d, ry = 0, surface = 'concrete') {
     const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry));
     const ex = (w * c + d * s) / 2, ez = (w * s + d * c) / 2;
-    this.colliders.push({ minX: x - ex, maxX: x + ex, minY: y, maxY: y + h, minZ: z - ez, maxZ: z + ez });
+    const box = { minX: x - ex, maxX: x + ex, minY: y, maxY: y + h, minZ: z - ez, maxZ: z + ez, active: true };
+    this.colliders.push(box);
 
     const m = new THREE.Mesh(this.unitBox, this.hiddenMat);
     m.scale.set(w, h, d);
@@ -125,6 +126,17 @@ export class World {
     m.userData.surface = surface;
     this.colliderGroup.add(m);
     this.solidMeshes.push(m);
+
+    return {
+      box,
+      mesh: m,
+      setActive: (on) => {
+        box.active = Boolean(on);
+        const idx = this.solidMeshes.indexOf(m);
+        if (on && idx < 0) this.solidMeshes.push(m);
+        else if (!on && idx >= 0) this.solidMeshes.splice(idx, 1);
+      },
+    };
   }
 
   /** Genera un mapa de entorno procedural (cielo + sol bajo + suelo) para reflejos PBR. */
@@ -822,6 +834,7 @@ export class World {
     pos.z = Math.max(-lim, Math.min(lim, pos.z));
 
     for (const b of this.colliders) {
+      if (b.active === false) continue;
       if (b.maxY <= feetY + 0.05 || b.minY >= feetY + height) continue;
       const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
       const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
@@ -850,6 +863,7 @@ export class World {
   /** ¿Hay algún obstáculo en el cilindro (círculo XZ, alturas minY..maxY)? Sirve para el techo al levantarse. */
   isSpaceBlocked(pos, radius, minY, maxY) {
     for (const b of this.colliders) {
+      if (b.active === false) continue;
       if (b.maxY <= minY || b.minY >= maxY) continue;
       const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
       const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
@@ -863,6 +877,7 @@ export class World {
   groundHeightAt(pos, radius, feetY) {
     let ground = 0;
     for (const b of this.colliders) {
+      if (b.active === false) continue;
       if (b.maxY > feetY + 0.35 || b.maxY <= ground) continue; // demasiado alto para pisarlo
       const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
       const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
@@ -878,6 +893,7 @@ export class World {
       return p.y < CONFIG.arena.wallHeight;
     }
     for (const b of this.colliders) {
+      if (b.active === false) continue;
       if (p.x > b.minX && p.x < b.maxX && p.y > b.minY && p.y < b.maxY && p.z > b.minZ && p.z < b.maxZ) return true;
     }
     return false;
@@ -887,6 +903,7 @@ export class World {
   segmentBlocked(a, b) {
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
     for (const c of this.colliders) {
+      if (c.active === false) continue;
       let tmin = 0, tmax = 1;
       const axes = [[a.x, dx, c.minX, c.maxX], [a.y, dy, c.minY, c.maxY], [a.z, dz, c.minZ, c.maxZ]];
       let hit = true;

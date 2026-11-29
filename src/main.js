@@ -29,7 +29,9 @@ import { createComboFxPass } from './postfx.js';
 import { UI } from './ui.js';
 import { STATES, GameStateMachine } from './gameState.js';
 import { getMode } from './modes.js';
-import { Settings, Records } from './storage.js';
+import { SaveStore, Settings, Records } from './save.js';
+import { ProgressionSystem } from './progression.js';
+import { ChestSystem } from './chests.js';
 import { Menu } from './menu.js';
 
 // ---------- Renderer ----------
@@ -100,16 +102,86 @@ const buffs = new Buffs();
 const waves = new WaveManager(enemies, world, player);
 const slots = new SlotSystem({ scene, world, effects, ui });
 const roulette = new RouletteSystem({ effects, ui });
+const chests = new ChestSystem({ scene, world, effects });
 const combo = new Combo();
 const comboColor = (level) => {
   const c = CONFIG.combo.levelColors;
   return c[Math.min(level, c.length - 1)];
 };
 
-// ---------- Persistencia y menú ----------
-const settings = new Settings();
-const records = new Records();
-const menu = new Menu({ settings, records });
+// ---------- Persistencia, progresión y menú ----------
+const saveStore = new SaveStore();
+const settings = new Settings(saveStore);
+const records = new Records(saveStore);
+const progression = new ProgressionSystem(saveStore);
+const menu = new Menu({ settings, records, progression });
+
+function applyLoadoutToSystems() {
+  const mods = progression.getLoadoutModifiers();
+  weapons.setSkin(mods.weaponSkin);
+  slots.setUnlockedMachines(mods.enabledMachines);
+  roulette.setExpanded(mods.rouletteExpanded);
+}
+applyLoadoutToSystems();
+
+progression.onAchievementUnlock = (ach) => {
+  sfx.achievement();
+  ui.pushNotification({
+    kind: 'achievement',
+    icon: ach.icon,
+    title: ach.name,
+    subtitle: ach.desc,
+    reward: `+${ach.xp} XP`,
+    color: '#ffd23a',
+  });
+};
+
+progression.onMissionComplete = (m) => {
+  sfx.achievement();
+  const reward = [m.rewardXp ? `+${m.rewardXp} XP` : '', m.rewardChips ? `+${m.rewardChips} FICHAS` : '']
+    .filter(Boolean)
+    .join(' · ');
+  ui.pushNotification({
+    kind: 'mission',
+    icon: '📋',
+    title: m.title,
+    subtitle: m.desc,
+    reward,
+    color: '#7dff6a',
+  });
+};
+
+progression.onLevelUp = (_oldLvl, newLvl, newUnlocks) => {
+  sfx.levelUp();
+  ui.pushNotification({
+    kind: 'level',
+    icon: '★',
+    title: `NIVEL ${newLvl} ALCANZADO`,
+    subtitle: newUnlocks.length ? `Nuevo: ${newUnlocks.map((u) => u.name).join(', ')}` : progression.getRank(newLvl),
+    reward: progression.getRank(newLvl),
+    color: '#ffb43a',
+  });
+  applyLoadoutToSystems();
+};
+
+progression.onGrantBonusChips = (amount) => {
+  if (!fsm.is(STATES.PLAYING)) return false;
+  addCoins(amount);
+  sfx.coin();
+  return true;
+};
+
+progression.onChange = () => {
+  applyLoadoutToSystems();
+  menu.syncMainProfile();
+};
+
+menu.onWipeProgress = () => {
+  saveStore.resetProgress({ keepSettings: true });
+  progression.onProgressReset();
+  applyLoadoutToSystems();
+  ui.toast('PROGRESO BORRADO', '#ff6e61');
+};
 
 function applyResolution() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -155,7 +227,7 @@ function applySetting(key, value) {
 // ---------- Estado de la partida ----------
 const fsm = new GameStateMachine(STATES.MENU);
 const game = {
-  mode: null, modeId: null, coins: 0, coinsEarned: 0, kills: 0,
+  mode: null, modeId: null, coins: 0, coinsEarned: 0, coinsSpent: 0, coinsLost: 0, kills: 0,
   hitStop: 0, wasCrouching: false, waitingRoulette: false, pendingRouletteWave: 0,
 };
 const timers = []; // acciones retrasadas: { t, fn }
@@ -167,6 +239,15 @@ function addCoins(n) {
   game.coins += n;
   game.coinsEarned += n;
   ui.setCoins(game.coins, true);
+}
+
+function spendCoins(cost) {
+  if (game.coins < cost) return false;
+  game.coins -= cost;
+  game.coinsSpent += cost;
+  progression.recordCoinsSpent(game.coinsSpent);
+  ui.spendCoins(game.coins);
+  return true;
 }
 
 const damageMul = () => (buffs.has('doubleDamage') ? 2 : 1);
@@ -270,6 +351,11 @@ enemies.onKill = (enemy) => {
   const [min, max] = enemy.cfg.coins;
   coins.drop(_tmp, min + Math.floor(Math.random() * (max - min + 1)), c.multiplier);
 
+  // Cofres de botín (élite, pesado y jefes) + progresión
+  chests.maybeDropFromEnemy(enemy);
+  progression.recordKill(enemy.type);
+  progression.recordCombo(c.count);
+
   const color = comboColor(c.level);
   ui.comboPulse(c.levelUp);
   if (c.levelUp) {
@@ -362,12 +448,7 @@ player.onSlide = () => {
 //  Tragaperras
 // =============================================================
 slots.getCoins = () => game.coins;
-slots.onSpend = (cost) => {
-  if (game.coins < cost) return false;
-  game.coins -= cost;
-  ui.spendCoins(game.coins);
-  return true;
-};
+slots.onSpend = (cost) => spendCoins(cost);
 
 /** Suelta fichas desde la bandeja de la máquina en varias tandas. */
 function chipShower(machine, total, bursts = 5) {
@@ -393,6 +474,10 @@ function ambush(machine, n) {
 /** Aplica el premio de una tirada. Devuelve el texto de detalle para la vista de la máquina. */
 slots.onPrize = (id, prize, machine) => {
   const cost = machine.cfg.cost;
+  const lostBet = id === 'nothing' || id === 'jam' || id === 'ambush';
+  if (lostBet) game.coinsLost += cost;
+  progression.recordGambleOutcome({ won: !lostBet, jackpot: id === 'jackpot' });
+
   switch (id) {
     case 'nothing':
       return { detail: 'La casa siempre gana...' };
@@ -450,14 +535,88 @@ slots.onPrize = (id, prize, machine) => {
 };
 
 // =============================================================
+//  Cofres de botín
+// =============================================================
+chests.getCoins = () => game.coins;
+chests.onSpend = (cost) => spendCoins(cost);
+chests.onReward = (reward, rarity, chest) => {
+  progression.recordChestOpen(rarity, chest.isPaid);
+  switch (reward.type) {
+    case 'chips': {
+      const amount = reward.min + Math.floor(Math.random() * (reward.max - reward.min + 1));
+      addCoins(amount);
+      sfx.coin();
+      return `+${amount} fichas virtuales`;
+    }
+    case 'heal': {
+      const h = player.heal(reward.full ? player.maxHealth : reward.amount);
+      ui.setHealth(player.health, player.maxHealth);
+      const parts = [reward.full ? 'Salud al máximo' : `+${Math.round(h)} salud`];
+      if (reward.shield) {
+        buffs.add('shield', reward.shield);
+        parts.push(`Escudo +${reward.shield}`);
+      }
+      return parts.join(' · ');
+    }
+    case 'ammo': {
+      weapons.refillAll();
+      if (reward.chips) {
+        addCoins(reward.chips);
+        sfx.coin();
+        return `Munición al máximo + ${reward.chips} fichas`;
+      }
+      return 'Munición al máximo';
+    }
+    case 'buff': {
+      buffs.add(reward.buff, reward.buff === 'shield' ? CONFIG.buffs.shield.amount : 0);
+      const parts = [`${CONFIG.buffs[reward.buff].icon} ${CONFIG.buffs[reward.buff].name}`];
+      if (reward.extra) {
+        buffs.add(reward.extra);
+        parts.push(`${CONFIG.buffs[reward.extra].icon} ${CONFIG.buffs[reward.extra].name}`);
+      }
+      return parts.join(' + ');
+    }
+    case 'upgrade': {
+      const list = [];
+      const count = reward.count ?? 1;
+      for (let i = 0; i < count; i++) list.push(weapons.upgradeCurrent());
+      if (reward.shield) {
+        buffs.add('shield', reward.shield);
+        list.push(`Escudo +${reward.shield}`);
+      }
+      return list.join(' · ');
+    }
+    case 'weapon': {
+      const txt = weapons.giveRandom();
+      if (reward.upgrade) return `${txt} + ${weapons.upgradeCurrent()}`;
+      return txt;
+    }
+    case 'legendaryWeapon': {
+      const txt = weapons.give('legendary');
+      if (reward.chips) {
+        addCoins(reward.chips);
+        sfx.coin();
+        return `${txt} + ${reward.chips} fichas`;
+      }
+      return txt;
+    }
+  }
+  return '';
+};
+
+// =============================================================
 //  Ruleta de campaña (entre oleadas)
 // =============================================================
 roulette.getCoins = () => game.coins;
-roulette.onSpend = (cost) => {
-  if (game.coins < cost) return false;
-  game.coins -= cost;
-  ui.spendCoins(game.coins);
-  return true;
+roulette.onSpend = (cost) => spendCoins(cost);
+roulette.onSpinResolved = ({ outcome, stake, initialStake, isDouble, jackpot }) => {
+  if (outcome === 'lose' || outcome === 'bust' || outcome === 'trap') {
+    game.coinsLost += isDouble ? initialStake : stake;
+  }
+  progression.recordRouletteOutcome({
+    won: outcome === 'win' || outcome === 'prize' || outcome === 'jackpot',
+    jackpot,
+  });
 };
 roulette.onAddCoins = (n) => {
   addCoins(n);
@@ -510,15 +669,18 @@ roulette.onClose = () => {
 // =============================================================
 //  Oleadas
 // =============================================================
-waves.onWaveStart = (n) => {
+waves.onWaveStart = (n, hasBoss = false) => {
   ui.setWave(n);
   const mods = waves.activeModifiers?.labels ?? [];
   ui.setWaveModifier(mods);
   const sub = mods.length
     ? `⚠ MODIFICADOR: ${mods.join(' · ')}`
-    : (n === 1 ? 'Contacto en el perímetro' : 'Refuerzos enemigos en camino');
+    : hasBoss
+      ? '⚠ ALERTA: JEFE COMANDANTE EN EL SECTOR'
+      : (n === 1 ? 'Contacto en el perímetro' : 'Refuerzos enemigos en camino');
   ui.showBanner(`OLEADA ${n}`, sub);
   slots.resetUses(); // tiradas recargadas y máquinas reparadas
+  chests.resetPaidUses(); // cofres de pago rearmados
   sfx.waveStart();
   music.setWave(n);
   music.setCombat(true);
@@ -529,6 +691,7 @@ waves.onWaveCleared = (n) => {
   sfx.waveClear();
   music.setCombat(false);
   coins.attractAllCoins(); // todas las fichas del suelo vuelan hacia ti
+  progression.recordWaveClear(n);
   if (game.mode?.roulette) {
     waves.locked = true;
     game.pendingRouletteWave = n;
@@ -544,7 +707,7 @@ waves.onWaveCleared = (n) => {
 //  Flujo de la partida y máquina de estados
 // =============================================================
 const modeCtx = {
-  world, player, weapons, enemies, bullets, grenades, coins, slots, combo, buffs, effects, waves, ui,
+  world, player, weapons, enemies, bullets, grenades, coins, slots, chests, combo, buffs, effects, waves, ui,
   stats: game,
   endRun: (reason) => finishRun(reason),
 };
@@ -560,6 +723,7 @@ function cleanArena() {
   buffs.clear();
   waves.reset();
   slots.reset();
+  chests.reset();
   roulette.reset();
   combo.reset();
   fx.aberration = fx.vignette = fx.spike = fx.radial = 0;
@@ -573,6 +737,8 @@ function cleanArena() {
   timers.length = 0;
   game.coins = 0;
   game.coinsEarned = 0;
+  game.coinsSpent = 0;
+  game.coinsLost = 0;
   game.kills = 0;
   game.hitStop = 0;
   game.wasCrouching = false;
@@ -585,6 +751,19 @@ function cleanArena() {
 
 function startRun(modeId) {
   cleanArena();
+  const mods = progression.getLoadoutModifiers();
+  applyLoadoutToSystems();
+  player.reset(mods);
+  weapons.reset(mods.startWeapon);
+  progression.beginRun();
+
+  const startChips = mods.bonusStartChips + progression.consumePendingBonusChips();
+  if (startChips > 0) {
+    addCoins(startChips);
+    later(0.6, () => ui.toast(`+${startChips} FICHAS INICIALES`, '#f2c14e'));
+  }
+  ui.setHealth(player.health, player.maxHealth);
+
   const mode = getMode(modeId) ?? getMode(CONFIG.modes.defaultMode);
   game.mode = mode;
   game.modeId = mode.id;
@@ -596,10 +775,11 @@ function startRun(modeId) {
 function finishRun(reason = 'death') {
   if (!fsm.is(STATES.PLAYING)) return;
   const result = game.mode?.end(modeCtx, reason) ?? {
-    score: 0, wave: waves.wave, kills: game.kills, coins: game.coinsEarned, bestCombo: combo.best,
+    score: 0, wave: waves.wave, kills: game.kills, coins: game.coinsEarned, coinsLost: game.coinsLost, bestCombo: combo.best,
   };
   const recordInfo = game.modeId ? records.submit(game.modeId, result) : { newBest: false };
-  fsm.set(STATES.GAMEOVER, { result, recordInfo });
+  const progressionSummary = progression.finishRun();
+  fsm.set(STATES.GAMEOVER, { result, recordInfo, progressionSummary });
 }
 
 // ---------- Menú 3D de fondo (cámara + humo + motas) ----------
@@ -648,6 +828,7 @@ function updateMenuCamera(dt) {
 fsm.on(STATES.MENU, {
   enter() {
     input.exitLock();
+    progression.flushSave();
     cleanArena();
     weapons.root.visible = false;
     ui.setHudMode('hidden');
@@ -694,16 +875,17 @@ fsm.on(STATES.PAUSED, {
 });
 
 fsm.on(STATES.GAMEOVER, {
-  enter(_prev, { result, recordInfo } = {}) {
+  enter(_prev, { result, recordInfo, progressionSummary } = {}) {
     input.exitLock();
     slots.reset();
+    chests.reset();
     roulette.reset();
     ui.setRouletteMode(false);
     ui.setScope(false);
     ui.setHudMode('dim');
     sfx.gameOver();
     music.stop();
-    menu.showGameOver(result, recordInfo);
+    menu.showGameOver(result, { ...recordInfo, progressionSummary });
   },
 });
 
@@ -836,9 +1018,28 @@ function updatePlaying(dt) {
   grenades.update(gameDt, world, enemies);
   coins.update(gameDt, player);
   game.mode?.update(gameDt, modeCtx);
-  slots.update(dt, player, input);
+  slots.update(dt, player, input, { managePrompt: false });
+  chests.update(dt);
   roulette.update(dt);
   buffs.update(gameDt);
+
+  // Interacción unificada con [E]: elige el cofre o tragaperras más cercano
+  if (!busy) {
+    const chestInfo = chests.nearestInteractable(player);
+    const slotInfo = slots.nearestInteractable(player);
+    const useChest = chestInfo && (!slotInfo || chestInfo.dist <= slotInfo.dist);
+    const activePrompt = useChest ? chestInfo : slotInfo;
+    ui.showPrompt(activePrompt?.text ?? null, activePrompt?.bad ?? false);
+    if (activePrompt && input.consumePress('KeyE')) {
+      if (useChest) {
+        if (!chests.interact(chestInfo)) ui.shakePrompt();
+      } else {
+        slots.interact(slotInfo);
+      }
+    }
+  } else if (!roulette.isOpen) {
+    ui.showPrompt(null);
+  }
 
   for (let i = timers.length - 1; i >= 0; i--) {
     timers[i].t -= gameDt;

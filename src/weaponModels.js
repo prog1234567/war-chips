@@ -5,6 +5,7 @@
 // =============================================================
 
 import * as THREE from 'three';
+import { CONFIG } from './config.js';
 import { gunMetalDetailMaps, clothDetailMaps, woodPBR } from './textures.js';
 
 // ---------- Materiales compartidos (PBR con mapas procedurales) ----------
@@ -167,4 +168,26 @@ export function buildWeaponModel(id) {
   const res = BUILDERS[id](group);
   group.traverse((o) => { if (o.isMesh) o.castShadow = false; });
   return { group, ...res };
+}
+
+/** Aplica una apariencia desbloqueada del Arsenal a los materiales de las armas. */
+export function applyWeaponSkin(skinId = 'standard') {
+  const skin = CONFIG.progression.skins[skinId] ?? CONFIG.progression.skins.standard;
+  M.metal.color.setHex(skin.metal);
+  M.darkMetal.color.setHex(skin.dark);
+  M.polymer.color.setHex(skin.polymer);
+  M.tan.color.setHex(skin.tan);
+
+  const isGold = skinId === 'gold';
+  M.metal.metalness = isGold ? 0.98 : 0.78;
+  M.metal.roughness = isGold ? 0.28 : 0.9;
+  M.metal.emissive.setHex(isGold ? 0x2a1d00 : 0x000000);
+
+  if (skin.accent) {
+    M.polymer.emissive.setHex(skin.accent);
+    M.polymer.emissiveIntensity = isGold ? 0.12 : 0.16;
+  } else {
+    M.polymer.emissive.setHex(0x000000);
+    M.polymer.emissiveIntensity = 0;
+  }
 }

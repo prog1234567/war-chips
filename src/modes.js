@@ -72,11 +72,11 @@ registerMode({
   end(ctx) {
     const s = CONFIG.modes.arcade.score;
     const wave = ctx.waves.wave;
-    const { kills, coinsEarned } = ctx.stats;
+    const { kills, coinsEarned, coinsLost } = ctx.stats;
     const bestCombo = ctx.combo.best;
     const score = kills * s.perKill + Math.max(0, wave - 1) * s.perWave
       + bestCombo * s.perComboKill + coinsEarned * s.perCoin;
-    return { score, wave, kills, coins: coinsEarned, bestCombo };
+    return { score, wave, kills, coins: coinsEarned, coinsLost, bestCombo };
   },
 });
 

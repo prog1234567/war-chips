@@ -16,9 +16,9 @@ const mod2Pi = (a) => ((a % TAU) + TAU) % TAU;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // =============================================================
-//  Distribución de las 24 casillas de la ruleta
+//  Distribución de las casillas de la ruleta (24 base / 28 expandida)
 // =============================================================
-const WHEEL_SLOTS = [
+const BASE_SLOTS = [
   { kind: 'jackpot', color: 'jackpot', label: '777',    short: '777 ★', icon: '★' },
   { kind: 'number',  color: 'red',     num: 1,  label: '1',  short: '1' },
   { kind: 'number',  color: 'black',   num: 2,  label: '2',  short: '2' },
@@ -43,12 +43,26 @@ const WHEEL_SLOTS = [
   { kind: 'number',  color: 'black',   num: 14, label: '14', short: '14' },
   { kind: 'loss',    color: 'loss',    label: 'PIERDE', short: '💀', icon: '💀' },
   { kind: 'prize',   color: 'prize',   prizeId: 'upgrade', label: 'MEJORA', short: '🔧' },
-].map((s, index) => ({ ...s, index }));
+];
 
-const N_SLOTS = WHEEL_SLOTS.length;
-const SLOT_ARC = TAU / N_SLOTS;
+function buildWheelSlots(expanded) {
+  const list = BASE_SLOTS.map((s) => ({ ...s }));
+  if (expanded) {
+    const exp = CONFIG.roulette.expanded;
+    list.splice(12, 0, { kind: 'jackpot', color: 'jackpot', label: '777', short: '777 ★', icon: '★' });
+    list.splice(19, 0, { kind: 'prize', color: 'prize', prizeId: exp.extraPrizeId || 'upgrade', label: 'MEJORA', short: '🔧' });
+    list.splice(24, 0,
+      { kind: 'number', color: 'red', num: 15, label: '15', short: '15' },
+      { kind: 'number', color: 'black', num: 16, label: '16', short: '16' }
+    );
+  }
+  return list.map((s, index) => ({ ...s, index }));
+}
 
-const NUMBERS_BY_COLOR = WHEEL_SLOTS
+let WHEEL_SLOTS = buildWheelSlots(false);
+let N_SLOTS = WHEEL_SLOTS.length;
+let SLOT_ARC = TAU / N_SLOTS;
+let NUMBERS_BY_COLOR = WHEEL_SLOTS
   .filter((s) => s.kind === 'number')
   .map((s) => ({ num: s.num, color: s.color, index: s.index }));
 
@@ -70,7 +84,7 @@ function slotWeight(slot) {
   const cfg = CONFIG.roulette;
   const W = cfg.weights;
   if (slot.kind === 'number') {
-    const count = 7; // 7 rojos, 7 negros
+    const count = NUMBERS_BY_COLOR.filter((n) => n.color === slot.color).length || 7;
     return (slot.color === 'red' ? W.red : W.black) / count;
   }
   if (slot.kind === 'prize') {
@@ -78,8 +92,8 @@ function slotWeight(slot) {
     const sumP = Object.values(prizes).reduce((s, p) => s + p.weight, 0) || 1;
     return W.prize * ((prizes[slot.prizeId]?.weight ?? 1) / sumP);
   }
-  if (slot.kind === 'loss') return W.loss / 2;
-  if (slot.kind === 'trap') return W.trap / 2;
+  if (slot.kind === 'loss') return W.loss / (WHEEL_SLOTS.filter((s) => s.kind === 'loss').length || 2);
+  if (slot.kind === 'trap') return W.trap / (WHEEL_SLOTS.filter((s) => s.kind === 'trap').length || 2);
   if (slot.kind === 'jackpot') return W.jackpot;
   return 1;
 }
@@ -125,6 +139,8 @@ export class RouletteSystem {
     this.onTrap = null;           // (trapCfg) => void
     this.onHistoryChange = null;  // (history) => void
     this.onClose = null;          // ({ skipped }) => void
+    this.onSpinResolved = null;   // ({ outcome, stake, chipsWon, jackpot }) => void
+    this.expanded = false;
 
     // Estado de sesión
     this.isOpen = false;
@@ -328,10 +344,10 @@ export class RouletteSystem {
       btnCollect: root.querySelector('#rl-btn-collect'),
     };
 
-    // Rellenar botones de números 1-14
-    this.el.numGrid.innerHTML = NUMBERS_BY_COLOR.map((n) => `
-      <button type="button" class="rl-num-btn ${n.color}" data-num="${n.num}">${n.num}</button>
-    `).join('');
+    // Rellenar botones de números (1-14 o 1-16 si está expandida)
+    this.rebuildNumberGrid();
+    this.plenoBoxTitle = root.querySelector('#rl-pleno-box .rl-tag');
+    this.plenoPayoutLabel = root.querySelector('.rl-type-btn[data-type="pleno"] small');
 
     // Leyenda de premios especiales
     const prizesHtml = Object.values(CONFIG.roulette.prizes)
@@ -344,6 +360,35 @@ export class RouletteSystem {
         <span style="color:#ff5555">💀 PIERDE</span>
         <span style="color:#b8ff3a">☣ TRAMPA</span>
       </div>`;
+  }
+
+  /** Activa o desactiva la ruleta expandida (28 casillas, desbloqueable en Arsenal). */
+  setExpanded(on) {
+    this.expanded = Boolean(on);
+    WHEEL_SLOTS = buildWheelSlots(this.expanded);
+    N_SLOTS = WHEEL_SLOTS.length;
+    SLOT_ARC = TAU / N_SLOTS;
+    NUMBERS_BY_COLOR = WHEEL_SLOTS
+      .filter((s) => s.kind === 'number')
+      .map((s) => ({ num: s.num, color: s.color, index: s.index }));
+    if (!NUMBERS_BY_COLOR.some((n) => n.num === this.betNumber)) {
+      this.betNumber = 7;
+    }
+    this.rebuildNumberGrid();
+    if (this.plenoBoxTitle) {
+      this.plenoBoxTitle.textContent = `ELIGE NÚMERO (1–${NUMBERS_BY_COLOR.length})`;
+    }
+    if (this.plenoPayoutLabel) {
+      const pay = this.expanded ? CONFIG.roulette.expanded.plenoPayout : CONFIG.roulette.payouts.pleno;
+      this.plenoPayoutLabel.textContent = `Pago x${pay}`;
+    }
+  }
+
+  rebuildNumberGrid() {
+    if (!this.el?.numGrid) return;
+    this.el.numGrid.innerHTML = NUMBERS_BY_COLOR.map((n) => `
+      <button type="button" class="rl-num-btn ${n.color}" data-num="${n.num}">${n.num}</button>
+    `).join('');
   }
 
   resizeCanvas() {
@@ -581,8 +626,9 @@ export class RouletteSystem {
         const win = Math.round(stake * cfg.payouts.color * mul);
         text = `PREMIO ESTIMADO: +${win} FICHAS (x${cfg.payouts.color}${mul > 1 ? ` × ${mul.toFixed(2)} racha` : ''})`;
       } else if (this.betType === 'pleno') {
-        const win = Math.round(stake * cfg.payouts.pleno * mul);
-        text = `PREMIO PLENO #${this.betNumber}: +${win} FICHAS (x${cfg.payouts.pleno}${mul > 1 ? ` × ${mul.toFixed(2)} racha` : ''})`;
+        const pPay = this.expanded ? cfg.expanded.plenoPayout : cfg.payouts.pleno;
+        const win = Math.round(stake * pPay * mul);
+        text = `PREMIO PLENO #${this.betNumber}: +${win} FICHAS (x${pPay}${mul > 1 ? ` × ${mul.toFixed(2)} racha` : ''})`;
       } else {
         const minW = Math.round(stake * 1.8 * mul);
         const maxW = Math.round(stake * 4.0 * mul);
@@ -667,6 +713,7 @@ export class RouletteSystem {
 
     if (!isDouble) {
       if (!this.onSpend?.(stake)) { sfx.denied(); return; }
+      this.initialStake = stake;
       this.activeStake = stake;
       this.doublesUsed = 0;
       this.pendingChips = 0;
@@ -907,7 +954,8 @@ export class RouletteSystem {
     } else if (slot.kind === 'number' && this.doesSlotWin(slot)) {
       outcome = 'win';
       this.streak++;
-      const baseMul = this.betType === 'pleno' ? cfg.payouts.pleno : cfg.payouts.color;
+      const pPay = this.expanded ? cfg.expanded.plenoPayout : cfg.payouts.pleno;
+      const baseMul = this.betType === 'pleno' ? pPay : cfg.payouts.color;
       chipsWon = Math.round(stake * baseMul * mult);
       this.pendingChips = chipsWon;
       title = this.betType === 'pleno' ? `★ ¡PLENO #${slot.num}! ★` : `¡ACIERTO ${slot.color === 'red' ? 'ROJO' : 'NEGRO'}!`;
@@ -961,6 +1009,14 @@ export class RouletteSystem {
       : `RESULTADO: ${slot.label}`;
     this.renderSummary(outcome, title, badge, sub, detailLines);
     this.syncUI();
+    this.onSpinResolved?.({
+      outcome,
+      stake,
+      initialStake: this.initialStake ?? stake,
+      isDouble: this.doublesUsed > 0,
+      chipsWon,
+      jackpot: outcome === 'jackpot',
+    });
   }
 
   renderSummary(outcome, title, badge, sub, lines) {

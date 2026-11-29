@@ -110,18 +110,69 @@
       </div>
     </div>
 
+    <!-- Notificaciones emergentes (logros, misiones, subida de nivel) -->
+    <div id="notifications"></div>
+
     <!-- ===== Menú principal ===== -->
     <div id="screen-main" class="overlay screen active" aria-hidden="false">
       <div class="stamp">CLASIFICADO // SECTOR 777</div>
       <h1 class="title menu-title">WAR CHIPS</h1>
       <p class="tagline">Sobrevive. Recoge fichas. Apuesta.</p>
+      <div id="main-profile" class="main-profile">
+        <div class="mp-row">
+          <span id="mp-rank" class="mp-rank">RECLUTA</span>
+          <b id="mp-level" class="mp-level">NIVEL 1</b>
+        </div>
+        <div class="mp-xp-track"><div id="mp-xp-fill" class="mp-xp-fill"></div></div>
+        <div class="mp-foot">
+          <span id="mp-xp-text">0 / 140 XP</span>
+          <span id="mp-daily-badge">MISIONES: 0/3</span>
+        </div>
+      </div>
       <nav class="menu-nav">
         <button id="btn-play" class="m-btn primary">JUGAR</button>
+        <button id="btn-arsenal" class="m-btn">ARSENAL</button>
         <button id="btn-modes" class="m-btn">MODOS</button>
         <button id="btn-options" class="m-btn">OPCIONES</button>
         <button id="btn-credits" class="m-btn">CRÉDITOS</button>
       </nav>
       <div class="menu-hint">ESC para pausar en partida · M silenciar</div>
+    </div>
+
+    <!-- ===== Arsenal y Progresión ===== -->
+    <div id="screen-arsenal" class="overlay screen" aria-hidden="true">
+      <div class="arsenal-shell">
+        <div class="arsenal-top">
+          <div>
+            <div class="screen-kicker">EQUIPAMIENTO Y PROGRESIÓN</div>
+            <h2 class="screen-title">ARSENAL</h2>
+          </div>
+          <div class="arsenal-profile panel-box">
+            <div class="ap-head">
+              <span id="ar-rank" class="ap-rank">RECLUTA</span>
+              <b id="ar-level" class="ap-level">NIVEL 1</b>
+            </div>
+            <div class="mp-xp-track"><div id="ar-xp-fill" class="mp-xp-fill"></div></div>
+            <div class="ap-meta">
+              <span id="ar-xp-text">0 / 140 XP</span>
+              <span id="ar-stats-line">0 bajas · 0 cofres</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="arsenal-tabs" class="arsenal-tabs">
+          <button type="button" class="a-tab active" data-tab="gear">EQUIPAMIENTO</button>
+          <button type="button" class="a-tab" data-tab="upgrades">MEJORAS Y CASINO</button>
+          <button type="button" class="a-tab" data-tab="missions">MISIONES DIARIAS</button>
+          <button type="button" class="a-tab" data-tab="achievements">LOGROS</button>
+        </div>
+
+        <div id="arsenal-content" class="arsenal-content"></div>
+
+        <div class="screen-actions">
+          <button id="btn-arsenal-back" class="m-btn primary">VOLVER</button>
+        </div>
+      </div>
     </div>
 
     <!-- ===== Selección de modo ===== -->
@@ -191,7 +242,21 @@
       </div>
       <div class="screen-actions">
         <button id="btn-options-reset" class="m-btn ghost">RESTABLECER</button>
+        <button id="btn-wipe-progress" class="m-btn danger">BORRAR PROGRESO</button>
         <button id="btn-options-back" class="m-btn primary">VOLVER</button>
+      </div>
+    </div>
+
+    <!-- Modal de confirmación para borrar progreso -->
+    <div id="modal-confirm-wipe" class="modal-backdrop hidden" aria-hidden="true">
+      <div class="modal-box panel-box">
+        <div class="screen-kicker">ALERTA DE SEGURIDAD</div>
+        <h3 class="modal-title">¿BORRAR TODO EL PROGRESO?</h3>
+        <p class="modal-desc">Se eliminarán permanentemente tu nivel, experiencia, desbloqueos del Arsenal, misiones, logros y récords por modo. Los ajustes de audio y vídeo se mantendrán.</p>
+        <div class="screen-actions">
+          <button id="btn-wipe-cancel" class="m-btn ghost">CANCELAR</button>
+          <button id="btn-wipe-confirm" class="m-btn danger">BORRAR DEFINITIVAMENTE</button>
+        </div>
       </div>
     </div>
 
@@ -234,7 +299,7 @@
         <div><b>ESC</b> pausa</div>
         <div><b>1-3 / RUEDA</b> cambiar arma</div>
         <div><b>R</b> recargar</div>
-        <div><b>E</b> tragaperras</div>
+        <div><b>E</b> tragaperras / cofres</div>
         <div><b>M</b> silenciar</div>
         <div><b>+ / -</b> volumen</div>
       </div>
@@ -245,12 +310,31 @@
       <h1 class="title danger">K.I.A.</h1>
       <p class="tagline">Caído en combate</p>
       <div id="go-new-best" class="new-best hidden">★ NUEVO RÉCORD ★</div>
-      <div class="stats">
+      <div class="stats go-stats-grid">
         <div><span>PUNTUACIÓN</span><b id="go-score">0</b></div>
-        <div><span>OLEADA</span><b id="go-wave">0</b></div>
+        <div><span>OLEADAS</span><b id="go-wave">0</b></div>
         <div><span>BAJAS</span><b id="go-kills">0</b></div>
-        <div><span>FICHAS</span><b id="go-coins">0</b></div>
         <div><span>MEJOR COMBO</span><b id="go-combo">0</b></div>
+        <div><span>FICHAS GANADAS</span><b id="go-coins-won" class="chip-pos">+0</b></div>
+        <div><span>FICHAS PERDIDAS</span><b id="go-coins-lost" class="chip-neg">0</b></div>
+      </div>
+      <div id="go-xp-panel" class="go-xp-panel panel-box">
+        <div class="go-xp-head">
+          <div class="go-lvl-wrap">
+            <span id="go-rank" class="mp-rank">RECLUTA</span>
+            <b id="go-level" class="go-level">NIVEL 1</b>
+            <span id="go-lvl-up" class="go-lvl-up hidden">★ ¡SUBIDA DE NIVEL! ★</span>
+          </div>
+          <div class="go-xp-earned">EXPERIENCIA: <b id="go-xp-gain">+0 XP</b></div>
+        </div>
+        <div class="go-xp-track">
+          <div id="go-xp-bar" class="go-xp-bar"></div>
+        </div>
+        <div class="go-xp-meta">
+          <span id="go-xp-progress">0 / 140 XP</span>
+          <span id="go-xp-breakdown"></span>
+        </div>
+        <div id="go-unlocks" class="go-unlocks hidden"></div>
       </div>
       <div class="screen-actions">
         <button id="btn-retry" class="m-btn primary">REINTENTAR</button>

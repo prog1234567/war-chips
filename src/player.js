@@ -30,7 +30,7 @@ export class Player {
     this.reset();
   }
 
-  reset() {
+  reset(mods = {}) {
     const cfg = CONFIG.player;
     this.position.set(0, 0, 0);
     this.velocity.set(0, 0, 0);
@@ -38,8 +38,9 @@ export class Player {
     this.pitch = 0;
     this.roll = 0;
     this.recoilPitch = 0;
-    this.health = cfg.maxHealth;
-    this.maxHealth = cfg.maxHealth;
+    this.maxHealth = cfg.maxHealth + (mods.bonusMaxHealth || 0);
+    this.health = this.maxHealth;
+    this.dashCooldownMax = CONFIG.movement.dash.cooldown * (mods.dashCooldownMul || 1);
     this.invulnerable = 0;
     this.onGround = true;
     this.sprinting = false;
@@ -75,7 +76,7 @@ export class Player {
   get isDead() { return this.health <= 0; }
   get dashing() { return this.dashT > 0; }
   /** 0..1: carga del dash (1 = listo). */
-  get dashCharge() { return 1 - this.dashCooldown / CONFIG.movement.dash.cooldown; }
+  get dashCharge() { return 1 - this.dashCooldown / (this.dashCooldownMax || CONFIG.movement.dash.cooldown); }
 
   /** Altura actual de los ojos (baja al agacharse). Los enemigos apuntan aquí. */
   get eyeHeight() {
@@ -333,7 +334,7 @@ export class Player {
     this.dashSpeed = mv.distance / mv.duration;
     this.dashT = mv.duration;
     this.dashStrafe = strafe;
-    this.dashCooldown = mv.cooldown;
+    this.dashCooldown = this.dashCooldownMax || mv.cooldown;
     this.invulnerable = Math.max(this.invulnerable, mv.invulnerability);
     if (this.sliding) this.endSlide();
     this.punchFov(mv.fovPunch);

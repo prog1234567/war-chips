@@ -128,17 +128,17 @@ export class Soldier {
     add(this.upper, GEO.vest, m.vest);
     for (const px of [-0.14, 0, 0.14]) add(this.upper, GEO.pouch, m.vest, px, 0.22, 0.2);
     add(this.upper, GEO.pack, m.vest, 0, 0.35, -0.24);
-    if (typeKey === 'rifleman' || typeKey === 'elite') {
+    if (typeKey === 'rifleman' || typeKey === 'elite' || typeKey === 'boss') {
       add(this.upper, GEO.antenna, SHARED.metal, -0.14, 0.68, -0.28);
     }
-    if (typeKey === 'heavy') {
+    if (typeKey === 'heavy' || typeKey === 'boss') {
       for (const sx of [-1, 1]) add(this.upper, GEO.pad, m.vest, 0.33 * sx, 0.62, 0);
     }
 
     // --- Cabeza y casco (distinto por tipo) ---
     this.neck = pivot(this.upper, 0, 0.62, 0);
     add(this.neck, GEO.head, SHARED.skin);
-    if (typeKey === 'heavy') {
+    if (typeKey === 'heavy' || typeKey === 'boss') {
       add(this.neck, GEO.heavyHelmet, m.helmet);
       add(this.neck, GEO.visor, SHARED.visor, 0, 0.16, 0.165);
     } else {
@@ -159,12 +159,12 @@ export class Soldier {
 
     // --- Fusil ---
     this.gun = pivot(this.upper, 0.06, 0.34, 0.32);
-    if (typeKey === 'heavy') this.gun.scale.setScalar(1.3);
+    if (typeKey === 'heavy' || typeKey === 'boss') this.gun.scale.setScalar(1.3);
     add(this.gun, GEO.gunBody, SHARED.metal);
     add(this.gun, GEO.gunBarrel, SHARED.metal, 0, 0.01, 0.4);
     add(this.gun, GEO.gunMag, SHARED.metal, 0, -0.05, 0.08);
     add(this.gun, GEO.gunStock, m.vest, 0, -0.01, -0.3);
-    if (typeKey === 'rifleman' || typeKey === 'elite') add(this.gun, GEO.gunOptic, SHARED.visor, 0, 0.07, 0.02);
+    if (typeKey === 'rifleman' || typeKey === 'elite' || typeKey === 'boss') add(this.gun, GEO.gunOptic, SHARED.visor, 0, 0.07, 0.02);
     this.muzzle = pivot(this.gun, 0, 0.01, 0.58);
     this.muzzleFlash = new THREE.Sprite(SHARED.muzzle);
     this.muzzleFlash.scale.setScalar(0.45);
