@@ -24,7 +24,7 @@ function angleDiff(a, b) {
 //  Un enemigo individual (estadísticas + estado de IA)
 // =============================================================
 class Enemy {
-  constructor(typeKey, wave, modifiers = null) {
+  constructor(typeKey, wave, modifiers = null, soldier = null) {
     const t = CONFIG.enemies.types[typeKey];
     const w = CONFIG.waves;
     const k = wave - 1;
@@ -42,7 +42,7 @@ class Enemy {
     this.height = 1.85 * t.scale;
     this.alive = true;
 
-    this.soldier = new Soldier(typeKey, t);
+    this.soldier = soldier ?? new Soldier(typeKey, t);
     this.root = this.soldier.root;
     this.position = this.root.position;
     this.soldier.hitBody.userData = { enemy: this, part: 'body' };
@@ -84,20 +84,73 @@ export class EnemyManager {
     this.onSpawn = null;          // (enemy) => void
     this.onLand = null;           // (enemy) => void
     this.onShoot = null;          // (origin, dir, speed, damage) => void
+    this.pool = new Map();        // tipo -> Soldier[] reutilizables (evita crear mallas en combate)
+    this.maxPoolPerType = 16;
+    this.lodDistance = 26;        // más lejos: se ocultan las piezas pequeñas
+    this.shadowDistance = 30;     // más lejos: no proyectan sombra
+    this._bodies = [];
   }
 
   get count() { return this.list.length; }
 
-  /** Hitboxes para el raycast del arma (cuerpo y cabeza). */
+  /** Hitboxes para el raycast del arma (cuerpo y cabeza). Reutiliza el mismo array. */
   get bodies() {
-    const out = [];
+    const out = this._bodies;
+    out.length = 0;
     for (const e of this.list) out.push(e.soldier.hitBody, e.soldier.hitHead);
     return out;
   }
 
+  /** Ajusta el LOD y las sombras de los soldados al preset gráfico. */
+  setQuality(preset) {
+    this.lodDistance = preset.enemyLodDistance ?? 26;
+    this.shadowDistance = preset.enemyShadowDistance ?? 30;
+  }
+
+  /**
+   * Crea un soldado de cada tipo y lo deja en la escena (lejos) para que el renderer
+   * compile sus shaders y suba sus geometrías antes de jugar. Devuelve una función
+   * que los retira y los guarda en el pool.
+   */
+  prewarm() {
+    const made = [];
+    for (const type of Object.keys(CONFIG.enemies.types)) {
+      const s = new Soldier(type, CONFIG.enemies.types[type]);
+      s.root.position.set(0, -60, 0);
+      if (made.length === 0) { s.setFlash(true); s.muzzleFlash.visible = true; }
+      this.scene.add(s.root);
+      made.push(s);
+    }
+    return () => {
+      for (const s of made) {
+        s.setFlash(false);
+        s.muzzleFlash.visible = false;
+        this.releaseSoldier(s);
+      }
+    };
+  }
+
+  acquireSoldier(typeKey) {
+    const list = this.pool.get(typeKey);
+    const s = list?.pop();
+    if (s) {
+      s.resetForReuse();
+      return s;
+    }
+    return new Soldier(typeKey, CONFIG.enemies.types[typeKey]);
+  }
+
+  releaseSoldier(soldier) {
+    this.scene.remove(soldier.root);
+    let list = this.pool.get(soldier.type);
+    if (!list) this.pool.set(soldier.type, (list = []));
+    if (list.length < this.maxPoolPerType) list.push(soldier);
+  }
+
   /** Aparece en lo alto del muro y salta hacia dentro. */
   spawn(typeKey, x, z, wave, inX, inZ, modifiers = null) {
-    const e = new Enemy(typeKey, wave, modifiers);
+    if (!CONFIG.enemies.types[typeKey]) typeKey = 'grunt';
+    const e = new Enemy(typeKey, wave, modifiers, this.acquireSoldier(typeKey));
     e.position.set(x, CONFIG.enemies.spawnDropHeight, z);
     e.vel.set(inX * 2.5, 1.5, inZ * 2.5);
     e.yaw = Math.atan2(inX, inZ);
@@ -272,6 +325,19 @@ export class EnemyManager {
       e.lastX = e.position.x;
       e.lastZ = e.position.z;
 
+      // Anti-atasco: si lleva mucho rato sin avanzar y lejos de su objetivo, reaparece en
+      // el borde (un enemigo encajado en el escenario impedía terminar la oleada)
+      const wantsToMove = e.dist > (e.cfg.ranged ? e.cfg.ranged.range : 2.5);
+      e.stuckT = (wantsToMove && e.moveSpeed < 0.25) ? (e.stuckT ?? 0) + dt : 0;
+      if (e.stuckT > 10) {
+        e.stuckT = 0;
+        const s = this.randomEdgePosition(world, player, e.type === 'boss');
+        e.position.set(s.x, CONFIG.enemies.spawnDropHeight, s.z);
+        e.vel.set(s.inX * 2.5, 1.5, s.inZ * 2.5);
+        e.state = 'dropping';
+        continue;
+      }
+
       e.flash -= dt;
       e.soldier.setFlash(e.flash > 0);
       e.soldier.animate(dt, e.moveSpeed, !e.cfg.ranged);
@@ -299,10 +365,20 @@ export class EnemyManager {
       }
       world.resolveCircle(c.position, c.radius, 0, 0.5);
       if (c.soldier.updateDeath(dt)) {
-        this.scene.remove(c.root);
+        this.releaseSoldier(c.soldier);
         this.corpses.splice(i, 1);
       }
     }
+
+    // --- LOD por distancia (piezas pequeñas y sombras) ---
+    const lod2 = this.lodDistance * this.lodDistance;
+    const sh2 = this.shadowDistance * this.shadowDistance;
+    for (const e of list) {
+      const dx = e.position.x - p.x, dz = e.position.z - p.z;
+      const d2 = dx * dx + dz * dz;
+      e.soldier.setLod(d2 > lod2, d2 < sh2);
+    }
+    for (const c of this.corpses) c.soldier.setLod(true, false); // los cadáveres no proyectan sombra
   }
 
   /** Disparo a distancia: disparos sueltos o ráfagas. */
@@ -342,8 +418,8 @@ export class EnemyManager {
   }
 
   clear() {
-    for (const e of this.list) this.scene.remove(e.root);
-    for (const c of this.corpses) this.scene.remove(c.root);
+    for (const e of this.list) { e.alive = false; this.releaseSoldier(e.soldier); }
+    for (const c of this.corpses) this.releaseSoldier(c.soldier);
     this.list.length = 0;
     this.corpses.length = 0;
   }

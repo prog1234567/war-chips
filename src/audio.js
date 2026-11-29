@@ -33,7 +33,7 @@ const vary = (amount = CONFIG.audio.pitchVariation) => 1 + (Math.random() * 2 - 
 
 export function initAudio() {
   if (ctx) {
-    if (ctx.state === 'suspended') ctx.resume();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     return;
   }
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -63,6 +63,13 @@ export function initAudio() {
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+
+/** Suspende/reanuda el contexto de audio (pestaña oculta: sin consumo de CPU ni sonidos colgados). */
+export function setAudioSuspended(on) {
+  if (!ctx) return;
+  if (on && ctx.state === 'running') ctx.suspend().catch(() => {});
+  else if (!on && ctx.state === 'suspended') ctx.resume().catch(() => {});
 }
 
 // ---------- Volumen ----------
@@ -523,6 +530,7 @@ export const music = {
   stop() {
     this.playing = false;
     clearInterval(this.timer);
+    this.timer = null;
     if (musicBus) musicBus.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
   },
 
@@ -545,6 +553,9 @@ export const music = {
       if (ctx) this.nextTime = ctx.currentTime + 0.05;
       return;
     }
+    // En segundo plano el navegador frena setInterval: no recuperar los pasos perdidos
+    // de golpe (sonaría un estallido de notas), se continúa desde ahora.
+    if (this.nextTime < ctx.currentTime - 0.1) this.nextTime = ctx.currentTime + 0.05;
     const m = CONFIG.audio.music;
     const bpm = Math.min(m.maxTempo, m.baseTempo + (this.wave - 1) * m.tempoPerWave + (this.combat ? 0 : -10));
     const stepDur = 60 / bpm / 4; // semicorcheas

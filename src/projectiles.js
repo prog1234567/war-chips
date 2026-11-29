@@ -6,6 +6,8 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
+const MAX_BULLETS = 160;
+
 export class EnemyBullets {
   constructor(scene) {
     this.scene = scene;
@@ -22,16 +24,16 @@ export class EnemyBullets {
   }
 
   fire(origin, dir, speed, damage) {
-    const mesh = this.pool.pop() || new THREE.Mesh(this.geometry, this.material);
-    mesh.position.copy(origin);
-    mesh.lookAt(this._look.copy(origin).add(dir));
-    this.scene.add(mesh);
-    this.active.push({
-      mesh,
-      vel: dir.clone().multiplyScalar(speed),
-      damage,
-      life: CONFIG.enemyBullets.life,
-    });
+    // Tope de seguridad: si hay demasiadas en vuelo se descarta la más antigua
+    if (this.active.length >= MAX_BULLETS) this.remove(0);
+    const b = this.pool.pop() || { mesh: new THREE.Mesh(this.geometry, this.material), vel: new THREE.Vector3() };
+    b.mesh.position.copy(origin);
+    b.mesh.lookAt(this._look.copy(origin).add(dir));
+    this.scene.add(b.mesh);
+    b.vel.copy(dir).multiplyScalar(speed);
+    b.damage = damage;
+    b.life = CONFIG.enemyBullets.life;
+    this.active.push(b);
   }
 
   update(dt, player, world) {
@@ -72,7 +74,7 @@ export class EnemyBullets {
     const b = this.active[i];
     this.active.splice(i, 1);
     this.scene.remove(b.mesh);
-    this.pool.push(b.mesh);
+    this.pool.push(b);
   }
 
   clear() {

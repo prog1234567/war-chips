@@ -73,7 +73,11 @@ export class WeaponSystem {
         blending: THREE.AdditiveBlending, depthWrite: false,
       })
     );
+    // La luz cuelga de la cámara, no del arma: three.js recompila TODOS los shaders cuando
+    // cambia el número de luces visibles, y el arma se oculta en el menú y al apuntar
+    // con mira (cada vez era un tirón de 1-3 s). Se coloca en la boca al disparar.
     this.muzzleLight = new THREE.PointLight(0xffaa55, 0, 8, 2);
+    this.camera.add(this.muzzleLight);
     this.flashSprite.visible = this.flashCone.visible = false;
   }
 
@@ -128,6 +132,8 @@ export class WeaponSystem {
     this.cooldown = 0;
     this.recoil = 0;
     this.flashTimer = 0;
+    if (this.muzzleLight) this.muzzleLight.intensity = 0;
+    this.flashSprite.visible = this.flashCone.visible = false;
     this.reloadT = 0;
     this.switchT = 0;
     this.aiming = false;
@@ -142,7 +148,7 @@ export class WeaponSystem {
     this.index = index;
     for (const [id, m] of Object.entries(this.models)) m.group.visible = id === this.current.id;
     const model = this.models[this.current.id];
-    model.muzzle.add(this.flashSprite, this.flashCone, this.muzzleLight);
+    model.muzzle.add(this.flashSprite, this.flashCone);
     this.reloadT = 0;
     this.switchT = animate ? CONFIG.weapons.switchTime : 0;
     if (animate) this.onSwitch?.();
@@ -338,6 +344,7 @@ export class WeaponSystem {
     this.camera.getWorldDirection(this._baseDir);
     const model = this.models[w.id];
     model.muzzle.getWorldPosition(this._muzzlePos);
+    this.camera.worldToLocal(this.muzzleLight.position.copy(this._muzzlePos));
 
     const spread = (this.aiming ? (def.aimSpread ?? def.spread) : def.spread) * this.spreadMul;
 

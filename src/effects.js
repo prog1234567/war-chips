@@ -38,6 +38,7 @@ class ParticleSystem {
   constructor(scene, max, o) {
     this.o = o;
     this.max = max;
+    this.limit = max; // tope activo (lo reduce el preset de calidad)
     this.count = 0;
     this.positions = new Float32Array(max * 3);
     this.colors = new Float32Array(max * 4);
@@ -68,7 +69,7 @@ class ParticleSystem {
   }
 
   emit(px, py, pz, color, alpha, vx, vy, vz, life) {
-    if (this.count >= this.max) return;
+    if (this.count >= this.limit) return;
     const i = this.count++;
     const i3 = i * 3, i4 = i * 4;
     this.positions[i3] = px; this.positions[i3 + 1] = py; this.positions[i3 + 2] = pz;
@@ -149,6 +150,7 @@ class CasingSystem {
   constructor(scene, max) {
     this.max = max;
     this.items = [];
+    this.free = []; // pool de objetos de casquillo
     const geo = new THREE.CylinderGeometry(0.012, 0.012, 0.05, 6);
     const mat = new THREE.MeshStandardMaterial({ color: 0xc8a050, metalness: 0.9, roughness: 0.3 });
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
@@ -159,14 +161,16 @@ class CasingSystem {
   }
 
   spawn(pos, vel) {
-    if (this.items.length >= this.max) this.items.shift(); // recicla el más viejo
-    this.items.push({
-      pos: pos.clone(),
-      vel: vel.clone(),
-      rot: new THREE.Euler(Math.random() * 3, Math.random() * 3, Math.random() * 3),
-      ang: new THREE.Vector3(rand(-20, 20), rand(-20, 20), rand(-20, 20)),
-      life: CONFIG.effects.casingLife,
-    });
+    // Sin hueco: se recicla el casquillo más viejo (el primero), sin crear objetos nuevos
+    let c;
+    if (this.items.length >= this.max) c = this.items.shift();
+    else c = this.free.pop() || { pos: new THREE.Vector3(), vel: new THREE.Vector3(), rot: new THREE.Euler(), ang: new THREE.Vector3() };
+    c.pos.copy(pos);
+    c.vel.copy(vel);
+    c.rot.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    c.ang.set(rand(-20, 20), rand(-20, 20), rand(-20, 20));
+    c.life = CONFIG.effects.casingLife;
+    this.items.push(c);
   }
 
   update(dt) {
@@ -174,7 +178,7 @@ class CasingSystem {
     for (let i = items.length - 1; i >= 0; i--) {
       const c = items[i];
       c.life -= dt;
-      if (c.life <= 0) { items.splice(i, 1); continue; }
+      if (c.life <= 0) { this.free.push(items.splice(i, 1)[0]); continue; }
       c.vel.y -= 15 * dt;
       c.pos.addScaledVector(c.vel, dt);
       c.rot.x += c.ang.x * dt; c.rot.y += c.ang.y * dt; c.rot.z += c.ang.z * dt;
@@ -198,6 +202,7 @@ class CasingSystem {
   }
 
   clear() {
+    for (const c of this.items) this.free.push(c);
     this.items.length = 0;
     this.mesh.count = 0;
   }
@@ -358,11 +363,22 @@ export class Effects {
     this._spark = new THREE.Color(0xffc070);
     this._concrete = new THREE.Color(0x6e6a62);
     this._v = new THREE.Vector3();
+    this._v2 = new THREE.Vector3();
     this._up = new THREE.Vector3(0, 1, 0);
+  }
+
+  /** Partículas vivas (para el panel de rendimiento). */
+  get particleCount() {
+    return this.sparks.count + this.dust.count + this.debris.count;
   }
 
   setQuality(preset) {
     this.particleScale = preset.particleScale ?? 1;
+    // Tope de partículas simultáneas según el preset (los buffers ya están reservados)
+    const cap = preset.particleCap ?? 1;
+    this.sparks.limit = Math.max(64, Math.round(this.sparks.max * cap));
+    this.dust.limit = Math.max(64, Math.round(this.dust.max * cap));
+    this.debris.limit = Math.max(64, Math.round(this.debris.max * cap));
     this.bulletDecals.limit = preset.maxDecals ?? 140;
     this.scorchDecals.limit = Math.max(8, Math.round((preset.maxDecals ?? 140) * 0.2));
   }
@@ -433,7 +449,7 @@ export class Effects {
     this._v.set(pos.x, 1.1 * scale, pos.z);
     this.debris.burst(this._v, this._c.set(color).multiplyScalar(0.7), 1, 10, 1.5, 4, 0.5, 1, 0.6);
     for (let i = 0; i < fx.deathCasings; i++) {
-      this.casings.spawn(this._v, new THREE.Vector3(rand(-3, 3), rand(2, 5), rand(-3, 3)));
+      this.casings.spawn(this._v, this._v2.set(rand(-3, 3), rand(2, 5), rand(-3, 3)));
     }
   }
 

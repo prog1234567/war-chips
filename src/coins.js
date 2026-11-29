@@ -1,11 +1,16 @@
 // =============================================================
 //  Coins: fichas doradas que saltan al morir un enemigo y vuelan hacia
-//  el jugador con efecto imán. Usa un pool de mallas para no crear basura.
+//  el jugador con efecto imán. Se dibujan con un InstancedMesh por nivel
+//  de multiplicador (3 draw calls por nivel, tengas 5 fichas o 500) y los
+//  datos de cada ficha salen de un pool para no crear basura.
 // =============================================================
 
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { chipEdgeTexture, chipFaceTexture } from './textures.js';
+
+/** Fichas simultáneas como máximo; las que no caben se cobran al instante (nunca se pierden). */
+const MAX_COINS = 360;
 
 export class CoinManager {
   constructor(scene) {
@@ -27,17 +32,30 @@ export class CoinManager {
     });
     // Un juego de materiales por nivel de multiplicador: cuanto más vale la ficha, más brilla
     this.tierMaterials = [];
+    this.tierMeshes = [];
     for (let t = 1; t <= CONFIG.combo.maxMultiplier; t++) {
       const f = face.clone();
       f.emissiveIntensity = 0.5 + (t - 1) * 0.7;
       if (t >= 4) f.emissive = new THREE.Color(0xffd860); // casi blanco-dorado
       const e = edge.clone();
       e.emissiveIntensity = 0.4 + (t - 1) * 0.4;
-      this.tierMaterials.push([e, f, f]); // grupos del cilindro: lateral, tapa, base
+      const mats = [e, f, f]; // grupos del cilindro: lateral, tapa, base
+      this.tierMaterials.push(mats);
+      const mesh = new THREE.InstancedMesh(this.geometry, mats, MAX_COINS);
+      mesh.count = 0;
+      mesh.frustumCulled = false; // las fichas se reparten por toda la arena
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(mesh);
+      this.tierMeshes.push(mesh);
     }
+    face.dispose();
+    edge.dispose();
     this._target = new THREE.Vector3();
     this._to = new THREE.Vector3();
+    this._dummy = new THREE.Object3D();
   }
+
+  get count() { return this.active.length; }
 
   /**
    * Suelta `count` fichas en `pos` con un estallido aleatorio.
@@ -46,29 +64,30 @@ export class CoinManager {
   drop(pos, count, value = 1) {
     const cfg = CONFIG.coins;
     const tier = Math.max(1, Math.min(this.tierMaterials.length, value));
+    let overflow = 0;
     for (let i = 0; i < count; i++) {
-      const mesh = this.pool.pop() || new THREE.Mesh(this.geometry);
-      mesh.material = this.tierMaterials[tier - 1];
-      mesh.position.set(
+      if (this.active.length >= MAX_COINS) { overflow += value * cfg.value; continue; }
+      const c = this.pool.pop() || { pos: new THREE.Vector3(), vel: new THREE.Vector3() };
+      c.pos.set(
         pos.x + (Math.random() - 0.5) * 0.4,
         Math.max(pos.y, 0.5),
         pos.z + (Math.random() - 0.5) * 0.4
       );
-      mesh.scale.setScalar(1);
-      this.scene.add(mesh);
       const a = Math.random() * Math.PI * 2;
       const s = cfg.burstSpeed * (0.5 + Math.random() * 0.7);
-      this.active.push({
-        mesh,
-        vel: new THREE.Vector3(Math.cos(a) * s, cfg.burstSpeed * (0.8 + Math.random() * 0.6), Math.sin(a) * s),
-        age: 0,
-        magnet: false,
-        magnetTime: 0,
-        seed: Math.random() * 10,
-        value: value * cfg.value,
-        size: 1 + (tier - 1) * 0.08, // las fichas valiosas son algo más grandes
-      });
+      c.vel.set(Math.cos(a) * s, cfg.burstSpeed * (0.8 + Math.random() * 0.6), Math.sin(a) * s);
+      c.age = 0;
+      c.magnet = false;
+      c.magnetTime = 0;
+      c.seed = Math.random() * 10;
+      c.value = value * cfg.value;
+      c.tier = tier - 1;
+      c.rotY = Math.random() * Math.PI;
+      c.size = 1 + (tier - 1) * 0.08; // las fichas valiosas son algo más grandes
+      this.active.push(c);
     }
+    // Demasiadas fichas en el suelo: el excedente se cobra directamente
+    if (overflow > 0) this.onCollect?.(overflow, pos);
   }
 
   update(dt, player) {
@@ -78,7 +97,7 @@ export class CoinManager {
 
     for (let i = this.active.length - 1; i >= 0; i--) {
       const c = this.active[i];
-      const pos = c.mesh.position;
+      const pos = c.pos;
       c.age += dt;
 
       this._to.subVectors(this._target, pos);
@@ -117,19 +136,41 @@ export class CoinManager {
       }
 
       // La ficha gira sobre su canto y late un poco para llamar la atención
-      c.mesh.rotation.y += dt * (c.magnet ? 18 : 6);
-      c.mesh.scale.setScalar(c.size * (1 + Math.sin(c.age * 10 + c.seed) * 0.12));
+      c.rotY += dt * (c.magnet ? 18 : 6);
     }
 
     if (this.active.length === 0) this.attractAll = false;
+    this.writeInstances();
+  }
+
+  /** Vuelca posiciones/rotaciones al InstancedMesh de cada nivel. */
+  writeInstances() {
+    const d = this._dummy;
+    const counts = this._counts || (this._counts = new Array(this.tierMeshes.length).fill(0));
+    counts.fill(0);
+    for (const c of this.active) {
+      const mesh = this.tierMeshes[c.tier];
+      d.position.copy(c.pos);
+      d.rotation.set(0, c.rotY, 0);
+      d.scale.setScalar(c.size * (1 + Math.sin(c.age * 10 + c.seed) * 0.12));
+      d.updateMatrix();
+      mesh.setMatrixAt(counts[c.tier]++, d.matrix);
+    }
+    for (let t = 0; t < this.tierMeshes.length; t++) {
+      const mesh = this.tierMeshes[t];
+      if (mesh.count === 0 && counts[t] === 0) continue;
+      mesh.count = counts[t];
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   collect(index) {
     const c = this.active[index];
-    this.active.splice(index, 1);
-    this.scene.remove(c.mesh);
-    this.pool.push(c.mesh);
-    this.onCollect?.(c.value, c.mesh.position);
+    // Quitar sin desplazar el array (el orden no importa)
+    const last = this.active.pop();
+    if (index < this.active.length) this.active[index] = last;
+    this.pool.push(c);
+    this.onCollect?.(c.value, c.pos);
   }
 
   /** Atrae todas las monedas del suelo (se usa al terminar una oleada). */
@@ -137,12 +178,17 @@ export class CoinManager {
     this.attractAll = true;
   }
 
+  /** Valor total de las fichas que siguen en el suelo. */
+  pendingValue() {
+    let v = 0;
+    for (const c of this.active) v += c.value;
+    return v;
+  }
+
   clear() {
-    for (const c of this.active) {
-      this.scene.remove(c.mesh);
-      this.pool.push(c.mesh);
-    }
+    for (const c of this.active) this.pool.push(c);
     this.active.length = 0;
     this.attractAll = false;
+    this.writeInstances();
   }
 }

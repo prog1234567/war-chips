@@ -364,6 +364,14 @@ export class RouletteSystem {
 
   /** Activa o desactiva la ruleta expandida (28 casillas, desbloqueable en Arsenal). */
   setExpanded(on) {
+    // Subir de nivel con la ruleta abierta (por el XP de una tirada) no debe cambiar
+    // la rueda bajo la bolita: se aplica al cerrar.
+    if (this.isOpen) {
+      this._pendingExpanded = Boolean(on);
+      return;
+    }
+    this._pendingExpanded = undefined;
+    if (this.expanded === Boolean(on) && this.el?.numGrid?.childElementCount) return;
     this.expanded = Boolean(on);
     WHEEL_SLOTS = buildWheelSlots(this.expanded);
     N_SLOTS = WHEEL_SLOTS.length;
@@ -545,6 +553,8 @@ export class RouletteSystem {
     this.particles.length = 0;
     this.rain.innerHTML = '';
     this.root.classList.add('hidden');
+    this.phase = 'bet';
+    if (this._pendingExpanded !== undefined) this.setExpanded(this._pendingExpanded);
     this.onClose?.({ skipped });
   }
 
@@ -567,6 +577,7 @@ export class RouletteSystem {
     this.particles.length = 0;
     this.rain.innerHTML = '';
     this.root.classList.add('hidden');
+    if (this._pendingExpanded !== undefined) this.setExpanded(this._pendingExpanded);
     this.onHistoryChange?.(this.history);
   }
 
@@ -577,6 +588,11 @@ export class RouletteSystem {
     const cfg = CONFIG.roulette;
     const coins = this.getCoins();
     const isDouble = this.phase === 'double_bet';
+    // Tras perder, la apuesta elegida puede superar las fichas que quedan
+    if (this.phase === 'bet') {
+      if (coins <= 0) this.betAmount = 0;
+      else this.betAmount = clamp(this.betAmount || cfg.minBet, Math.min(cfg.minBet, coins), coins);
+    }
     const stake = isDouble ? this.activeStake : this.betAmount;
 
     this.el.wave.textContent = this.wave;

@@ -23,7 +23,7 @@ import { Effects } from './effects.js';
 import { Buffs } from './buffs.js';
 import { SlotSystem, RARITY_COLORS } from './slots.js';
 import { RouletteSystem } from './roulette.js';
-import { initAudio, sfx, music, toggleMute, changeVolume, setMasterVolume, setMusicVolume, setSfxVolume } from './audio.js';
+import { initAudio, sfx, music, toggleMute, changeVolume, setMasterVolume, setMusicVolume, setSfxVolume, setAudioSuspended } from './audio.js';
 import { Combo } from './combo.js';
 import { createComboFxPass } from './postfx.js';
 import { UI } from './ui.js';
@@ -34,16 +34,37 @@ import { ProgressionSystem } from './progression.js';
 import { ChestSystem } from './chests.js';
 import { Menu } from './menu.js';
 import { getMap, nextMapId, unlockedMaps } from './maps.js';
+import { ErrorReporter } from './errors.js';
+import { PerfPanel } from './perfPanel.js';
+import { AutoTest } from './autotest.js';
+
+// Captura global de errores: lo primero, para cubrir también la inicialización
+const errors = new ErrorReporter();
 
 // ---------- Renderer ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+} catch (err) {
+  errors.reportFatal('WEBGL NO DISPONIBLE',
+    'Tu navegador o tu tarjeta gráfica no permiten crear un contexto WebGL 2. Activa la aceleración por hardware o prueba otro navegador.');
+  throw err;
+}
+// EffectComposer dibuja varios pases por frame: se reinician las estadísticas a mano
+// al principio de cada frame para que el panel F3 muestre el total real.
+renderer.info.autoReset = false;
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  errors.reportFatal('SE HA PERDIDO EL CONTEXTO GRÁFICO',
+    'El navegador ha reiniciado la tarjeta gráfica (driver, falta de memoria o demasiadas pestañas). Recarga para seguir jugando.');
+});
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.maxPixelRatio));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = CONFIG.render.exposure;
 renderer.shadowMap.enabled = CONFIG.render.shadows;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoft ya no existe en three r18x (se usaba PCF igualmente)
 document.getElementById('app').appendChild(renderer.domElement);
 
 // ---------- Escena y cámara ----------
@@ -201,7 +222,8 @@ menu.onWipeProgress = () => {
 };
 
 function applyResolution() {
-  const w = window.innerWidth, h = window.innerHeight;
+  // Ventana minimizada o en un panel de 0 px: un framebuffer de 0x0 da errores de WebGL
+  const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
   const pr = Math.min(window.devicePixelRatio, currentPreset.pixelRatio) * resScale;
   renderer.setPixelRatio(pr);
   renderer.setSize(w, h);
@@ -220,6 +242,8 @@ function applyQuality(key) {
   bloomPass.enabled = currentPreset.bloom;
   world.setQuality(currentPreset);
   effects.setQuality(currentPreset);
+  enemies.setQuality(currentPreset);
+  slots.setLightsEnabled(CONFIG.slots.machineLights && currentPreset.machineLights !== false);
   applyResolution();
 }
 
@@ -248,9 +272,19 @@ const game = {
   hitStop: 0, wasCrouching: false, waitingRoulette: false, pendingRouletteWave: 0,
   mapMode: 'rotation', fixedMapId: CONFIG.maps.defaultId, startMapId: CONFIG.maps.defaultId,
   transitioning: false, debugStats: CONFIG.debug.showStats,
+  pendingMapId: null,          // cambio de mapa pedido, a la espera de que acabe una tirada/cofre
+  intermissionPending: false,  // oleada superada, esperando a abrir la ruleta o a seguir
+  rouletteWaitT: 0,            // tiempo esperando a que se vacíe la arena para abrir la ruleta
+  mapEpoch: 0,                 // sube al cambiar de mapa: invalida acciones retrasadas del mapa viejo
+  godMode: false,              // solo para el test automático
 };
-const timers = []; // acciones retrasadas: { t, fn }
-const later = (t, fn) => timers.push({ t, fn });
+// Se crean al final (necesitan todos los sistemas); declarados aquí para los callbacks
+let perf = null;      // panel de rendimiento (F3)
+let autotest = null;  // test automático con bot (F8)
+
+const timers = []; // acciones retrasadas: { t, fn, epoch }
+/** Acción retrasada. Con `mapBound`, se descarta si entretanto se cambia de mapa. */
+const later = (t, fn, mapBound = false) => timers.push({ t, fn, epoch: mapBound ? game.mapEpoch : -1 });
 
 const _tmp = new THREE.Vector3();
 
@@ -276,12 +310,38 @@ function selectedStartMapId() {
  * No toca salud, armas, fichas ni combo: solo geometría y posiciones.
  */
 function applyMap(mapId, { teleport = false } = {}) {
+  game.mapEpoch++;
   const map = world.rebuild(mapId);
   slots.rebuild(world);
   chests.rebuild(world);
   if (teleport) player.placeAt(world.getPlayerSpawn());
   ui.setMapName(map.nombre);
+  warmScene();
   return map;
+}
+
+const TEXTURE_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap'];
+/**
+ * Compila shaders y sube texturas de TODO el mapa (no solo lo que está en cámara)
+ * mientras se ve la pantalla de carga. Si no, cada objeto nuevo provocaba un tirón
+ * la primera vez que entraba en el encuadre.
+ */
+function warmScene() {
+  try {
+    renderer.compile(scene, camera);
+    const seen = new Set();
+    scene.traverse((o) => {
+      if (!o.material) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        for (const k of TEXTURE_SLOTS) {
+          const t = m[k];
+          if (t && !seen.has(t)) { seen.add(t); renderer.initTexture(t); }
+        }
+      }
+    });
+  } catch (err) {
+    console.warn('[warmScene]', err);
+  }
 }
 
 function nextRunMapId() {
@@ -294,10 +354,11 @@ function nextRunMapId() {
 
 /** Tras la ruleta (o la pausa entre oleadas) decide si toca cambiar de mapa. */
 function finishIntermission(wave) {
+  game.intermissionPending = false;
   if (maybeRotateMap(wave)) return;
   waves.locked = false;
   waves.timer = CONFIG.roulette.nextWaveCountdown;
-  input.requestLock();
+  if (fsm.is(STATES.PLAYING)) input.requestLock();
 }
 
 function maybeRotateMap(wave) {
@@ -310,29 +371,30 @@ function maybeRotateMap(wave) {
   return true;
 }
 
-/** Pantalla de carga + reconstrucción del mapa conservando la partida. */
+/**
+ * Pide un cambio de mapa conservando la partida. Si hay una tirada de tragaperras o
+ * un cofre abriéndose, espera a que terminen (si no, el premio ya pagado se perdería
+ * al destruir la máquina/cofre). Lo arranca updatePlaying().
+ */
 function startMapTransition(mapId) {
-  if (game.transitioning) return;
+  if (game.transitioning || game.pendingMapId) return;
+  game.pendingMapId = mapId;
+  waves.locked = true;
+}
+
+function beginPendingTransition() {
+  const mapId = game.pendingMapId;
+  game.pendingMapId = null;
   const map = getMap(mapId);
   const tr = CONFIG.maps.transition;
   game.transitioning = true;
   waves.locked = true;
   ui.showMapLoading(map, tr);
-  input.exitLock();
+  // Nota: NO se suelta el Pointer Lock. Hacerlo disparaba la pausa automática encima de
+  // la pantalla de carga; durante la transición la entrada ya está bloqueada (busy).
 
   later(tr.loadDelay, () => {
-    // Recoge cualquier ficha suelta antes de limpiar para no perder nada en el cambio de zona
-    if (coins.active.length) {
-      let extra = 0;
-      for (const c of coins.active) extra += c.value;
-      if (extra > 0) addCoins(extra);
-      coins.clear();
-    }
-    enemies.clear();
-    bullets.clear();
-    grenades.clear();
-    chests.reset();
-    applyMap(mapId, { teleport: true });
+    rebuildArena(mapId);
     waves.timer = CONFIG.maps.rotation.nextWaveCountdown;
     later(tr.holdTime, () => {
       ui.hideMapLoading();
@@ -341,6 +403,34 @@ function startMapTransition(mapId) {
       if (fsm.is(STATES.PLAYING) && !roulette.isOpen) input.requestLock();
     });
   });
+}
+
+/**
+ * Limpia lo que depende del mapa y lo reconstruye. Las fichas sueltas se cobran,
+ * los enemigos vivos (p. ej. un jefe) se recolocan en los puntos de aparición del
+ * mapa nuevo en vez de quedarse dentro de una pared.
+ */
+function rebuildArena(mapId) {
+  const pending = coins.pendingValue();
+  if (pending > 0) addCoins(pending);
+  coins.clear();
+  chests.resolvePending();
+  bullets.clear();
+  grenades.clear();
+  chests.reset();
+  applyMap(mapId, { teleport: true });
+  relocateEnemies();
+}
+
+function relocateEnemies() {
+  for (const e of [...enemies.corpses]) enemies.releaseSoldier(e.soldier);
+  enemies.corpses.length = 0;
+  for (const e of enemies.list) {
+    const s = enemies.randomEdgePosition(world, player, e.type === 'boss');
+    e.position.set(s.x, CONFIG.enemies.spawnDropHeight, s.z);
+    e.vel.set(s.inX * 2.5, 1.5, s.inZ * 2.5);
+    e.state = 'dropping';
+  }
 }
 
 function addCoins(n) {
@@ -405,6 +495,7 @@ weapons.onHits = (hits, dir, inst) => {
     effects.impact(hit.point, data.enemy.cfg.armor > 0 ? 'armor' : 'soldier', data.enemy.cfg.uniform);
   }
   for (const [enemy, a] of perEnemy) {
+    if (!enemy.alive) continue; // lo mató una explosión anterior de este mismo disparo
     const { killed, dealt } = enemies.damage(enemy, a.damage, dir.x, dir.z);
     ui.damageNumber(a.point, dealt, a.head ? 'head' : a.crit ? 'crit' : 'normal');
     ui.hitMarker(killed);
@@ -492,7 +583,8 @@ enemies.onShoot = (origin, dir, speed, damage) => {
 
 /** Daño al jugador desde cualquier fuente (respeta invulnerabilidad y escudo). */
 function hurtPlayer(amount, knockX = 0, knockZ = 0, knockForce = 0) {
-  if (buffs.has('invuln') || player.invulnerable > 0) return;
+  if (!fsm.is(STATES.PLAYING) || player.isDead) return;
+  if (game.godMode || buffs.has('invuln') || player.invulnerable > 0) return;
   const shield = buffs.get('shield');
   if (shield) {
     const absorbed = Math.min(shield.value, amount);
@@ -565,9 +657,19 @@ slots.onSpend = (cost) => spendCoins(cost);
 /** Suelta fichas desde la bandeja de la máquina en varias tandas. */
 function chipShower(machine, total, bursts = 5) {
   const per = Math.ceil(total / bursts);
+  const epoch = game.mapEpoch;
+  let given = 0;
   for (let i = 0; i < bursts; i++) {
-    later(0.15 * i, () => coins.drop(machine.trayPoint, Math.min(per, total - per * i)));
+    const n = Math.max(0, Math.min(per, total - per * i));
+    if (n <= 0) continue;
+    later(0.15 * i, () => {
+      // Si entretanto se cambió de mapa, la máquina ya no existe: se cobra directamente
+      if (epoch !== game.mapEpoch) addCoins(n);
+      else coins.drop(machine.trayPoint, n);
+    });
+    given += n;
   }
+  return given;
 }
 
 /** Trampa: soldados caen alrededor de la máquina. */
@@ -579,7 +681,8 @@ function ambush(machine, n) {
     const x = Math.max(-lim, Math.min(lim, machine.front.x + Math.cos(a) * r));
     const z = Math.max(-lim, Math.min(lim, machine.front.z + Math.sin(a) * r));
     const dx = machine.front.x - x, dz = machine.front.z - z, len = Math.hypot(dx, dz) || 1;
-    later(i * 0.25, () => enemies.spawn(waves.pickType(waves.wave + 1), x, z, Math.max(1, waves.wave), dx / len, dz / len));
+    // Ligado al mapa: tras un cambio de mapa, (x, z) podría caer dentro de una pared
+    later(i * 0.25, () => enemies.spawn(waves.pickType(waves.wave + 1), x, z, Math.max(1, waves.wave), dx / len, dz / len), true);
   }
 }
 
@@ -803,11 +906,13 @@ waves.onWaveCleared = (n) => {
   coins.attractAllCoins(); // todas las fichas del suelo vuelan hacia ti
   progression.recordWaveClear(n);
   game.pendingRouletteWave = n;
+  game.intermissionPending = true;
   waves.locked = true;
   if (game.mode?.roulette) {
     later(CONFIG.roulette.openDelay, () => {
-      if (fsm.is(STATES.PLAYING) && waves.state === 'intermission' && waves.locked) {
+      if (fsm.is(STATES.PLAYING) && waves.state === 'intermission' && waves.locked && !roulette.isOpen) {
         game.waitingRoulette = true;
+        game.rouletteWaitT = 0;
       }
     });
   } else {
@@ -852,6 +957,13 @@ function cleanArena() {
   ui.setWaveModifier([]);
   ui.setRouletteHistory([]);
   timers.length = 0;
+  game.pendingMapId = null;
+  game.intermissionPending = false;
+  game.rouletteWaitT = 0;
+  game.mapEpoch++;
+  smokeTimer = 0;
+  moteAccum = 0;
+  if (!autotest?.botActive) input.resetState();
   game.coins = 0;
   game.coinsEarned = 0;
   game.coinsSpent = 0;
@@ -992,6 +1104,8 @@ fsm.on(STATES.PLAYING, {
 
 fsm.on(STATES.PAUSED, {
   enter() {
+    input.exitLock(); // pausa por foco perdido, error o test: que el ratón quede libre
+    input.resetState(); // ninguna tecla/clic se queda "pegado" al volver
     ui.setScope(false);
     ui.setHudMode('dim');
     music.pause(true);
@@ -1003,6 +1117,12 @@ fsm.on(STATES.PAUSED, {
 fsm.on(STATES.GAMEOVER, {
   enter(_prev, { result, recordInfo, progressionSummary } = {}) {
     input.exitLock();
+    // Morir durante un cambio de mapa: que la pantalla de carga no tape el resumen
+    ui.hideMapLoading();
+    game.transitioning = false;
+    game.pendingMapId = null;
+    game.waitingRoulette = false;
+    timers.length = 0;
     slots.reset();
     chests.reset();
     roulette.reset();
@@ -1032,12 +1152,55 @@ menu.onQuitToMenu = () => {
   fsm.set(STATES.MENU);
 };
 
-// Salir del Pointer Lock (ESC) pausa la partida (salvo si la ruleta liberó el ratón)
+/** Pausa "segura" desde cualquier situación de juego (foco perdido, error, puntero...). */
+function autoPause() {
+  if (autotest?.botActive) return; // el bot juega sin ratón ni foco
+  if (fsm.is(STATES.PLAYING)) fsm.set(STATES.PAUSED);
+}
+
+// Salir del Pointer Lock (ESC, Alt+Tab, notificación del sistema...) pausa la partida,
+// salvo si la ruleta liberó el ratón a propósito
 input.onLockChange = (locked) => {
-  if (!locked && fsm.is(STATES.PLAYING) && !roulette.isOpen) {
+  if (!locked && !roulette.isOpen) autoPause();
+};
+// El navegador rechazó el Pointer Lock (pedido sin gesto o justo después de ESC):
+// sin esto la partida seguiría corriendo sin poder apuntar ni abrir la pausa
+input.onLockError = () => {
+  if (!roulette.isOpen) autoPause();
+};
+
+// Ventana sin foco o pestaña en segundo plano: pausa (aunque la ruleta esté abierta)
+window.addEventListener('blur', () => autoPause());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    autoPause();
+    if (!autotest?.botActive) setAudioSuspended(true);
+  } else {
+    setAudioSuspended(false);
+    clock.getDelta(); // descarta el tiempo pasado en segundo plano
+  }
+});
+
+// Aviso de error: la partida se pausa para que no siga corriendo sin control
+errors.onShow = () => {
+  if (fsm.is(STATES.PLAYING)) {
+    if (autotest?.botActive) return; // el bot anota el error y sigue
     fsm.set(STATES.PAUSED);
   }
+  input.exitLock();
 };
+errors.onMenu = () => {
+  try {
+    if (fsm.is(STATES.MENU)) menu.show('main');
+    else fsm.set(STATES.MENU);
+  } catch (err) {
+    errors.report(err, 'volver al menú');
+  }
+};
+
+// Avisos del guardado (corrupto, sin almacenamiento, cuota llena)
+saveStore.onWriteError = () => ui.toast('⚠ NO SE PUDO GUARDAR EL PROGRESO', '#ff6e61');
+saveStore.warnings.forEach((w, i) => setTimeout(() => ui.toast(`⚠ ${w}`, '#ff6e61'), 800 + i * 2800));
 
 /** Silencio (M) y volumen (+ / -): funcionan en cualquier estado. */
 function audioKeys() {
@@ -1071,7 +1234,9 @@ function debugKeys() {
   }
   if (input.consumePress(d.clearWaveKey)) {
     addCoins(d.chipsAmount);
-    if (!roulette.isOpen && !slots.busy) {
+    // Solo con una oleada en curso: repetirlo en la intermisión abría la ruleta dos veces
+    const inWave = waves.state !== 'intermission' || waves.wave === 0;
+    if (inWave && !roulette.isOpen && !slots.busy && !game.transitioning && !game.pendingMapId) {
       waves.forceClear();
       ui.toast(`DEBUG: Oleada completada (+${d.chipsAmount} fichas)`, '#00f0ff');
     } else {
@@ -1079,32 +1244,37 @@ function debugKeys() {
     }
   }
   if (input.consumePress(d.nextMapKey)) {
-    if (game.transitioning || slots.busy || roulette.isOpen) {
-      ui.toast('DEBUG: espera a terminar la interacción', '#ff6e61');
-    } else {
-      const id = nextMapId(world.currentMap.id, 'fixed');
-      applyMap(id, { teleport: true });
-      waves.locked = false;
-      if (game.debugStats) {
-        const info = renderer.info;
-        ui.setDebugStats(
-          `GEO ${info.memory.geometries} · TEX ${info.memory.textures} · CALLS ${info.render.calls} · TRI ${info.render.triangles}`
-        );
-      }
-      ui.toast(`DEBUG: ZONA → ${world.currentMap.nombre}`, '#00f0ff');
-    }
+    if (debugNextMap()) ui.toast(`DEBUG: ZONA → ${world.currentMap.nombre}`, '#00f0ff');
+    else ui.toast('DEBUG: espera a terminar la interacción', '#ff6e61');
   }
-  if (input.consumePress(d.statsKey)) {
-    game.debugStats = !game.debugStats;
-    if (!game.debugStats) ui.setDebugStats(null);
-    ui.toast(`DEBUG: contador ${game.debugStats ? 'ON' : 'OFF'}`, '#d8d4c4');
-  }
+  if (input.consumePress(d.statsKey)) togglePerfPanel();
+}
+
+/** Cambio de mapa inmediato (depuración y test automático). No toca waves.locked. */
+function debugNextMap() {
+  if (game.transitioning || game.pendingMapId || slots.busy || chests.busy || roulette.isOpen) return false;
+  rebuildArena(nextMapId(world.currentMap.id, 'fixed'));
+  return true;
+}
+
+function togglePerfPanel() {
+  game.debugStats = !perf.visible;
+  perf.toggle(game.debugStats);
 }
 
 // =============================================================
 //  Bucle de juego
 // =============================================================
-const clock = new THREE.Clock();
+// Reloj propio (THREE.Clock está obsoleto): solo hace falta el delta entre frames
+const clock = {
+  last: performance.now(),
+  getDelta() {
+    const now = performance.now();
+    const d = (now - this.last) / 1000;
+    this.last = now;
+    return Math.max(0, d);
+  },
+};
 
 function updatePlaying(dt) {
   // Hit-stop: al matar, el juego se ralentiza unos milisegundos
@@ -1116,13 +1286,28 @@ function updatePlaying(dt) {
 
   debugKeys();
 
-  // Abrir la ruleta cuando termine el retraso y no haya tragaperras en marcha
-  if (game.waitingRoulette && !slots.busy && !roulette.isOpen) {
-    game.waitingRoulette = false;
-    ui.setRouletteMode(true);
-    input.exitLock();
-    roulette.open(game.pendingRouletteWave);
+  // Abrir la ruleta cuando termine el retraso, sin tragaperras/cofre en marcha y con la
+  // arena vacía: dentro de la ruleta no puedes moverte, así que una emboscada de la
+  // tragaperras o una bala en vuelo te matarían sin poder defenderte.
+  if (game.waitingRoulette && !roulette.isOpen) {
+    game.rouletteWaitT += dt;
+    const arenaClear = enemies.count === 0 && bullets.active.length === 0;
+    if (!arenaClear && game.rouletteWaitT > 20) {
+      // Rezagados que no aparecen (atascados o escondidos): se retiran para no bloquear
+      enemies.clear();
+      bullets.clear();
+    }
+    if (!slots.busy && !chests.busy && enemies.count === 0 && bullets.active.length === 0) {
+      game.waitingRoulette = false;
+      game.intermissionPending = false;
+      ui.setRouletteMode(true);
+      input.exitLock();
+      roulette.open(game.pendingRouletteWave);
+    }
   }
+
+  // Cambio de mapa pedido: arranca cuando no queda nada a medias
+  if (game.pendingMapId && !slots.busy && !chests.busy && !roulette.isOpen) beginPendingTransition();
 
   // ESC mientras la ruleta está abierta (pausa sin bloquear el puntero)
   if (roulette.isOpen && !roulette.spinning && input.consumePress('Escape')) {
@@ -1168,7 +1353,9 @@ function updatePlaying(dt) {
   slots.update(dt, player, input, { managePrompt: false });
   chests.update(dt);
   roulette.update(dt);
-  buffs.update(gameDt);
+  // Los potenciadores no se gastan dentro del casino ni en la pantalla de carga
+  // (un potenciador ganado en la ruleta caducaba antes de volver a combatir)
+  if (!roulette.isOpen && !game.transitioning) buffs.update(gameDt);
 
   // Interacción unificada con [E]: elige el cofre o tragaperras más cercano
   if (!busy) {
@@ -1189,10 +1376,13 @@ function updatePlaying(dt) {
   }
 
   for (let i = timers.length - 1; i >= 0; i--) {
-    timers[i].t -= gameDt;
-    if (timers[i].t <= 0) {
-      const t = timers.splice(i, 1)[0];
-      t.fn();
+    const tm = timers[i];
+    if (tm.epoch >= 0 && tm.epoch !== game.mapEpoch) { timers.splice(i, 1); continue; }
+    tm.t -= gameDt;
+    if (tm.t <= 0) {
+      timers.splice(i, 1);
+      tm.fn();
+      if (!fsm.is(STATES.PLAYING)) return; // la acción pudo terminar la partida
     }
   }
 
@@ -1243,7 +1433,6 @@ let fpsAccum = 0;
 let fpsFrames = 0;
 let currentFps = 60;
 let dynTimer = 0;
-let debugAccum = 0;
 
 function updateAtmosphere(dt) {
   if (fsm.is(STATES.MENU)) return; // el menú ya emite humo y motas en updateMenuCamera
@@ -1299,39 +1488,65 @@ function updateDynamicResolution(dt) {
   }
 }
 
+let loopFailures = 0;
+
 function loop() {
   requestAnimationFrame(loop);
-  // Limitar dt evita saltos enormes si la pestaña estuvo en segundo plano
-  const rawDt = clock.getDelta();
-  const dt = Math.min(rawDt, 0.05);
-
-  fpsAccum += rawDt;
-  fpsFrames++;
-  if (fpsAccum >= 0.25) {
-    currentFps = fpsFrames / fpsAccum;
-    fpsAccum = 0;
-    fpsFrames = 0;
-  }
-  ui.setFps(settings.get('showFps'), currentFps);
-  updateDynamicResolution(rawDt);
-
-  if (CONFIG.debug.enabled) {
-    debugAccum += rawDt;
-    if (debugAccum >= 0.5) {
-      debugAccum = 0;
-      if (game.debugStats) {
-        const info = renderer.info;
-        ui.setDebugStats(
-          `GEO ${info.memory.geometries} · TEX ${info.memory.textures} · CALLS ${info.render.calls} · TRI ${info.render.triangles}`
-        );
-      }
+  const t0 = performance.now();
+  try {
+    frame();
+    loopFailures = 0;
+  } catch (err) {
+    // Un error en un frame no debe congelar el juego: se informa, se pausa y se sigue
+    // dibujando. Si falla muchos frames seguidos, se deja de reintentar la lógica.
+    loopFailures++;
+    input.endFrame();
+    errors.report(err, 'bucle de juego');
+    if (fsm.is(STATES.PLAYING) && !autotest?.botActive) fsm.set(STATES.PAUSED);
+    if (loopFailures > 30 && !errors.fatal) {
+      errors.reportFatal('EL JUEGO NO PUEDE CONTINUAR',
+        `El mismo error se repite en cada frame (${err?.message ?? err}). Recarga la página.`);
     }
   }
+  perf.record(lastFrameMs, performance.now() - t0);
+}
+
+let lastFrameMs = 16.7;
+
+function frame() {
+  if (errors.fatal) return;
+  renderer.info.reset();
+  // Limitar dt evita saltos enormes si la pestaña estuvo en segundo plano o hubo un tirón
+  const rawDt = clock.getDelta();
+  const dt = Math.min(rawDt, 0.05);
+  lastFrameMs = rawDt * 1000;
+
+  // Un frame de más de 250 ms (vuelta de segundo plano, depurador, carga de shaders)
+  // no cuenta para las estadísticas: bajaría la resolución dinámica sin motivo
+  if (rawDt < 0.25) {
+    fpsAccum += rawDt;
+    fpsFrames++;
+    if (fpsAccum >= 0.25) {
+      currentFps = fpsFrames / fpsAccum;
+      fpsAccum = 0;
+      fpsFrames = 0;
+    }
+    updateDynamicResolution(rawDt);
+  }
+  ui.setFps(settings.get('showFps'), currentFps);
+
+  if (input.consumePress(CONFIG.debug.perfKey)) togglePerfPanel();
+  if (input.consumePress(CONFIG.debug.autotestKey)) autotest.toggle();
 
   audioKeys();
   world.update(dt);
   updateAtmosphere(dt);
-  fsm.update(dt);
+  // El test automático puede pedir varios pasos de simulación por frame (más rápido)
+  const steps = autotest.update(rawDt);
+  for (let s = 0; s < steps; s++) {
+    autotest.drive(dt);
+    fsm.update(dt);
+  }
   effects.update(dt);
   if (fsm.is(STATES.PLAYING)) effects.applyShake(camera);
   ui.update(dt, camera);
@@ -1352,17 +1567,104 @@ function loop() {
     comboFx.uniforms.uGodrays.value = 0;
   }
   composer.render();
+  perf.captureRenderInfo();
 }
 
 // ---------- Redimensionado ----------
+// Se agrupan los eventos (arrastrar el borde de la ventana manda decenas por segundo
+// y cada uno recrea los render targets del postprocesado)
+let resizeTimer = 0;
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  applyResolution();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    camera.aspect = Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight);
+    camera.updateProjectionMatrix();
+    applyResolution();
+  }, 60);
 });
+
+// =============================================================
+//  Panel de rendimiento (F3) y test automático (F8 / consola)
+// =============================================================
+perf = new PerfPanel(renderer, () => ({
+  ESTADO: `${fsm.state}${roulette.isOpen ? ' · RULETA' : ''}${slots.busy ? ' · TRAGAPERRAS' : ''}${game.transitioning ? ' · CARGANDO' : ''}`,
+  OLEADA: `${waves.wave} ${waves.state}${waves.locked ? ' (bloqueada)' : ''}`,
+  ENEMIGOS: `${enemies.count} vivos · ${enemies.corpses.length} cuerpos · pool ${[...enemies.pool.values()].reduce((s, l) => s + l.length, 0)}`,
+  BALAS: `${bullets.active.length} enemigas · ${grenades.active.length} granadas`,
+  FICHAS: `${coins.count} en el suelo`,
+  PARTÍCULAS: `${effects.particleCount} · casquillos ${effects.casings.items.length}`,
+  DECALS: `${effects.bulletDecals.count + effects.scorchDecals.count}`,
+  OTROS: `cofres ${chests.count} · nº daño ${ui.damageNumberCount} · timers ${timers.length}`,
+  RESOLUCIÓN: `${(renderer.getPixelRatio()).toFixed(2)}x (escala ${resScale.toFixed(2)}) · ${settings.get('quality')}`,
+}));
+
+autotest = new AutoTest({
+  fsm, STATES, input, player, weapons, enemies, waves, roulette, slots, chests, coins, bullets,
+  effects, world, ui, game, settings, renderer, errors, perf,
+  setGod: (on) => { game.godMode = Boolean(on); },
+  play: () => menu.onPlay(settings.get('lastMode') ?? CONFIG.modes.defaultMode),
+  retry: () => menu.onRetry(),
+  resume: () => { if (fsm.is(STATES.PAUSED)) { menu.hideAll(); fsm.set(STATES.PLAYING); } },
+  pause: () => { if (fsm.is(STATES.PLAYING)) fsm.set(STATES.PAUSED); },
+  quitToMenu: () => fsm.set(STATES.MENU),
+  killPlayer: () => {
+    if (!fsm.is(STATES.PLAYING)) return;
+    player.health = 0;
+    ui.setHealth(0, player.maxHealth);
+    finishRun('death');
+  },
+  debugNextMap,
+  snapshot: () => ({
+    state: fsm.state, wave: waves.wave, waveState: waves.state, locked: waves.locked, timer: +waves.timer.toFixed(2),
+    toSpawn: waves.toSpawn, enemies: enemies.count, bullets: bullets.active.length,
+    rouletteOpen: roulette.isOpen, roulettePhase: roulette.phase, slotBusy: slots.busy, chestBusy: chests.busy,
+    waitingRoulette: game.waitingRoulette, transitioning: game.transitioning, pendingMapId: game.pendingMapId,
+    intermissionPending: game.intermissionPending, map: world.currentMap.id, timers: timers.length,
+  }),
+});
+window.warchipsTest = autotest; // consola: warchipsTest.start({ minutes: 5, speed: 2 })
+
+/**
+ * Compila de antemano los shaders de todo lo que aparece durante la partida (cada tipo
+ * de soldado, armas, fichas, balas...). Sin esto, la primera vez que salía un élite,
+ * un pesado o el jefe el juego se congelaba 1-3 s compilando.
+ */
+function prewarmShaders() {
+  const restore = [];
+  try {
+    restore.push(enemies.prewarm());
+    const rootVis = weapons.root.visible;
+    const models = Object.values(weapons.models).map((m) => [m.group, m.group.visible]);
+    weapons.root.visible = true;
+    for (const [g] of models) g.visible = true;
+    const flash = [weapons.flashSprite.visible, weapons.flashCone.visible, weapons.tracers[0].mesh.visible];
+    weapons.flashSprite.visible = weapons.flashCone.visible = weapons.tracers[0].mesh.visible = true;
+    restore.push(() => {
+      weapons.root.visible = rootVis;
+      for (const [g, v] of models) g.visible = v;
+      [weapons.flashSprite.visible, weapons.flashCone.visible, weapons.tracers[0].mesh.visible] = flash;
+    });
+    const far = new THREE.Matrix4().makeTranslation(0, -60, 0);
+    for (const m of coins.tierMeshes) { m.setMatrixAt(0, far); m.count = 1; }
+    restore.push(() => coins.writeInstances());
+    for (const src of [bullets, grenades]) {
+      const mesh = new THREE.Mesh(src.geometry, src.material);
+      mesh.position.set(0, -60, 0);
+      scene.add(mesh);
+      restore.push(() => scene.remove(mesh));
+    }
+    warmScene(); // shaders + texturas de todo lo que hay ahora en la escena
+  } catch (err) {
+    console.warn('[prewarm] no se pudieron precompilar los shaders', err);
+  } finally {
+    for (const fn of restore) fn();
+  }
+}
 
 // Arranque: aplicar opciones guardadas y entrar al menú principal
 for (const [k, v] of Object.entries(settings.all())) applySetting(k, v);
 settings.onChange(applySetting);
+prewarmShaders();
+if (CONFIG.debug.enabled && CONFIG.debug.showStats) perf.toggle(true);
 fsm.start();
 loop();

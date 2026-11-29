@@ -37,6 +37,21 @@ const SHARED = {
   brass: new THREE.MeshStandardMaterial({ color: 0xc29838, roughness: 0.35, metalness: 0.85 }),
   paidTrim: new THREE.MeshStandardMaterial({ color: 0x1a1c22, roughness: 0.45, metalness: 0.8 }),
 };
+const SHARED_MATS = new Set(Object.values(SHARED));
+
+// Las cajas solo tienen dos tamaños (caída / pago): sus cajas se comparten
+const boxCache = new Map();
+const sharedGeos = new Set();
+function sharedBox(w, h, d) {
+  const key = `${w.toFixed(4)}|${h.toFixed(4)}|${d.toFixed(4)}`;
+  let g = boxCache.get(key);
+  if (!g) {
+    g = new THREE.BoxGeometry(w, h, d);
+    boxCache.set(key, g);
+    sharedGeos.add(g);
+  }
+  return g;
+}
 
 // =============================================================
 //  Vista HUD de la carta del premio (no bloqueante)
@@ -147,7 +162,7 @@ class SupplyCrate {
     scene.add(this.group);
 
     const addBox = (parent, w, h, d, mat, px, py, pz) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      const m = new THREE.Mesh(sharedBox(w, h, d), mat);
       m.position.set(px, py, pz);
       m.castShadow = m.receiveShadow = true;
       parent.add(m);
@@ -260,18 +275,13 @@ class SupplyCrate {
   /** Quita el cofre de la escena y libera sus recursos. */
   dispose(scene) {
     scene.remove(this.group);
-    const shared = new Set(Object.values(SHARED));
+    const mats = new Set();
     this.group.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
+      if (o.geometry && !sharedGeos.has(o.geometry)) o.geometry.dispose();
       if (!o.material) return;
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      for (const m of mats) if (!shared.has(m)) m.dispose();
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) mats.add(m);
     });
-    this.beamMesh?.geometry?.dispose();
-    this.beamMat?.dispose();
-    this.beaconMat?.dispose();
-    this.pillar?.geometry?.dispose();
-    this.pillar?.material?.dispose();
+    for (const m of mats) if (!SHARED_MATS.has(m)) m.dispose();
   }
 
   setRarityColor(rarityKey) {
@@ -297,6 +307,12 @@ class SupplyCrate {
   resetPaid() {
     if (!this.isPaid) return;
     this.usesLeft = this.paidCfg.usesPerWave ?? 1;
+    // Abriéndose ahora mismo: se rearma al terminar, sin cancelar el premio ya pagado
+    if (this.state === 'opening') {
+      this.rearmAfterOpen = true;
+      return;
+    }
+    this.rearmAfterOpen = false;
     this.state = 'idle';
     this.animT = 0;
     this.lidPivot.rotation.x = 0;
@@ -350,11 +366,27 @@ export class ChestSystem {
 
   /** Limpia cofres caídos y reinicia al empezar/terminar partida. */
   reset() {
-    for (const c of this.droppedChests) this.scene.remove(c.group);
+    for (const c of this.droppedChests) c.dispose(this.scene);
     this.droppedChests.length = 0;
+    for (const c of this.paidChests) c.state = 'idle'; // fin de partida: nada a medias
     this.resetPaidUses();
     this.overlay.hide();
   }
+
+  /** ¿Hay algún cofre en plena apertura (premio aún sin entregar)? */
+  get busy() {
+    return this.paidChests.some((c) => c.state === 'opening') || this.droppedChests.some((c) => c.state === 'opening');
+  }
+
+  /** Entrega ya los premios de los cofres que se están abriendo (antes de cambiar de mapa). */
+  resolvePending() {
+    for (const c of [...this.paidChests, ...this.droppedChests]) {
+      if (c.state === 'opening') c.animT = CONFIG.chests.suspenseTime;
+    }
+    this.update(0);
+  }
+
+  get count() { return this.droppedChests.length; }
 
   /** Re-registra los colisionadores de cofres de pago tras reconstruir el mapa. */
   reattachToWorld(world) {
@@ -540,6 +572,9 @@ export class ChestSystem {
         if (!c.isPaid && c.animT > 2.6) {
           c.state = 'fading';
           c.animT = 0;
+        } else if (c.isPaid && c.rearmAfterOpen && c.animT > 2.6) {
+          c.state = 'idle';
+          c.resetPaid();
         }
         continue;
       }
@@ -554,7 +589,7 @@ export class ChestSystem {
   }
 
   removeDropped(crate) {
-    this.scene.remove(crate.group);
+    crate.dispose(this.scene);
     const idx = this.droppedChests.indexOf(crate);
     if (idx >= 0) this.droppedChests.splice(idx, 1);
   }

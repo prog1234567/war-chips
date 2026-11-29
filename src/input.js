@@ -15,6 +15,9 @@ export class Input {
     this.wheel = 0;             // rueda acumulada este frame (+ abajo, - arriba)
     this.locked = false;
     this.onLockChange = null;   // callback(locked: boolean)
+    this.onLockError = null;    // callback() si el navegador rechaza el Pointer Lock
+
+    document.addEventListener('pointerlockerror', () => this.onLockError?.());
 
     document.addEventListener('keydown', (e) => {
       if (!e.repeat) this.pressed.add(e.code);
@@ -24,6 +27,8 @@ export class Input {
       // Ctrl se usa para agacharse: bloquea atajos como Ctrl+D o Ctrl+S
       // (Ctrl+W no se puede bloquear en la mayoría de navegadores)
       if (this.locked && e.ctrlKey) e.preventDefault();
+      // F3 (panel de rendimiento) y F8 (test automático) no deben abrir la búsqueda del navegador
+      if (e.code === 'F3' || e.code === 'F8') e.preventDefault();
     });
     document.addEventListener('keyup', (e) => this.keys.delete(e.code));
 
@@ -89,9 +94,17 @@ export class Input {
   }
 
   requestLock() {
-    const p = this.element.requestPointerLock();
-    // En navegadores modernos devuelve una promesa que puede fallar si se pide demasiado pronto
-    if (p && p.catch) p.catch(() => {});
+    if (document.pointerLockElement === this.element) return;
+    let p;
+    try {
+      p = this.element.requestPointerLock();
+    } catch {
+      this.onLockError?.();
+      return;
+    }
+    // En navegadores modernos devuelve una promesa que puede fallar si se pide demasiado
+    // pronto (p. ej. justo después de pulsar ESC) o sin gesto del usuario.
+    if (p && p.catch) p.catch(() => this.onLockError?.());
   }
 
   exitLock() {

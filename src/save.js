@@ -12,13 +12,28 @@ const LEGACY_RECORDS_KEY = 'warchips.records.v1';
 
 const EMPTY_RECORD = { bestScore: 0, bestWave: 0, bestCombo: 0, bestKills: 0, plays: 0 };
 
-function readJson(key) {
+/**
+ * Lee y parsea una clave. Distingue "no existe" de "corrupto" y de
+ * "localStorage no disponible" para poder avisar al jugador.
+ * @returns {{ value: any, raw: string|null, status: 'ok'|'missing'|'corrupt'|'unavailable' }}
+ */
+function readJsonDetailed(key) {
+  let raw = null;
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : null;
+    raw = localStorage.getItem(key);
   } catch {
-    return null;
+    return { value: null, raw: null, status: 'unavailable' };
   }
+  if (raw == null || raw === '') return { value: null, raw: null, status: 'missing' };
+  try {
+    return { value: JSON.parse(raw), raw, status: 'ok' };
+  } catch {
+    return { value: null, raw, status: 'corrupt' };
+  }
+}
+
+function readJson(key) {
+  return readJsonDetailed(key).value;
 }
 
 function writeJson(key, value) {
@@ -26,9 +41,52 @@ function writeJson(key, value) {
     localStorage.setItem(key, JSON.stringify(value));
     return true;
   } catch {
-    // Modo privado o almacenamiento bloqueado: el juego sigue funcionando sin guardar
+    // Modo privado, cuota llena o almacenamiento bloqueado: el juego sigue sin guardar
     return false;
   }
+}
+
+/** Número finito dentro de [min, max]; si no lo es, `fallback`. */
+function num(v, fallback, min = -Infinity, max = Infinity) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+const strArray = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []);
+
+/** Ajustes con tipos y rangos válidos (un guardado editado a mano no puede romper el juego). */
+function sanitizeSettings(s) {
+  const d = CONFIG.settings.defaults;
+  const r = CONFIG.settings.ranges;
+  const src = s && typeof s === 'object' ? s : {};
+  const out = { ...d };
+  for (const k of Object.keys(src)) {
+    if (!(k in d)) out[k] = src[k]; // claves futuras: se conservan tal cual
+  }
+  out.masterVolume = num(src.masterVolume, d.masterVolume, 0, 1);
+  out.musicVolume = num(src.musicVolume, d.musicVolume, 0, 1);
+  out.sfxVolume = num(src.sfxVolume, d.sfxVolume, 0, 1);
+  out.sensitivity = num(src.sensitivity, d.sensitivity, r.sensitivity[0], r.sensitivity[1]);
+  out.fov = num(src.fov, d.fov, r.fov[0], r.fov[1]);
+  out.quality = CONFIG.render.presets[src.quality] ? src.quality : d.quality;
+  out.showFps = typeof src.showFps === 'boolean' ? src.showFps : d.showFps;
+  out.lastMode = typeof src.lastMode === 'string' ? src.lastMode : d.lastMode;
+  out.mapMode = src.mapMode === 'fixed' || src.mapMode === 'rotation' ? src.mapMode : d.mapMode;
+  out.mapId = typeof src.mapId === 'string' ? src.mapId : d.mapId;
+  out.mapOrder = src.mapOrder === 'random' || src.mapOrder === 'fixed' ? src.mapOrder : d.mapOrder;
+  return out;
+}
+
+function sanitizeRecords(rec) {
+  const out = {};
+  if (!rec || typeof rec !== 'object') return out;
+  for (const [mode, r] of Object.entries(rec)) {
+    if (!r || typeof r !== 'object') continue;
+    out[mode] = {};
+    for (const k of Object.keys(EMPTY_RECORD)) out[mode][k] = num(r[k], 0, 0, 1e12);
+  }
+  return out;
 }
 
 /** Estructura por defecto de una partida guardada en la versión actual. */
@@ -143,28 +201,33 @@ export function migrateSave(raw) {
 
   // Sanitización final contra el esquema actual
   const base = defaultSave();
-  const p = data.progression ?? {};
+  const p = data.progression && typeof data.progression === 'object' ? data.progression : {};
   const bp = base.progression;
+  const stats = {};
+  for (const k of Object.keys(bp.stats)) stats[k] = num(p.stats?.[k], 0, 0, 1e12);
   return {
     version: SAVE_VERSION,
-    settings: { ...base.settings, ...(data.settings ?? {}) },
-    records: { ...(data.records ?? {}) },
+    settings: sanitizeSettings(data.settings),
+    records: sanitizeRecords(data.records),
     progression: {
-      totalXp: Math.max(0, Number(p.totalXp) || 0),
-      unlocked: Array.isArray(p.unlocked) ? [...new Set(['weapon_rifle', 'skin_standard', ...p.unlocked])] : [...bp.unlocked],
+      // Tope finito: levelFromTotalXp(Infinity) sería un bucle infinito al cargar
+      totalXp: Math.floor(num(p.totalXp, 0, 0, 1e9)),
+      unlocked: [...new Set(['weapon_rifle', 'skin_standard', ...strArray(p.unlocked)])],
       equipped: {
-        startWeapon: p.equipped?.startWeapon || bp.equipped.startWeapon,
-        weaponSkin: p.equipped?.weaponSkin || bp.equipped.weaponSkin,
-        perks: Array.isArray(p.equipped?.perks) ? [...p.equipped.perks] : [],
-        casino: Array.isArray(p.equipped?.casino) ? [...p.equipped.casino] : [],
+        startWeapon: typeof p.equipped?.startWeapon === 'string' ? p.equipped.startWeapon : bp.equipped.startWeapon,
+        weaponSkin: typeof p.equipped?.weaponSkin === 'string' ? p.equipped.weaponSkin : bp.equipped.weaponSkin,
+        perks: strArray(p.equipped?.perks),
+        casino: strArray(p.equipped?.casino),
       },
-      stats: { ...bp.stats, ...(p.stats ?? {}) },
+      stats,
       daily: {
         date: typeof p.daily?.date === 'string' ? p.daily.date : '',
-        missions: Array.isArray(p.daily?.missions) ? p.daily.missions : [],
-        pendingBonusChips: Math.max(0, Number(p.daily?.pendingBonusChips) || 0),
+        missions: (Array.isArray(p.daily?.missions) ? p.daily.missions : [])
+          .filter((m) => m && typeof m === 'object' && typeof m.id === 'string')
+          .map((m) => ({ id: m.id, progress: num(m.progress, 0, 0, 1e9), completed: m.completed === true })),
+        pendingBonusChips: Math.floor(num(p.daily?.pendingBonusChips, 0, 0, 1e6)),
       },
-      achievements: Array.isArray(p.achievements) ? [...new Set(p.achievements)] : [],
+      achievements: [...new Set(strArray(p.achievements))],
     },
   };
 }
@@ -174,10 +237,31 @@ export function migrateSave(raw) {
 // =============================================================
 export class SaveStore {
   constructor() {
-    const raw = readJson(SAVE_KEY);
+    /** Avisos para mostrar al jugador (guardado corrupto, almacenamiento bloqueado...). */
+    this.warnings = [];
+    this.writeFailed = false;
+
+    const read = readJsonDetailed(SAVE_KEY);
+    let raw = read.value;
+    if (read.status === 'unavailable') {
+      this.warnings.push('ALMACENAMIENTO BLOQUEADO: EL PROGRESO NO SE GUARDARÁ');
+    } else if (read.status === 'corrupt' || (read.status === 'ok' && (!raw || typeof raw !== 'object' || Array.isArray(raw)))) {
+      // Se guarda una copia del original para poder recuperarlo a mano
+      try { localStorage.setItem(`${SAVE_KEY}.corrupt`, read.raw ?? JSON.stringify(raw)); } catch { /* sin espacio */ }
+      this.warnings.push('GUARDADO DAÑADO: SE HA RESTABLECIDO (COPIA EN warchips.save.corrupt)');
+      raw = null;
+    }
+
     const hadRaw = raw !== null;
     const rawVer = raw?.version ?? 0;
-    this.data = migrateSave(raw);
+    try {
+      this.data = migrateSave(hadRaw ? raw : (read.status === 'missing' ? null : {}));
+    } catch (err) {
+      console.error('[save] guardado ilegible, se restablece', err);
+      try { localStorage.setItem(`${SAVE_KEY}.corrupt`, read.raw ?? ''); } catch { /* ignorar */ }
+      this.warnings.push('GUARDADO INCOMPATIBLE: SE HA RESTABLECIDO');
+      this.data = defaultSave();
+    }
     if (!hadRaw || rawVer !== SAVE_VERSION) {
       this.save();
     }
@@ -185,7 +269,12 @@ export class SaveStore {
 
   save() {
     this.data.version = SAVE_VERSION;
-    return writeJson(SAVE_KEY, this.data);
+    const ok = writeJson(SAVE_KEY, this.data);
+    if (!ok && !this.writeFailed) {
+      this.writeFailed = true;
+      this.onWriteError?.();
+    }
+    return ok;
   }
 
   /** Borra todo el progreso, desbloqueos, misiones, logros y récords (mantiene ajustes de audio/vídeo). */

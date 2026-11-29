@@ -5,6 +5,7 @@
 // =============================================================
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from './config.js';
 import { getGlowTexture } from './effects.js';
 import { clothDetailMaps, gunMetalDetailMaps } from './textures.js';
@@ -80,33 +81,50 @@ function materialsFor(key, cfg) {
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
+// Piezas pequeñas: se ocultan a distancia (LOD) y nunca proyectan sombra
+const DETAIL_GEOS = new Set([
+  GEO.belt, GEO.buckle, GEO.canteen, GEO.antenna, GEO.kneePad, GEO.pouch, GEO.pad,
+  GEO.helmetRim, GEO.goggles, GEO.gunMag, GEO.gunOptic,
+]);
+
+/**
+ * Geometrías fusionadas por (tipo, articulación, material, detalle). Todas las piezas
+ * rígidas que cuelgan de la misma articulación con el mismo material se dibujan en
+ * una sola llamada, y la geometría se comparte entre todos los soldados del tipo.
+ */
+const mergedCache = new Map();
+
 export class Soldier {
   constructor(typeKey, cfg) {
     const m = materialsFor(typeKey, cfg);
     this.type = typeKey;
     this.scale = cfg.scale;
-    this.meshes = []; // mallas visibles (para el flash de impacto)
+    this.meshes = [];       // mallas visibles (para el flash de impacto)
+    this.detailMeshes = []; // piezas pequeñas (LOD)
+    this.coreMeshes = [];   // piezas grandes (proyectan sombra de cerca)
+    this.lodFar = false;
+    this.lodShadow = true;
 
     this.root = new THREE.Group();   // posición en el mundo + orientación (yaw)
     this.model = new THREE.Group();  // escala + rotación de la caída
     this.model.scale.setScalar(cfg.scale);
     this.root.add(this.model);
 
+    // Las piezas se acumulan por articulación y se fusionan al final del constructor
+    const parts = new Map(); // pivot -> [{ geo, mat, x, y, z }]
+    const pivotIds = new Map();
     const add = (parent, geo, mat, x = 0, y = 0, z = 0) => {
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, y, z);
-      mesh.castShadow = true;
-      mesh.userData.mat = mat;
-      parent.add(mesh);
-      this.meshes.push(mesh);
-      return mesh;
+      if (!parts.has(parent)) parts.set(parent, []);
+      parts.get(parent).push({ geo, mat, x, y, z });
     };
     const pivot = (parent, x, y, z) => {
       const g = new THREE.Group();
       g.position.set(x, y, z);
       parent.add(g);
+      pivotIds.set(g, pivotIds.size);
       return g;
     };
+    pivotIds.set(this.model, -1);
 
     // --- Piernas (cadera → rodilla) ---
     this.legs = [-1, 1].map((side) => {
@@ -166,6 +184,7 @@ export class Soldier {
     add(this.gun, GEO.gunStock, m.vest, 0, -0.01, -0.3);
     if (typeKey === 'rifleman' || typeKey === 'elite' || typeKey === 'boss') add(this.gun, GEO.gunOptic, SHARED.visor, 0, 0.07, 0.02);
     this.muzzle = pivot(this.gun, 0, 0.01, 0.58);
+    this.buildMerged(typeKey, parts, pivotIds);
     this.muzzleFlash = new THREE.Sprite(SHARED.muzzle);
     this.muzzleFlash.scale.setScalar(0.45);
     this.muzzleFlash.visible = false;
@@ -186,6 +205,75 @@ export class Soldier {
     this.flashOn = false;
     this.dead = false;
     this.deathT = 0;
+  }
+
+  /** Fusiona las piezas de cada articulación por material (geometría cacheada por tipo). */
+  buildMerged(typeKey, parts, pivotIds) {
+    for (const [parent, list] of parts) {
+      const groups = new Map(); // `${uuid material}|${detalle}` -> piezas
+      for (const p of list) {
+        const detail = DETAIL_GEOS.has(p.geo);
+        const k = `${p.mat.uuid}|${detail ? 1 : 0}`;
+        if (!groups.has(k)) groups.set(k, { mat: p.mat, detail, items: [] });
+        groups.get(k).items.push(p);
+      }
+      let gi = 0;
+      for (const grp of groups.values()) {
+        // La clave usa el orden de aparición (no el uuid): igual para todas las variantes del tipo
+        const cacheKey = `${typeKey}|${pivotIds.get(parent)}|${gi++}`;
+        let geo = mergedCache.get(cacheKey);
+        if (!geo) {
+          const geos = grp.items.map((it) => {
+            const g = it.geo.clone().translate(it.x, it.y, it.z);
+            return g;
+          });
+          geo = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+          if (geos.length > 1) for (const g of geos) g.dispose();
+          mergedCache.set(cacheKey, geo);
+        }
+        const mesh = new THREE.Mesh(geo, grp.mat);
+        mesh.castShadow = !grp.detail;
+        mesh.userData.mat = grp.mat;
+        parent.add(mesh);
+        this.meshes.push(mesh);
+        (grp.detail ? this.detailMeshes : this.coreMeshes).push(mesh);
+      }
+    }
+  }
+
+  /**
+   * LOD sencillo: de lejos se ocultan las piezas pequeñas y, fuera del radio
+   * de sombras, el soldado deja de proyectar sombra.
+   */
+  setLod(far, shadow) {
+    if (far !== this.lodFar) {
+      this.lodFar = far;
+      for (const mesh of this.detailMeshes) mesh.visible = !far;
+    }
+    if (shadow !== this.lodShadow) {
+      this.lodShadow = shadow;
+      for (const mesh of this.coreMeshes) mesh.castShadow = shadow;
+    }
+  }
+
+  /** Deja el soldado como recién creado para reutilizarlo desde el pool. */
+  resetForReuse() {
+    this.dead = false;
+    this.deathT = 0;
+    this.hitReact = 0;
+    this.gunKick = 0;
+    this.flashTimer = 0;
+    this.setFlash(false);
+    this.muzzleFlash.visible = false;
+    this.walkPhase = Math.random() * 10;
+    this.root.position.set(0, 0, 0);
+    this.root.rotation.set(0, 0, 0);
+    this.root.visible = true;
+    this.model.position.set(0, 0, 0);
+    this.model.rotation.set(0, 0, 0);
+    if (!this.hitBody.parent) this.model.add(this.hitBody, this.hitHead);
+    for (const a of this.arms) a.shoulder.rotation.set(0, 0, 0);
+    this.setLod(false, true);
   }
 
   /** Activa/desactiva el flash blanco cambiando el material de todas las piezas. */

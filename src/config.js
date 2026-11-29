@@ -43,26 +43,33 @@ export const CONFIG = {
       step: 0.08,
       checkInterval: 1.5,     // segundos entre comprobaciones
     },
+    // enemyLodDistance: a partir de aquí los soldados ocultan piezas pequeñas
+    // enemyShadowDistance: más lejos no proyectan sombra · particleCap: fracción del tope de partículas
+    // machineLights: luces puntuales de las tragaperras (caras en GPU modestas)
     presets: {
       low: {
         pixelRatio: 0.85, msaa: 0, shadows: false, shadowMapSize: 0, towerShadows: false,
         ssao: false, bloom: false, godrays: false, dof: false,
         particleScale: 0.35, maxDecals: 40, motesPerSecond: 6,
+        enemyLodDistance: 14, enemyShadowDistance: 0, particleCap: 0.35, machineLights: false,
       },
       medium: {
         pixelRatio: 1.0, msaa: 2, shadows: true, shadowMapSize: 1024, towerShadows: false,
         ssao: false, bloom: true, godrays: false, dof: false,
         particleScale: 0.65, maxDecals: 80, motesPerSecond: 14,
+        enemyLodDistance: 20, enemyShadowDistance: 18, particleCap: 0.6, machineLights: false,
       },
       high: {
         pixelRatio: 1.25, msaa: 4, shadows: true, shadowMapSize: 2048, towerShadows: false,
         ssao: true, bloom: true, godrays: true, dof: true,
         particleScale: 1.0, maxDecals: 140, motesPerSecond: 25,
+        enemyLodDistance: 26, enemyShadowDistance: 28, particleCap: 1, machineLights: true,
       },
       ultra: {
         pixelRatio: 1.5, msaa: 4, shadows: true, shadowMapSize: 2048, towerShadows: true,
         ssao: true, bloom: true, godrays: true, dof: true,
         particleScale: 1.25, maxDecals: 200, motesPerSecond: 36,
+        enemyLodDistance: 34, enemyShadowDistance: 40, particleCap: 1, machineLights: true,
       },
     },
   },
@@ -474,8 +481,10 @@ export const CONFIG = {
     forcePrizeKey: 'KeyJ',    // elige el premio de la siguiente tirada (pulsa varias veces)
     clearWaveKey: 'KeyL',     // termina la oleada actual y da fichas (para probar la ruleta rápido)
     nextMapKey: 'KeyN',       // salta al siguiente mapa al instante
-    statsKey: 'KeyP',         // muestra/oculta geometrías y texturas de renderer.info
-    showStats: true,          // arranca con el contador visible
+    statsKey: 'KeyP',         // muestra/oculta el panel de rendimiento (igual que F3)
+    showStats: true,          // arranca con el panel de rendimiento visible
+    perfKey: 'F3',            // panel de rendimiento (funciona aunque `enabled` sea false)
+    autotestKey: 'F8',        // inicia/detiene el test automático con bot
   },
 
   // --- Enemigos (soldados) ---

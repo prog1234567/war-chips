@@ -2002,3 +2002,86 @@ html, body {
   .maps-grid { grid-template-columns: 1fr; }
   .mmp-right { margin-left: 0; width: 100%; justify-content: space-between; }
 }
+
+/* =============================================================
+   Estabilidad: aviso de error global, panel de rendimiento (F3)
+   y test automático
+   ============================================================= */
+.error-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 6, 4, 0.82);
+  pointer-events: auto;
+}
+.error-overlay.hidden { display: none; }
+.error-box {
+  width: min(640px, 92vw);
+  padding: 26px 28px;
+  background: #1a1712;
+  border: 1px solid var(--red);
+  box-shadow: 0 0 40px rgba(217, 65, 43, 0.35);
+}
+.error-kicker { font-size: 11px; letter-spacing: 4px; color: var(--red); }
+.error-title { font-family: var(--stencil); font-size: 28px; color: #f3e6d0; margin: 6px 0 10px; letter-spacing: 2px; }
+.error-text { font-size: 14px; line-height: 1.5; color: var(--green); }
+.error-detail {
+  margin: 14px 0 18px;
+  padding: 10px 12px;
+  max-height: 160px;
+  overflow: auto;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(217, 65, 43, 0.35);
+  color: #ff9c8a;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.error-detail:empty { display: none; }
+.error-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.error-actions .hidden { display: none; }
+
+#perf-panel {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 9000;
+  min-width: 250px;
+  padding: 8px 12px 10px;
+  background: rgba(8, 10, 8, 0.82);
+  border: 1px solid rgba(139, 224, 255, 0.35);
+  color: #cfe9f2;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+  white-space: pre;
+}
+#perf-panel.hidden { display: none; }
+#perf-panel .pp-title { color: #8be0ff; letter-spacing: 3px; font-size: 11px; margin-bottom: 4px; }
+#perf-panel .pp-warn { color: #ffb43a; }
+#perf-panel .pp-bad { color: #ff6e61; }
+#perf-panel canvas { display: block; margin-top: 6px; width: 226px; height: 40px; }
+
+#autotest-panel {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 9001;
+  width: 300px;
+  padding: 8px 12px 10px;
+  background: rgba(20, 8, 8, 0.85);
+  border: 1px solid rgba(255, 180, 58, 0.5);
+  color: #ffe2b0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+#autotest-panel.hidden { display: none; }
+#autotest-panel .at-title { color: var(--amber); letter-spacing: 3px; font-size: 11px; }

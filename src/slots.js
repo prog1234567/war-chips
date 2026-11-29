@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { getGlowTexture } from './effects.js';
 import { sfx } from './audio.js';
+import { mergeStatic } from './staticBatch.js';
 
 const SYM_KEYS = Object.keys(CONFIG.slots.symbols);
 const N_SYM = SYM_KEYS.length;
@@ -214,6 +215,10 @@ class SlotMachine {
     this.collider = world.addCollider(cfg.x, 0, cfg.z, 1.25, 2.5, 0.95, cfg.ry);
     this.enabled = true;
 
+    // Piezas fijas del mueble fusionadas por material (la palanca se anima: queda aparte)
+    this.lever.userData.dynamic = true;
+    mergeStatic(g, { disposeSources: true });
+
     g.updateMatrixWorld(true);
     this.front = g.localToWorld(new THREE.Vector3(0, 0, 1.0));       // donde se pone el jugador
     this.focusPoint = g.localToWorld(new THREE.Vector3(0, 1.62, 0.25)); // pantalla
@@ -237,6 +242,8 @@ class SlotMachine {
   dispose(scene) {
     scene.remove(this.group);
     this.group.traverse((o) => {
+      if (o.isInstancedMesh) o.dispose(); // atributos de instancia (matrices y colores)
+      if (o.isLight) o.dispose?.();
       if (o.geometry) o.geometry.dispose();
       if (!o.material) return;
       const mats = Array.isArray(o.material) ? o.material : [o.material];
@@ -446,6 +453,8 @@ export class SlotSystem {
     this.spin = null;
     this.time = 0;
     this.forcedPrize = null; // depuración: premio de la siguiente tirada
+    this.lightsEnabled = true;
+    this._confettiColor = new THREE.Color();
     this.rebuild(world);
 
     // Callbacks que conecta main.js
@@ -467,6 +476,16 @@ export class SlotSystem {
     });
     this.machines = [...this.baseMachines, ...this.extraMachines];
     this.setUnlockedMachines(this.unlockedIds);
+    this.setLightsEnabled(this.lightsEnabled);
+  }
+
+  /**
+   * Luces puntuales de las máquinas: cada luz encarece TODOS los píxeles iluminados,
+   * así que los presets bajos las apagan (el neón y el halo siguen visibles).
+   */
+  setLightsEnabled(on) {
+    this.lightsEnabled = Boolean(on);
+    for (const m of this.machines) if (m.light) m.light.visible = this.lightsEnabled;
   }
 
   /** true mientras se está jugando (el jugador no puede moverse ni disparar). */
@@ -564,7 +583,7 @@ export class SlotSystem {
       }
       // Jackpot: confeti de colores desde el cartel
       if (m.celebrateT > 0 && m.celebrateLevel >= 3 && Math.random() < dt * 12) {
-        this.effects.confetti(m.signPoint, new THREE.Color().setHSL(Math.random(), 1, 0.6), 12);
+        this.effects.confetti(m.signPoint, this._confettiColor.setHSL(Math.random(), 1, 0.6), 12);
       }
     }
 

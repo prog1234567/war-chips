@@ -8,6 +8,7 @@ import { CONFIG } from './config.js';
 import * as TX from './textures.js';
 import { getGlowTexture } from './effects.js';
 import { MAPS, getMap, pickRandomMap } from './maps.js';
+import { mergeStatic } from './staticBatch.js';
 
 const COLORS = {
   olive: 0x56603a,
@@ -117,6 +118,13 @@ export class World {
       if (!o.isMesh) return;
       o.castShadow = !o.userData.noCast;
       o.receiveShadow = true;
+    });
+
+    // Agrupado estático: cientos de piezas sueltas → una llamada de dibujo por material.
+    // El suelo y los muros se quedan como están porque reciben los raycast del arma.
+    this.batchStats = mergeStatic(this.root, {
+      exclude: new Set(this.solidMeshes),
+      onGeometry: (g) => this.trackGeo(g),
     });
 
     if (this._lastPreset) {
@@ -1006,6 +1014,7 @@ export class World {
   /** Bidón rojo explosivo: al recibir un disparo detona y daña en área. */
   explosiveBarrel(x, z) {
     const g = this.barrel(x, z, 0xb52a1a);
+    g.userData.dynamic = true; // se oculta al explotar: no se fusiona con el resto
     const band = this.mat('explosive-band', { color: 0xffc400, roughness: 0.6, metalness: 0.2 });
     this.cyl(g, 0.31, 0.1, 14, band, 0, 0.52, 0);
     this.cyl(g, 0.31, 0.1, 14, band, 0, 0.28, 0);
@@ -1193,6 +1202,7 @@ export class World {
 
   /** Aplica el preset de calidad gráfica a luces, sombras y godrays. */
   setQuality(preset) {
+    this._lastPreset = preset; // se reaplica al reconstruir el mapa (focos nuevos de las torres)
     if (this.sunLight) {
       this.sunLight.castShadow = preset.shadows;
       if (preset.shadows && preset.shadowMapSize > 0 && this.sunLight.shadow.mapSize.x !== preset.shadowMapSize) {
@@ -1320,25 +1330,31 @@ export class World {
 
   /** ¿Hay un obstáculo entre a y b? (línea de visión de los enemigos) */
   segmentBlocked(a, b) {
+    // Test de "slabs" sin crear arrays (se llama muchas veces por segundo por enemigo)
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-    for (const c of this.colliders) {
+    const cols = this.colliders;
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
       if (c.active === false) continue;
-      let tmin = 0, tmax = 1;
-      const axes = [[a.x, dx, c.minX, c.maxX], [a.y, dy, c.minY, c.maxY], [a.z, dz, c.minZ, c.maxZ]];
-      let hit = true;
-      for (const [o, d, mn, mx] of axes) {
-        if (Math.abs(d) < 1e-8) {
-          if (o < mn || o > mx) { hit = false; break; }
-        } else {
-          let t1 = (mn - o) / d, t2 = (mx - o) / d;
-          if (t1 > t2) [t1, t2] = [t2, t1];
-          tmin = Math.max(tmin, t1);
-          tmax = Math.min(tmax, t2);
-          if (tmin > tmax) { hit = false; break; }
-        }
-      }
-      if (hit) return true;
+      const r = _slab;
+      r.tmin = 0; r.tmax = 1;
+      if (!slab(a.x, dx, c.minX, c.maxX, r)) continue;
+      if (!slab(a.y, dy, c.minY, c.maxY, r)) continue;
+      if (!slab(a.z, dz, c.minZ, c.maxZ, r)) continue;
+      return true;
     }
     return false;
   }
+}
+
+const _slab = { tmin: 0, tmax: 1 };
+
+/** Recorta el intervalo [tmin, tmax] contra un eje de la AABB. Devuelve false si no hay solape. */
+function slab(o, d, mn, mx, r) {
+  if (Math.abs(d) < 1e-8) return o >= mn && o <= mx;
+  let t1 = (mn - o) / d, t2 = (mx - o) / d;
+  if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+  if (t1 > r.tmin) r.tmin = t1;
+  if (t2 < r.tmax) r.tmax = t2;
+  return r.tmin <= r.tmax;
 }

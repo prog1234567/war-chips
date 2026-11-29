@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
 const $ = (id) => document.getElementById(id);
+const MAX_DAMAGE_NUMBERS = 40;
 
 /** Nombre legible de una tecla (KeyboardEvent.code). */
 function keyLabel(code) {
@@ -52,6 +53,7 @@ export class UI {
     this.coinsTarget = 0;
     this.coinsShown = 0;      // valor mostrado (sube con efecto "contador")
     this.numbers = [];        // números de daño activos
+    this.numberPool = [];     // elementos DOM reutilizables
     this.lastStatus = '';
     this._v = new THREE.Vector3();
 
@@ -443,19 +445,37 @@ export class UI {
    * @param {'normal'|'crit'|'head'} kind
    */
   damageNumber(worldPos, amount, kind = 'normal') {
-    const el = document.createElement('div');
+    if (!(amount > 0)) return; // impactos a enemigos ya muertos (0 de daño) no se muestran
+    // Tope: si hay demasiados en pantalla, se recicla el más viejo
+    let n;
+    if (this.numbers.length >= MAX_DAMAGE_NUMBERS) n = this.numbers.shift();
+    else n = this.numberPool.pop();
+    if (!n) {
+      const el = document.createElement('div');
+      this.el.numbers.appendChild(el);
+      n = { el, pos: new THREE.Vector3() };
+    }
     const big = kind !== 'normal';
-    el.className = `dmg ${kind}`;
-    el.textContent = kind === 'head' ? `✛${amount}` : kind === 'crit' ? `${amount}!` : amount;
-    this.el.numbers.appendChild(el);
-    this.numbers.push({
-      el,
-      pos: worldPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.5, 0.2, (Math.random() - 0.5) * 0.5)),
-      age: 0,
-      life: big ? 0.9 : 0.7,
-      crit: big,
-    });
+    n.el.className = `dmg ${kind}`;
+    n.el.textContent = kind === 'head' ? `✛${amount}` : kind === 'crit' ? `${amount}!` : amount;
+    n.el.style.display = '';
+    n.el.style.opacity = 0;
+    n.pos.copy(worldPos);
+    n.pos.x += (Math.random() - 0.5) * 0.5;
+    n.pos.y += 0.2;
+    n.pos.z += (Math.random() - 0.5) * 0.5;
+    n.age = 0;
+    n.life = big ? 0.9 : 0.7;
+    n.crit = big;
+    this.numbers.push(n);
   }
+
+  releaseNumber(n) {
+    n.el.style.display = 'none';
+    this.numberPool.push(n);
+  }
+
+  get damageNumberCount() { return this.numbers.length; }
 
   // ---------- Banners ----------
   showBanner(title, sub = '') {
@@ -529,9 +549,14 @@ export class UI {
   }
 
   clearDamageNumbers() {
-    for (const n of this.numbers) n.el.remove();
+    for (const n of this.numbers) this.releaseNumber(n);
     this.numbers.length = 0;
     this.el.toasts.innerHTML = '';
+    this.el.streaks.innerHTML = '';
+    // Un banner de la partida anterior no debe quedarse a medias en la nueva
+    for (const a of this.el.banner.getAnimations()) a.cancel();
+    this.lastComboCount = 0;
+    this.lastStatus = '';
     this.setBuffs([]);
     this.showPrompt(null);
     this.setScope(false);
@@ -557,7 +582,7 @@ export class UI {
       const n = this.numbers[i];
       n.age += dt;
       if (n.age >= n.life) {
-        n.el.remove();
+        this.releaseNumber(n);
         this.numbers.splice(i, 1);
         continue;
       }
