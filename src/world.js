@@ -46,6 +46,7 @@ export class World {
     this._renderer = null;
     this._envRT = null;
     this._lastPreset = null;
+    this._debugColliders = false;
     // Recursos creados por el mapa actual y liberados al reconstruir.
     this._owned = { geo: new Set(), mat: new Set(), tex: new Set(), inst: new Set() };
 
@@ -251,12 +252,17 @@ export class World {
    * (x, z) = centro, y = base, w/h/d = tamaño, ry = rotación en Y.
    */
   addCollider(x, y, z, w, h, d, ry = 0, surface = 'concrete') {
-    const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry));
-    const ex = (w * c + d * s) / 2, ez = (w * s + d * c) / 2;
-    const box = { minX: x - ex, maxX: x + ex, minY: y, maxY: y + h, minZ: z - ez, maxZ: z + ez, active: true };
+    const hw = w / 2, hd = d / 2;
+    const c = Math.cos(ry), s = Math.sin(ry);
+    const ex = hw * Math.abs(c) + hd * Math.abs(s), ez = hw * Math.abs(s) + hd * Math.abs(c);
+    const box = { minX: x - ex, maxX: x + ex, minY: y, maxY: y + h, minZ: z - ez, maxZ: z + ez, active: true, obb: null };
+    // Si está girado (no múltiplo de 90°) guardamos el rectángulo exacto: así no hay colisiones fantasma en las esquinas.
+    const q = Math.PI / 2;
+    const rem = ((ry % q) + q) % q;
+    if (Math.min(rem, q - rem) > 0.01) box.obb = { cx: x, cz: z, hx: hw, hz: hd, c, s };
     this.colliders.push(box);
 
-    const m = new THREE.Mesh(this.unitBox, this.hiddenMat);
+    const m = new THREE.Mesh(this.unitBox, this._debugColliders ? this._debugMat() : this.hiddenMat);
     m.scale.set(w, h, d);
     m.position.set(x, y + h / 2, z);
     m.rotation.y = ry;
@@ -274,6 +280,18 @@ export class World {
         else if (!on && idx >= 0) this.solidMeshes.splice(idx, 1);
       },
     };
+  }
+
+  /** Material wireframe para ver las colisiones. */
+  _debugMat() {
+    return this._dbgMat || (this._dbgMat = new THREE.MeshBasicMaterial({ color: 0x00ff88, wireframe: true }));
+  }
+
+  /** Muestra/oculta las cajas de colisión (útil para cazar colisiones fantasma). Ej: world.setDebugColliders(true) */
+  setDebugColliders(on) {
+    this._debugColliders = Boolean(on);
+    this.colliderGroup.visible = this._debugColliders;
+    for (const m of this.colliderGroup.children) m.material = on ? this._debugMat() : this.hiddenMat;
   }
 
   /** Genera un mapa de entorno procedural (cielo + sol bajo + suelo) para reflejos PBR. */
@@ -948,9 +966,11 @@ export class World {
   // =============================================================
   //  Props temáticos (ruinas, desierto, industria)
   // =============================================================
-  /** Edificio derrumbado con plantas irregulares, ventanas y hierros. */
+  /** Edificio derrumbado con plantas irregulares, ventanas y hierros.
+   *  Colisiones por piezas (muros, losas): se puede entrar por los huecos y pasar bajo las plantas altas. */
   ruinedBuilding(x, z, ry, w = 10, h = 8, d = 6) {
     const g = this.group(x, 0, z, ry);
+    g.updateMatrixWorld(true);
     const cpbr = TX.concretePBR();
     const concrete = this.mat('ruin-concrete', {
       map: cpbr.map, normalMap: cpbr.normalMap, roughnessMap: cpbr.roughnessMap, roughness: 1.0, color: 0x8d857c,
@@ -960,28 +980,44 @@ export class World {
     const floors = 3;
     const fh = h / floors;
 
+    // Colisión de una pieza a partir de su centro LOCAL (lx, lz), base y (local) y tamaño.
+    const solid = (lx, y, lz, sw, sh, sd) => {
+      const p = g.localToWorld(new THREE.Vector3(lx, 0, lz));
+      this.addCollider(p.x, y, p.z, sw, sh, sd, ry, 'concrete');
+    };
+
     for (let i = 0; i < floors; i++) {
       const y = i * fh;
       const shrink = i * 0.55;
-      // Losa de planta (a veces falta una esquina)
-      this.box(g, w - shrink, 0.22, d - shrink * 0.6, concrete, 0, y + 0.11, 0);
-      // Muros parciales: nunca completos, con huecos de ventanas
+      const wi = w - shrink;
+      const di = d - shrink * 0.6;
+
+      // Losa de planta. La de planta baja es casi suelo (0.22 < límite de paso), no hace falta colisión.
+      this.box(g, wi, 0.22, di, concrete, 0, y + 0.11, 0);
+      if (i > 0) solid(0, y, 0, wi, 0.22, di);
+
+      // Muros parciales: solo colisionan los que realmente existen
       const segs = 3;
       for (let s = 0; s < segs; s++) {
         if (Math.random() < 0.25) continue;
-        const sw = (w - shrink) / segs;
-        const sx = -(w - shrink) / 2 + sw * (s + 0.5);
-        this.box(g, sw - 0.35, fh * 0.9, 0.34, concrete, sx, y + fh * 0.45, -(d - shrink * 0.6) / 2 + 0.17);
+        const sw = wi / segs;
+        const sx = -wi / 2 + sw * (s + 0.5);
+        const wallW = sw - 0.35, wallH = fh * 0.9;
+        const zBack = -di / 2 + 0.17;
+        this.box(g, wallW, wallH, 0.34, concrete, sx, y + fh * 0.45, zBack);
+        solid(sx, y, zBack, wallW, wallH, 0.34);
         if (Math.random() < 0.6) {
-          this.box(g, sw - 0.35, fh * 0.9, 0.34, concrete, sx, y + fh * 0.45, (d - shrink * 0.6) / 2 - 0.17);
+          const zFront = di / 2 - 0.17;
+          this.box(g, wallW, wallH, 0.34, concrete, sx, y + fh * 0.45, zFront);
+          solid(sx, y, zFront, wallW, wallH, 0.34);
         }
       }
-      // Huecos oscuros tipo ventana en la fachada
+      // Huecos oscuros tipo ventana en la fachada (solo decorativos)
       for (let k = -1; k <= 1; k++) {
         if (Math.random() < 0.35) continue;
-        this.box(g, 1.1, fh * 0.42, 0.06, dark, k * (w / 3.4), y + fh * 0.55, -(d - shrink * 0.6) / 2 - 0.02);
+        this.box(g, 1.1, fh * 0.42, 0.06, dark, k * (w / 3.4), y + fh * 0.55, -di / 2 - 0.02);
       }
-      // Vigas caídas
+      // Vigas caídas (decorativas, quedan por encima de la cabeza o inclinadas)
       if (i > 0) {
         const beam = this.box(g, w * 0.7, 0.18, 0.18, rebar, 0.4, y + fh * 0.7, 0.5);
         beam.rotation.z = 0.35 + Math.random() * 0.3;
@@ -995,8 +1031,7 @@ export class World {
       r.rotation.z = (Math.random() - 0.5) * 1.1;
       r.rotation.x = (Math.random() - 0.5) * 0.8;
     }
-
-    this.addCollider(x, 0, z, w, h, d, ry, 'concrete');
+    // Ya NO hay una caja única que tape todo el edificio.
   }
 
   /** Montón de escombros y bloques de hormigón. */
@@ -1055,22 +1090,46 @@ export class World {
     return true;
   }
 
-  /** Duna de arena (media esfera aplastada, sin colisión). */
-  dune(x, z, rx = 10, rz = 8, h = 1.3) {
+  /**
+   * Duna de arena (media esfera aplastada). Con solid=true (por defecto) tiene colisión:
+   * una escalera de tramos de <= 0.33 m que el jugador puede subir (el límite de paso es 0.35)
+   * y que bloquea a enemigos y balas. Con solid=false es solo decorativa.
+   */
+  dune(x, z, rx = 10, rz = 8, h = 1.3, solid = true) {
     const geo = this.geo('dune', () => new THREE.SphereGeometry(1, 22, 10, 0, Math.PI * 2, 0, Math.PI / 2));
     const pbr = TX.sandPBR();
     const mat = this.mat('dune-sand', {
       map: pbr.map, normalMap: pbr.normalMap, roughnessMap: pbr.roughnessMap, roughness: 1.0,
     });
+    const ry = Math.random() * Math.PI;
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, -0.12, z);
     m.scale.set(rx, h, rz);
-    m.rotation.y = Math.random() * Math.PI;
+    m.rotation.y = ry;
     m.receiveShadow = true;
     m.userData.noCast = true;
     this.root.add(m);
-    // Colisión aproximada al volumen de la duna
-    this.addCollider(x, -0.12, z, rx * 2, h * 1.6, rz * 2, m.rotation.y, 'sand');
+    if (solid) this._duneColliders(x, z, rx, rz, h, ry);
+  }
+
+  /** Colisión escalonada de una duna: cada escalón es la unión de 3 rectángulos que cubren la elipse. */
+  _duneColliders(x, z, rx, rz, h, ry) {
+    const lift = 0.12;                          // la malla está hundida 0.12 m
+    const visible = h - lift;
+    const n = Math.max(1, Math.ceil((visible * 0.9) / 0.33));
+    for (let k = 0; k < n; k++) {
+      const top = (visible * 0.9 * (k + 1)) / n;
+      // radio relativo de la duna a esa altura (perfil de la media esfera)
+      const t = Math.min(0.999, (top + lift) / h);
+      const rho = Math.sqrt(1 - t * t) * 0.97;
+      if (rho < 0.12) break;
+      // [mitad en X local, mitad en Z local] relativos a la elipse
+      const rects = rho < 0.5 ? [[0.7, 0.7]] : [[0.92, 0.39], [0.39, 0.92], [0.7, 0.7]];
+      for (const [fx, fz] of rects) {
+        const hx = Math.max(0.3, fx * rho * rx), hz = Math.max(0.3, fz * rho * rz);
+        this.addCollider(x, 0, z, hx * 2, top, hz * 2, ry, 'sand');
+      }
+    }
   }
 
   /** Tienda de campaña tipo A. */
@@ -1092,7 +1151,7 @@ export class World {
       this.box(g, 0.08, H, 0.08, pole, sx, H / 2, D / 2);
     }
     this.box(g, 0.08, 0.08, D, pole, 0, H, 0);
-    this.addCollider(x, 0, z, W, H, D, ry, 'concrete');
+    this.addCollider(x, 0, z, W * 0.85, H * 0.9, D, ry, 'concrete');
   }
 
   /** Grupo de rocas del cañón. */
@@ -1184,7 +1243,13 @@ export class World {
       this.box(g, 0.12, height, 0.12, mat, lx, height / 2, 0);
       this.box(g, 0.7, 0.1, 0.12, mat, lx, height - 0.06, 0);
     }
-    this.addCollider(x, 0, z, length, 0.55, 0.7, ry, 'metal');
+    // Solo el tubo (a su altura real) y las patas: por debajo se puede pasar.
+    this.addCollider(x, height - 0.31, z, length, 0.62, 0.62, ry, 'metal');
+    g.updateMatrixWorld(true);
+    for (const lx of [-length * 0.38, length * 0.38]) {
+      const p = g.localToWorld(new THREE.Vector3(lx, 0, 0));
+      this.addCollider(p.x, 0, p.z, 0.3, height, 0.3, ry, 'metal');
+    }
   }
 
   // =============================================================
@@ -1264,6 +1329,8 @@ export class World {
 
   // =============================================================
   //  Consultas de colisión
+  //  Los obstáculos girados llevan un OBB (box.obb) para que NO "engorden"
+  //  al rotarlos. El AABB (minX..maxZ) se conserva por compatibilidad.
   // =============================================================
 
   /**
@@ -1274,16 +1341,45 @@ export class World {
     const lim = this.half - radius;
     pos.x = Math.max(-lim, Math.min(lim, pos.x));
     pos.z = Math.max(-lim, Math.min(lim, pos.z));
+    const r2 = radius * radius;
 
     for (const b of this.colliders) {
       if (b.active === false) continue;
       if (b.maxY <= feetY + 0.05 || b.minY >= feetY + height) continue;
+
+      const o = b.obb;
+      if (o) {
+        // Obstáculo girado: resolvemos en su espacio local
+        const dx = pos.x - o.cx, dz = pos.z - o.cz;
+        const lx = dx * o.c - dz * o.s, lz = dx * o.s + dz * o.c;
+        const ex = lx - Math.max(-o.hx, Math.min(lx, o.hx));
+        const ez = lz - Math.max(-o.hz, Math.min(lz, o.hz));
+        const d2 = ex * ex + ez * ez;
+        if (d2 >= r2) continue;
+        let nx = lx, nz = lz;
+        if (d2 > 1e-8) {
+          const d = Math.sqrt(d2);
+          nx += (ex / d) * (radius - d);
+          nz += (ez / d) * (radius - d);
+        } else {
+          const left = lx + o.hx, right = o.hx - lx, top = lz + o.hz, bottom = o.hz - lz;
+          const m = Math.min(left, right, top, bottom);
+          if (m === left) nx = -o.hx - radius;
+          else if (m === right) nx = o.hx + radius;
+          else if (m === top) nz = -o.hz - radius;
+          else nz = o.hz + radius;
+        }
+        pos.x = o.cx + nx * o.c + nz * o.s;
+        pos.z = o.cz - nx * o.s + nz * o.c;
+        continue;
+      }
+
       const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
       const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
       const dx = pos.x - cx;
       const dz = pos.z - cz;
       const d2 = dx * dx + dz * dz;
-      if (d2 >= radius * radius) continue;
+      if (d2 >= r2) continue;
 
       if (d2 > 1e-8) {
         const d = Math.sqrt(d2);
@@ -1302,15 +1398,28 @@ export class World {
     }
   }
 
+  /** ¿Solapa el círculo (pos, radius) con la huella XZ del obstáculo b? */
+  _circleHitsBox(b, pos, radius) {
+    const o = b.obb;
+    let dx, dz;
+    if (o) {
+      const px = pos.x - o.cx, pz = pos.z - o.cz;
+      const lx = px * o.c - pz * o.s, lz = px * o.s + pz * o.c;
+      dx = lx - Math.max(-o.hx, Math.min(lx, o.hx));
+      dz = lz - Math.max(-o.hz, Math.min(lz, o.hz));
+    } else {
+      dx = pos.x - Math.max(b.minX, Math.min(pos.x, b.maxX));
+      dz = pos.z - Math.max(b.minZ, Math.min(pos.z, b.maxZ));
+    }
+    return dx * dx + dz * dz < radius * radius;
+  }
+
   /** ¿Hay algún obstáculo en el cilindro (círculo XZ, alturas minY..maxY)? Sirve para el techo al levantarse. */
   isSpaceBlocked(pos, radius, minY, maxY) {
     for (const b of this.colliders) {
       if (b.active === false) continue;
       if (b.maxY <= minY || b.minY >= maxY) continue;
-      const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
-      const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
-      const dx = pos.x - cx, dz = pos.z - cz;
-      if (dx * dx + dz * dz < radius * radius) return true;
+      if (this._circleHitsBox(b, pos, radius)) return true;
     }
     return false;
   }
@@ -1321,10 +1430,7 @@ export class World {
     for (const b of this.colliders) {
       if (b.active === false) continue;
       if (b.maxY > feetY + 0.35 || b.maxY <= ground) continue; // demasiado alto para pisarlo
-      const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
-      const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
-      const dx = pos.x - cx, dz = pos.z - cz;
-      if (dx * dx + dz * dz < radius * radius) ground = b.maxY;
+      if (this._circleHitsBox(b, pos, radius)) ground = b.maxY;
     }
     return ground;
   }
@@ -1336,7 +1442,15 @@ export class World {
     }
     for (const b of this.colliders) {
       if (b.active === false) continue;
-      if (p.x > b.minX && p.x < b.maxX && p.y > b.minY && p.y < b.maxY && p.z > b.minZ && p.z < b.maxZ) return true;
+      if (p.y <= b.minY || p.y >= b.maxY) continue;
+      const o = b.obb;
+      if (o) {
+        const px = p.x - o.cx, pz = p.z - o.cz;
+        const lx = px * o.c - pz * o.s, lz = px * o.s + pz * o.c;
+        if (lx > -o.hx && lx < o.hx && lz > -o.hz && lz < o.hz) return true;
+      } else if (p.x > b.minX && p.x < b.maxX && p.z > b.minZ && p.z < b.maxZ) {
+        return true;
+      }
     }
     return false;
   }
@@ -1351,9 +1465,19 @@ export class World {
       if (c.active === false) continue;
       const r = _slab;
       r.tmin = 0; r.tmax = 1;
-      if (!slab(a.x, dx, c.minX, c.maxX, r)) continue;
-      if (!slab(a.y, dy, c.minY, c.maxY, r)) continue;
-      if (!slab(a.z, dz, c.minZ, c.maxZ, r)) continue;
+      const o = c.obb;
+      if (o) {
+        const px = a.x - o.cx, pz = a.z - o.cz;
+        const ox = px * o.c - pz * o.s, oz = px * o.s + pz * o.c;
+        const ldx = dx * o.c - dz * o.s, ldz = dx * o.s + dz * o.c;
+        if (!slab(ox, ldx, -o.hx, o.hx, r)) continue;
+        if (!slab(a.y, dy, c.minY, c.maxY, r)) continue;
+        if (!slab(oz, ldz, -o.hz, o.hz, r)) continue;
+      } else {
+        if (!slab(a.x, dx, c.minX, c.maxX, r)) continue;
+        if (!slab(a.y, dy, c.minY, c.maxY, r)) continue;
+        if (!slab(a.z, dz, c.minZ, c.maxZ, r)) continue;
+      }
       return true;
     }
     return false;

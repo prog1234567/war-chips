@@ -6,11 +6,80 @@
     <title>War Chips</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <!-- Preload crítico para que no se quede blanco al cargar -->
+    <link rel="preload" as="style" href="./style.css" />
+    <link rel="modulepreload" href="./src/main.js" />
+    <style>
+      #loading-screen {
+        position: fixed;
+        inset: 0;
+        background: #0a0a0f;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        z-index: 99999;
+        font-family: 'Share Tech Mono', monospace;
+        color: #ffd23a;
+      }
+      #loading-screen.hidden {
+        opacity: 0;
+        transition: opacity 0.4s ease;
+        pointer-events: none;
+      }
+      .ls-inner {
+        text-align: center;
+      }
+      .ls-spinner {
+        width: 48px;
+        height: 48px;
+        border: 3px solid #1a1a2e;
+        border-top: 3px solid #ffd23a;
+        border-radius: 50%;
+        animation: ls-spin 1s linear infinite;
+        margin: 0 auto 16px;
+      }
+      @keyframes ls-spin {
+        to { transform: rotate(360deg); }
+      }
+      .ls-text {
+        font-size: 14px;
+        letter-spacing: 2px;
+        margin-bottom: 20px;
+        text-transform: uppercase;
+      }
+      .ls-bar {
+        width: 260px;
+        height: 4px;
+        background: #1a1a2e;
+        overflow: hidden;
+      }
+      .ls-bar-fill {
+        width: 0%;
+        height: 100%;
+        background: #ffd23a;
+        animation: ls-fill 1.2s ease-in-out infinite;
+      }
+      @keyframes ls-fill {
+        0% { width: 0%; }
+        50% { width: 70%; }
+        100% { width: 100%; }
+      }
+    </style>
   </head>
   <body>
+    <!-- ===== Pantalla de carga inicial ===== -->
+    <div id="loading-screen">
+      <div class="ls-inner">
+        <div class="ls-spinner"></div>
+        <div class="ls-text">CARGANDO OPERACIÓN...</div>
+        <div class="ls-bar"><div id="ls-bar-fill"></div></div>
+      </div>
+    </div>
+
     <!-- Aquí se inserta el canvas de Three.js -->
-    <div id="app"></div>
+    <div id="app" style="visibility: hidden;"></div>
 
     <!-- ===== HUD ===== -->
     <div id="hud">
@@ -386,6 +455,16 @@
       </div>
     </div>
 
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="./src/main.js"></script>
+    <!-- Ocultar pantalla de carga cuando el juego esté listo -->
+    <script>
+      // Fallback: ocultar tras 2.5s si el juego aún no ha respondido
+      setTimeout(() => {
+        const ls = document.getElementById('loading-screen');
+        if (ls && !ls.classList.contains('hidden')) ls.classList.add('hidden');
+        const app = document.getElementById('app');
+        if (app) app.style.visibility = 'visible';
+      }, 2500);
+    </script>
   </body>
 </html>

@@ -38,6 +38,12 @@ import { ErrorReporter } from './errors.js';
 import { PerfPanel } from './perfPanel.js';
 import { AutoTest } from './autotest.js';
 
+// Ocultar pantalla de carga inicial tan pronto como el módulo principal empiece a ejecutarse
+const ls = document.getElementById('loading-screen');
+if (ls) ls.classList.add('hidden');
+const app = document.getElementById('app');
+if (app) app.style.visibility = 'visible';
+
 // Captura global de errores: lo primero, para cubrir también la inicialización
 const errors = new ErrorReporter();
 
@@ -940,7 +946,11 @@ const modeCtx = {
   endRun: (reason) => finishRun(reason),
 };
 
-function cleanArena() {
+/**
+ * Deja la arena y los sistemas en su estado inicial.
+ * Con `keepLoading` no oculta la pantalla de carga (la usa startRun, que la gestiona él).
+ */
+function cleanArena({ keepLoading = false } = {}) {
   player.reset();
   weapons.reset();
   enemies.clear();
@@ -980,39 +990,72 @@ function cleanArena() {
   game.waitingRoulette = false;
   game.pendingRouletteWave = 0;
   game.transitioning = false;
-  ui.hideMapLoading();
+  if (!keepLoading) ui.hideMapLoading();
   ui.setHealth(player.health, player.maxHealth);
   ui.setWave(0);
   ui.setCoins(0);
 }
 
 function startRun(modeId) {
-  cleanArena();
-  const mods = progression.getLoadoutModifiers();
-  applyLoadoutToSystems();
+  const startMapId = selectedStartMapId();
+  game.startMapId = startMapId;
+  const startMap = getMap(startMapId);
+  const tr = CONFIG.maps.transition;
 
-  game.mapMode = settings.get('mapMode') ?? 'rotation';
-  game.fixedMapId = settings.get('mapId') ?? CONFIG.maps.defaultId;
-  game.startMapId = selectedStartMapId();
-  applyMap(game.startMapId, { teleport: false });
+  // Pantalla de carga INMEDIATAMENTE, antes de cualquier trabajo pesado.
+  ui.showMapLoading(startMap, tr);
+  game.transitioning = true; // bloquea la entrada mientras se ve la carga
 
-  player.reset(mods, world.getPlayerSpawn());
-  weapons.reset(mods.startWeapon);
-  progression.beginRun();
+  // Dos rAF: el primero deja que el navegador aplique la clase .active del loading y el
+  // segundo garantiza que ya lo ha PINTADO antes de bloquear el hilo con la reconstrucción.
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      try {
+        game.mapMode = settings.get('mapMode') ?? 'rotation';
+        game.fixedMapId = settings.get('mapId') ?? CONFIG.maps.defaultId;
 
-  const startChips = mods.bonusStartChips + progression.consumePendingBonusChips();
-  if (startChips > 0) {
-    addCoins(startChips);
-    later(0.6, () => ui.toast(`+${startChips} FICHAS INICIALES`, '#f2c14e'));
-  }
-  ui.setHealth(player.health, player.maxHealth);
+        // keepLoading: el loading ya está en pantalla, no hay que ocultarlo ni mostrarlo de nuevo
+        cleanArena({ keepLoading: true });
+        game.transitioning = true; // cleanArena lo pone a false
 
-  const mode = getMode(modeId) ?? getMode(CONFIG.modes.defaultMode);
-  game.mode = mode;
-  game.modeId = mode.id;
-  mode.start(modeCtx);
-  initAudio();
-  music.start();
+        const mods = progression.getLoadoutModifiers();
+        applyLoadoutToSystems();
+
+        applyMap(startMapId, { teleport: false });
+
+        player.reset(mods, world.getPlayerSpawn());
+        weapons.reset(mods.startWeapon);
+        progression.beginRun();
+
+        const startChips = mods.bonusStartChips + progression.consumePendingBonusChips();
+        if (startChips > 0) {
+          addCoins(startChips);
+          later(0.6, () => ui.toast('+' + startChips + ' FICHAS INICIALES', '#f2c14e'));
+        }
+        ui.setHealth(player.health, player.maxHealth);
+
+        const mode = getMode(modeId) ?? getMode(CONFIG.modes.defaultMode);
+        game.mode = mode;
+        game.modeId = mode.id;
+        mode.start(modeCtx);
+        initAudio();
+        music.start();
+
+        // Mantiene el loading visible el tiempo configurado y lo oculta después.
+        // setTimeout (y no later()) para que no dependa del bucle de juego ni de pausas.
+        const hold = Math.max(0.2, tr.holdTime ?? 1.1);
+        setTimeout(() => {
+          ui.hideMapLoading();
+          game.transitioning = false;
+          if (fsm.is(STATES.PLAYING) && !roulette.isOpen) input.requestLock();
+        }, hold * 1000);
+      } catch (err) {
+        game.transitioning = false;
+        ui.hideMapLoading();
+        errors.report(err, 'inicio de partida');
+      }
+    });
+  });
 }
 
 function finishRun(reason = 'death') {
