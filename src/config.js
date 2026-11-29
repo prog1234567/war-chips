@@ -458,6 +458,7 @@ export const CONFIG = {
       lastMode: 'arcade',
       mapMode: 'rotation',     // 'rotation' | 'fixed'
       mapId: 'outpost',        // mapa fijo elegido en el menú de mapas
+      mapOrder: 'fixed',       // 'fixed' | 'random'
     },
     ranges: {
       sensitivity: [0.2, 3, 0.05],

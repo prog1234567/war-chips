@@ -42,7 +42,7 @@ export class World {
     this._envRT = null;
     this._lastPreset = null;
     // Recursos creados por el mapa actual y liberados al reconstruir.
-    this._owned = { geo: new Set(), mat: new Set(), tex: new Set() };
+    this._owned = { geo: new Set(), mat: new Set(), tex: new Set(), inst: new Set() };
 
     this.root = new THREE.Group();          // todo lo visible (proyecta sombras)
     this.colliderGroup = new THREE.Group(); // cajas invisibles para el raycast
@@ -168,16 +168,21 @@ export class World {
     return this.geoCache.get(key);
   }
 
-  /** Marca una geometría/material/textura como propiedad del mapa actual. */
+  /** Marca una geometría/material/textura/instancedMesh como propiedad del mapa actual. */
   trackGeo(geo) { this._owned.geo.add(geo); return geo; }
   trackMat(mat) { this._owned.mat.add(mat); return mat; }
   trackTex(tex) { this._owned.tex.add(tex); return tex; }
+  trackInst(inst) { this._owned.inst.add(inst); return inst; }
 
-  /** Libera geometrías, materiales y texturas creados por el mapa actual. */
+  /** Libera geometrías, materiales, texturas e InstancedMesh creados por el mapa actual. */
   releaseOwned() {
+    for (const im of this._owned.inst) im.dispose?.();
     for (const g of this._owned.geo) g.dispose();
     for (const m of this._owned.mat) m.dispose();
     for (const t of this._owned.tex) t.dispose();
+    for (const l of this.lamps) l.light?.dispose?.();
+    for (const f of this.fires) f.light?.dispose?.();
+    this._owned.inst.clear();
     this._owned.geo.clear();
     this._owned.mat.clear();
     this._owned.tex.clear();
@@ -527,7 +532,7 @@ export class World {
     const postMat = this.mat('wirePost', { color: 0x2d2a26, metalness: 0.5, roughness: 0.6 });
     const spacing = 4;
     const perSide = Math.floor(size / spacing) + 1;
-    const posts = new THREE.InstancedMesh(this.boxGeo(0.06, 1, 0.06), postMat, perSide * 4);
+    const posts = this.trackInst(new THREE.InstancedMesh(this.boxGeo(0.06, 1, 0.06), postMat, perSide * 4));
     const dummy = new THREE.Object3D();
     const wireMat = this.lineMat('wireLine', { color: 0x24221f });
     let n = 0;
@@ -622,7 +627,7 @@ export class World {
     const bpbr = TX.burlapPBR();
     const mat = this.mat('burlap', { map: bpbr.map, normalMap: bpbr.normalMap, roughnessMap: bpbr.roughnessMap, roughness: 1.0 });
     const per = Math.ceil(length / 0.58);
-    const mesh = new THREE.InstancedMesh(bagGeo, mat, rows * per * 2);
+    const mesh = this.trackInst(new THREE.InstancedMesh(bagGeo, mat, rows * per * 2));
     const d = new THREE.Object3D();
     let n = 0;
     for (let r = 0; r < rows; r++) {
@@ -833,13 +838,15 @@ export class World {
     this.box(g, 2.34, 0.16, 4.25, body, 0, 1.14, -1.32);
     for (const sx of [-1.13, 1.13]) this.box(g, 0.09, 0.66, 4.25, body, sx, 1.52, -1.32);
     this.box(g, 2.34, 0.66, 0.09, body, 0, 1.52, -3.42);
-    const cover = new THREE.Mesh(new THREE.CylinderGeometry(1.14, 1.14, 4.22, 16, 1, true, -Math.PI / 2, Math.PI), canvas);
+    const coverGeo = this.geo('truck-cover', () => new THREE.CylinderGeometry(1.14, 1.14, 4.22, 16, 1, true, -Math.PI / 2, Math.PI));
+    const cover = new THREE.Mesh(coverGeo, canvas);
     cover.rotation.x = Math.PI / 2;
     cover.position.set(0, 1.84, -1.32);
     g.add(cover);
     // Arcos de refuerzo sobre la lona
+    const ribGeo = this.geo('truck-rib', () => new THREE.CylinderGeometry(1.16, 1.16, 0.08, 16, 1, true, -Math.PI / 2, Math.PI));
     for (const rz of [0.65, -0.35, -1.35, -2.35, -3.3]) {
-      const rib = new THREE.Mesh(new THREE.CylinderGeometry(1.16, 1.16, 0.08, 16, 1, true, -Math.PI / 2, Math.PI), dark);
+      const rib = new THREE.Mesh(ribGeo, dark);
       rib.rotation.x = Math.PI / 2;
       rib.position.set(0, 1.84, rz);
       g.add(rib);

@@ -6,6 +6,7 @@
 
 import { CONFIG } from './config.js';
 import { listModes, isPlayable } from './modes.js';
+import { MAPS, getMap, mapUnlockLevel } from './maps.js';
 import { initAudio, sfx } from './audio.js';
 import { levelFromTotalXp } from './progression.js';
 
@@ -42,6 +43,7 @@ export class Menu {
       main: $('screen-main'),
       arsenal: $('screen-arsenal'),
       modes: $('screen-modes'),
+      maps: $('screen-maps'),
       options: $('screen-options'),
       credits: $('screen-credits'),
       pause: $('screen-pause'),
@@ -70,6 +72,7 @@ export class Menu {
     if (name === 'main') this.syncMainProfile();
     if (name === 'arsenal') this.renderArsenal();
     if (name === 'modes') this.renderModes();
+    if (name === 'maps') this.renderMaps();
     if (name === 'options') this.syncOptionsUI();
   }
 
@@ -80,13 +83,13 @@ export class Menu {
   // ---------- Eventos de botones ----------
   bindEvents() {
     document.addEventListener('mouseover', (e) => {
-      const btn = e.target.closest('.m-btn, .mode-card, .opt-seg button, .a-tab, .arsenal-card.interactive');
+      const btn = e.target.closest('.m-btn, .mode-card, .map-card.available, .opt-seg button, .a-tab, .arsenal-card.interactive');
       if (!btn || btn === this._lastHover) return;
       this._lastHover = btn;
       sfx.uiHover();
     });
     document.addEventListener('mouseout', (e) => {
-      const btn = e.target.closest('.m-btn, .mode-card, .opt-seg button, .a-tab, .arsenal-card.interactive');
+      const btn = e.target.closest('.m-btn, .mode-card, .map-card.available, .opt-seg button, .a-tab, .arsenal-card.interactive');
       if (btn && btn === this._lastHover) this._lastHover = null;
     });
 
@@ -121,8 +124,33 @@ export class Menu {
       });
     }
 
-    // Selección de modo
+    // Selección de modo y selector de mapa
     onClick('btn-modes-back', () => this.show('main'), true);
+    onClick('btn-open-maps', () => this.show('maps'));
+    onClick('btn-maps-back', () => this.show('modes'), true);
+
+    const mapModeSeg = $('mmp-mode-seg');
+    if (mapModeSeg) {
+      mapModeSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-mapmode]');
+        if (!btn) return;
+        initAudio();
+        sfx.uiClick();
+        this.settings.set('mapMode', btn.dataset.mapmode);
+        this.syncMapPanel();
+      });
+    }
+    const mapOrderSeg = $('mmp-order-seg');
+    if (mapOrderSeg) {
+      mapOrderSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-maporder]');
+        if (!btn) return;
+        initAudio();
+        sfx.uiClick();
+        this.settings.set('mapOrder', btn.dataset.maporder);
+        this.syncMapPanel();
+      });
+    }
 
     // Opciones + confirmación de borrado de progreso
     onClick('btn-options-back', () => this.show(this.optionsReturn), true);
@@ -495,8 +523,148 @@ export class Menu {
     root.appendChild(sec);
   }
 
+  // ---------- Panel de mapa dentro de Modos + Pantalla de Mapas ----------
+  syncMapPanel() {
+    const mode = this.settings.get('mapMode') ?? 'rotation';
+    const order = this.settings.get('mapOrder') ?? CONFIG.maps.rotation.order;
+    const map = getMap(this.settings.get('mapId') ?? CONFIG.maps.defaultId);
+    const modeSeg = $('mmp-mode-seg');
+    const orderSeg = $('mmp-order-seg');
+    const orderWrap = $('mmp-order-wrap');
+    const curEl = $('mmp-current');
+
+    if (modeSeg) {
+      for (const b of modeSeg.querySelectorAll('button[data-mapmode]')) {
+        b.classList.toggle('selected', b.dataset.mapmode === mode);
+      }
+    }
+    if (orderSeg) {
+      for (const b of orderSeg.querySelectorAll('button[data-maporder]')) {
+        b.classList.toggle('selected', b.dataset.maporder === order);
+      }
+    }
+    if (orderWrap) orderWrap.classList.toggle('hidden', mode !== 'rotation');
+    if (curEl) {
+      curEl.textContent = mode === 'rotation'
+        ? `Cambia cada ${CONFIG.maps.rotation.everyWaves} oleadas`
+        : `Fijo: ${map.nombre}`;
+    }
+  }
+
+  renderMaps() {
+    const grid = $('maps-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    const level = this.progression?.getLevelInfo().level ?? 1;
+    const selectedId = this.settings.get('mapId') ?? CONFIG.maps.defaultId;
+
+    for (const m of MAPS) {
+      const reqLvl = mapUnlockLevel(m);
+      const locked = level < reqLvl;
+      const selected = m.id === selectedId;
+      const card = document.createElement('div');
+      card.className = `map-card ${locked ? 'locked' : 'available'} ${selected ? 'selected' : ''}`;
+      card.style.setProperty('--map-accent', m.accent || '#ffb43a');
+
+      const mix = m.enemyMix ?? {};
+      const traits = [];
+      if (mix.rifleman >= 1.4) traits.push('Largo alcance');
+      if (mix.heavy >= 1.4) traits.push('Más pesados');
+      if (m.ambience?.sandstorm) traits.push('Tormenta de arena');
+      if (m.id === 'ruins') traits.push('Cobertura vertical · Barriles');
+      else if (m.id === 'industrial') traits.push('Pasillos estrechos · Barriles');
+      else if (m.id === 'outpost') traits.push('Cobertura equilibrada');
+
+      card.innerHTML = `
+        <div class="map-thumb-wrap" style="background:${m.thumb}">
+          <canvas class="map-mini" width="260" height="96"></canvas>
+          <span class="map-lvl-tag">${locked ? `🔒 NIVEL ${reqLvl}` : `DESBLOQUEADO`}</span>
+        </div>
+        <div class="map-card-body">
+          <div class="map-sub">${m.subtitulo || m.subtitle || ''}</div>
+          <h3 class="map-name">${m.nombre || m.name}</h3>
+          <p class="map-desc">${m.descripcion || ''}</p>
+          <div class="map-traits">${traits.map((t) => `<span>${t}</span>`).join('')}</div>
+        </div>
+        <div class="map-foot">
+          <span class="map-cta">${locked ? `REQUIERE NIVEL ${reqLvl}` : selected ? '★ MAPA SELECCIONADO' : 'SELECCIONAR ▸'}</span>
+        </div>
+      `;
+
+      this._drawMapThumb(card.querySelector('.map-mini'), m);
+
+      card.addEventListener('click', () => {
+        initAudio();
+        if (locked) {
+          sfx.denied();
+          card.animate(
+            [{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }],
+            { duration: 180 }
+          );
+          return;
+        }
+        sfx.uiClick();
+        this.settings.set('mapId', m.id);
+        this.settings.set('mapMode', 'fixed');
+        this.renderMaps();
+      });
+
+      grid.appendChild(card);
+    }
+  }
+
+  _drawMapThumb(canvas, map) {
+    if (!canvas) return;
+    const g = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    g.clearRect(0, 0, W, H);
+
+    // Cuadrícula táctica sutil
+    g.strokeStyle = 'rgba(255,255,255,0.08)';
+    g.lineWidth = 1;
+    for (let x = 20; x < W; x += 26) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+    for (let y = 16; y < H; y += 24) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+
+    // Silueta táctica representativa del mapa
+    g.fillStyle = 'rgba(10, 12, 10, 0.55)';
+    g.strokeStyle = map.accent || '#ffb43a';
+    g.lineWidth = 1.5;
+
+    const slots = map.spawns?.slots ?? [];
+    for (const s of slots) {
+      const px = ((s.x + 32) / 64) * (W - 24) + 12;
+      const py = ((s.z + 32) / 64) * (H - 20) + 10;
+      g.fillStyle = `#${(s.color ?? 0xffc400).toString(16).padStart(6, '0')}`;
+      g.fillRect(px - 2, py - 2, 4, 4);
+    }
+
+    const chests = map.spawns?.chests ?? [];
+    g.fillStyle = '#ffd23a';
+    for (const c of chests) {
+      const px = ((c.x + 32) / 64) * (W - 24) + 12;
+      const py = ((c.z + 32) / 64) * (H - 20) + 10;
+      g.beginPath();
+      g.arc(px, py, 3, 0, Math.PI * 2);
+      g.fill();
+    }
+
+    // Punto de aparición del jugador
+    const pl = map.spawns?.player ?? { x: 0, z: 0 };
+    const jx = ((pl.x + 32) / 64) * (W - 24) + 12;
+    const jy = ((pl.z + 32) / 64) * (H - 20) + 10;
+    g.fillStyle = '#7dff6a';
+    g.beginPath();
+    g.arc(jx, jy, 4.5, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = '#000';
+    g.stroke();
+  }
+
   // ---------- Tarjetas de modos ----------
   renderModes() {
+    this.syncMapPanel();
     const grid = $('modes-grid');
     if (!grid) return;
     grid.innerHTML = '';

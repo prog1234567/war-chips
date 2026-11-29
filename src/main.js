@@ -287,7 +287,8 @@ function applyMap(mapId, { teleport = false } = {}) {
 function nextRunMapId() {
   const allowed = unlockedMapIds();
   if (allowed.length < 2) return null;
-  const id = nextMapId(world.currentMap.id, CONFIG.maps.rotation.order, allowed);
+  const order = settings.get('mapOrder') ?? CONFIG.maps.rotation.order;
+  const id = nextMapId(world.currentMap.id, order, allowed);
   return id === world.currentMap.id ? null : id;
 }
 
@@ -320,6 +321,17 @@ function startMapTransition(mapId) {
   input.exitLock();
 
   later(tr.loadDelay, () => {
+    // Recoge cualquier ficha suelta antes de limpiar para no perder nada en el cambio de zona
+    if (coins.active.length) {
+      let extra = 0;
+      for (const c of coins.active) extra += c.value;
+      if (extra > 0) addCoins(extra);
+      coins.clear();
+    }
+    enemies.clear();
+    bullets.clear();
+    grenades.clear();
+    chests.reset();
     applyMap(mapId, { teleport: true });
     waves.timer = CONFIG.maps.rotation.nextWaveCountdown;
     later(tr.holdTime, () => {
@@ -1070,9 +1082,15 @@ function debugKeys() {
     if (game.transitioning || slots.busy || roulette.isOpen) {
       ui.toast('DEBUG: espera a terminar la interacción', '#ff6e61');
     } else {
-      const id = nextMapId(world.currentMap.id, 'fixed', unlockedMapIds());
+      const id = nextMapId(world.currentMap.id, 'fixed');
       applyMap(id, { teleport: true });
       waves.locked = false;
+      if (game.debugStats) {
+        const info = renderer.info;
+        ui.setDebugStats(
+          `GEO ${info.memory.geometries} · TEX ${info.memory.textures} · CALLS ${info.render.calls} · TRI ${info.render.triangles}`
+        );
+      }
       ui.toast(`DEBUG: ZONA → ${world.currentMap.nombre}`, '#00f0ff');
     }
   }
@@ -1178,8 +1196,8 @@ function updatePlaying(dt) {
     }
   }
 
-  // --- Combo ---
-  const ended = combo.update(gameDt);
+  // --- Combo (se congela durante tragaperras, ruleta o cambio de mapa) ---
+  const ended = !busy ? combo.update(gameDt) : 0;
   if (ended) {
     ui.comboEnd(ended);
     if (ended >= 3) sfx.comboLost();
@@ -1242,7 +1260,24 @@ function updateAtmosphere(dt) {
     _motePos.copy(camera.position)
       .addScaledVector(_camForward, 3 + Math.random() * 11)
       .add(_tmp.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 14));
-    effects.mote(_motePos, amb.moteColor);
+    if (amb.sandstorm) {
+      effects.dust.emit(
+        _motePos.x, Math.max(0.2, _motePos.y), _motePos.z,
+        effects._c.set(amb.moteColor ?? 0xc9b48a), 0.34,
+        4.2 + Math.random() * 3.0, (Math.random() - 0.5) * 0.4, 1.8 + Math.random() * 1.5,
+        1.2 + Math.random() * 0.8
+      );
+    } else {
+      effects.mote(_motePos, amb.moteColor);
+    }
+    if (amb.embers && Math.random() < 0.25) {
+      effects.sparks.emit(
+        _motePos.x, Math.max(0.2, _motePos.y * 0.5), _motePos.z,
+        effects._c.set(0xff7a2a), 0.85,
+        (Math.random() - 0.5) * 0.8, 1.5 + Math.random() * 1.6, (Math.random() - 0.5) * 0.8,
+        0.7 + Math.random() * 0.5
+      );
+    }
   }
 }
 

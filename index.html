@@ -34,6 +34,7 @@
         <div class="label">OLEADA <span id="wave-value">0</span></div>
         <div id="wave-status"></div>
         <div id="wave-mod" class="hidden"></div>
+        <div id="map-name" class="map-pill">BASE MILITAR</div>
       </div>
 
       <!-- Fichas (arriba derecha) -->
@@ -100,13 +101,24 @@
       <div id="prompt" class="hidden"></div>
       <div id="toasts"></div>
 
-      <!-- FPS (opcional) -->
+      <!-- FPS y estadísticas de memoria (depuración) -->
       <div id="fps" class="hidden">0 FPS</div>
+      <div id="debug-stats" class="hidden"></div>
 
       <!-- Banner de oleada -->
       <div id="wave-banner">
         <div id="banner-title"></div>
         <div id="banner-sub"></div>
+      </div>
+    </div>
+
+    <!-- Pantalla de carga de transición entre mapas -->
+    <div id="map-loading" class="map-loading hidden" aria-hidden="true">
+      <div class="ml-box panel-box">
+        <div class="screen-kicker">DESPLIEGUE TÁCTICO // NUEVA UBICACIÓN</div>
+        <h2 id="ml-title" class="ml-title">ZONA: BASE MILITAR</h2>
+        <p id="ml-sub" class="ml-sub"></p>
+        <div class="ml-bar"><div id="ml-bar-fill"></div></div>
       </div>
     </div>
 
@@ -181,9 +193,41 @@
         <div class="screen-kicker">DESPLIEGUE TÁCTICO</div>
         <h2 class="screen-title">MODOS DE JUEGO</h2>
       </div>
+      <div id="modes-map-panel" class="modes-map-panel panel-box">
+        <div class="mmp-left">
+          <div class="mmp-label">DESPLIEGUE DE MAPA</div>
+          <div id="mmp-mode-seg" class="opt-seg">
+            <button type="button" data-mapmode="rotation">ROTACIÓN AUTOMÁTICA</button>
+            <button type="button" data-mapmode="fixed">MAPA FIJO</button>
+          </div>
+        </div>
+        <div id="mmp-order-wrap" class="mmp-mid">
+          <div class="mmp-label">ORDEN DE ROTACIÓN</div>
+          <div id="mmp-order-seg" class="opt-seg">
+            <button type="button" data-maporder="fixed">ORDEN FIJO</button>
+            <button type="button" data-maporder="random">ALEATORIO</button>
+          </div>
+        </div>
+        <div class="mmp-right">
+          <div id="mmp-current" class="mmp-current">Cada 3 oleadas</div>
+          <button id="btn-open-maps" type="button" class="m-btn mmp-btn">ELEGIR MAPA ▸</button>
+        </div>
+      </div>
       <div id="modes-grid" class="modes-grid"></div>
       <div class="screen-actions">
         <button id="btn-modes-back" class="m-btn ghost">VOLVER</button>
+      </div>
+    </div>
+
+    <!-- ===== Selección de mapa ===== -->
+    <div id="screen-maps" class="overlay screen" aria-hidden="true">
+      <div class="screen-header">
+        <div class="screen-kicker">RECONOCIMIENTO DE SECTOR</div>
+        <h2 class="screen-title">SELECCIÓN DE MAPA</h2>
+      </div>
+      <div id="maps-grid" class="maps-grid"></div>
+      <div class="screen-actions">
+        <button id="btn-maps-back" class="m-btn primary">VOLVER</button>
       </div>
     </div>
 

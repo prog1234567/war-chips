@@ -38,6 +38,12 @@ export class UI {
       bannerSub: $('banner-sub'),
       numbers: $('damage-numbers'),
       fps: $('fps'),
+      debugStats: $('debug-stats'),
+      mapName: $('map-name'),
+      mapLoading: $('map-loading'),
+      mlTitle: $('ml-title'),
+      mlSub: $('ml-sub'),
+      mlBarFill: $('ml-bar-fill'),
       waveMod: $('wave-mod'),
       rouletteHud: $('roulette-hud'),
       rouletteHudHist: $('roulette-hud-hist'),
@@ -478,6 +484,48 @@ export class UI {
     const el = this.el.fps;
     el.classList.toggle('hidden', !visible);
     if (visible) el.textContent = `${Math.round(fps)} FPS`;
+  }
+
+  /** Nombre de la zona activa bajo el indicador de oleada. */
+  setMapName(name) {
+    if (this.el.mapName) this.el.mapName.textContent = name || '';
+  }
+
+  /** Telemetría de memoria de renderer.info (geometrías y texturas). */
+  setDebugStats(text) {
+    const el = this.el.debugStats;
+    if (!el) return;
+    el.classList.toggle('hidden', !text);
+    if (text) el.textContent = text;
+  }
+
+  /** Pantalla breve de carga/transición al rotar de mapa. */
+  showMapLoading(map, tr) {
+    const el = this.el.mapLoading;
+    if (!el) return;
+    el.style.setProperty('--ml-accent', map.accent || '#ffb43a');
+    this.el.mlTitle.textContent = `ZONA: ${map.nombre || map.name}`;
+    this.el.mlSub.textContent = map.subtitulo || map.subtitle || '';
+    const bar = this.el.mlBarFill;
+    if (bar) {
+      const total = Math.max(0.2, (tr?.loadDelay ?? 0.4) + (tr?.holdTime ?? 1.1));
+      bar.style.transition = 'none';
+      bar.style.width = '0%';
+      void bar.offsetWidth;
+      bar.style.transition = `width ${total}s ease-out`;
+      bar.style.width = '100%';
+    }
+    el.classList.remove('hidden');
+    el.setAttribute('aria-hidden', 'false');
+    requestAnimationFrame(() => el.classList.add('active'));
+  }
+
+  hideMapLoading() {
+    const el = this.el.mapLoading;
+    if (!el) return;
+    el.classList.remove('active');
+    el.classList.add('hidden');
+    el.setAttribute('aria-hidden', 'true');
   }
 
   clearDamageNumbers() {
