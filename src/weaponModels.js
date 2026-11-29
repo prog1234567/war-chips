@@ -5,18 +5,22 @@
 // =============================================================
 
 import * as THREE from 'three';
+import { gunMetalDetailMaps, clothDetailMaps, woodPBR } from './textures.js';
 
-// ---------- Materiales compartidos ----------
+// ---------- Materiales compartidos (PBR con mapas procedurales) ----------
+const gunPBR = gunMetalDetailMaps();
+const clothPBR = clothDetailMaps();
+const wPBR = woodPBR();
 const M = {
-  metal: new THREE.MeshStandardMaterial({ color: 0x2b2d2f, metalness: 0.6, roughness: 0.45 }),
-  darkMetal: new THREE.MeshStandardMaterial({ color: 0x1b1c1d, metalness: 0.7, roughness: 0.4 }),
-  polymer: new THREE.MeshStandardMaterial({ color: 0x4b5232, roughness: 0.8 }),
-  tan: new THREE.MeshStandardMaterial({ color: 0x8a7a58, roughness: 0.8 }),
-  wood: new THREE.MeshStandardMaterial({ color: 0x6b4a2a, roughness: 0.7 }),
-  glass: new THREE.MeshStandardMaterial({ color: 0x2050a0, metalness: 0.9, roughness: 0.1 }),
-  glove: new THREE.MeshStandardMaterial({ color: 0x2a2620, roughness: 0.9 }),
-  sleeve: new THREE.MeshStandardMaterial({ color: 0x5b6b3a, roughness: 0.95, flatShading: true }),
-  gold: new THREE.MeshStandardMaterial({ color: 0xd4a017, metalness: 1, roughness: 0.25, emissive: 0x3a2800, emissiveIntensity: 0.6 }),
+  metal: new THREE.MeshStandardMaterial({ color: 0x313438, metalness: 0.78, roughness: 0.9, normalMap: gunPBR.normalMap, roughnessMap: gunPBR.roughnessMap }),
+  darkMetal: new THREE.MeshStandardMaterial({ color: 0x1d1f22, metalness: 0.82, roughness: 0.85, normalMap: gunPBR.normalMap, roughnessMap: gunPBR.roughnessMap }),
+  polymer: new THREE.MeshStandardMaterial({ color: 0x4b5232, roughness: 0.85, normalMap: clothPBR.normalMap }),
+  tan: new THREE.MeshStandardMaterial({ color: 0x8a7a58, roughness: 0.85, normalMap: clothPBR.normalMap }),
+  wood: new THREE.MeshStandardMaterial({ color: 0x7c5836, map: wPBR.map, normalMap: wPBR.normalMap, roughnessMap: wPBR.roughnessMap, roughness: 1.0 }),
+  glass: new THREE.MeshStandardMaterial({ color: 0x2050a0, metalness: 0.92, roughness: 0.08 }),
+  glove: new THREE.MeshStandardMaterial({ color: 0x2a2620, roughness: 0.88, normalMap: clothPBR.normalMap }),
+  sleeve: new THREE.MeshStandardMaterial({ color: 0x5b6b3a, roughness: 1.0, normalMap: clothPBR.normalMap, roughnessMap: clothPBR.roughnessMap, flatShading: true }),
+  gold: new THREE.MeshStandardMaterial({ color: 0xd4a017, metalness: 1, roughness: 0.25, normalMap: gunPBR.normalMap, emissive: 0x3a2800, emissiveIntensity: 0.6 }),
   // Acento neón (solo en el arma legendaria, que viene del gambling)
   neon: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 2.4, 2.6), toneMapped: false }),
 };

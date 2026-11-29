@@ -51,13 +51,65 @@ function addCracks(ctx, size, count, color, width) {
   }
 }
 
-function toTexture(canvas, rx = 1, ry = 1) {
+function toTexture(canvas, rx = 1, ry = 1, srgb = true) {
   const t = new THREE.CanvasTexture(canvas);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(rx, ry);
-  t.colorSpace = THREE.SRGBColorSpace;
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.anisotropy = 8;
   return t;
+}
+
+/** Genera un normal map tangente (Sobel) a partir de la luminancia de un canvas. */
+function canvasToNormal(srcCanvas, strength = 2.0, rx = 1, ry = 1) {
+  const S = srcCanvas.width;
+  const sctx = srcCanvas.getContext('2d');
+  const src = sctx.getImageData(0, 0, S, S).data;
+  const [nc, nctx] = makeCanvas(S);
+  const out = nctx.createImageData(S, S);
+  const d = out.data;
+  const lum = (x, y) => {
+    const ix = ((x % S) + S) % S;
+    const iy = ((y % S) + S) % S;
+    const idx = (iy * S + ix) * 4;
+    return (src[idx] * 0.3 + src[idx + 1] * 0.59 + src[idx + 2] * 0.11) / 255;
+  };
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const tl = lum(x - 1, y - 1), t = lum(x, y - 1), tr = lum(x + 1, y - 1);
+      const l = lum(x - 1, y), r = lum(x + 1, y);
+      const bl = lum(x - 1, y + 1), b = lum(x, y + 1), br = lum(x + 1, y + 1);
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const nz = 1.0;
+      const len = Math.hypot(dx, dy, nz);
+      const i = (y * S + x) * 4;
+      d[i] = ((-dx / len) * 0.5 + 0.5) * 255;
+      d[i + 1] = ((-dy / len) * 0.5 + 0.5) * 255;
+      d[i + 2] = ((nz / len) * 0.5 + 0.5) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  nctx.putImageData(out, 0, 0);
+  return toTexture(nc, rx, ry, false);
+}
+
+/** Genera un mapa de rugosidad o metalicidad a partir de la luminancia de un canvas. */
+function canvasToScalar(srcCanvas, minV, maxV, invert = false, rx = 1, ry = 1) {
+  const S = srcCanvas.width;
+  const src = srcCanvas.getContext('2d').getImageData(0, 0, S, S).data;
+  const [rc, rctx] = makeCanvas(S);
+  const out = rctx.createImageData(S, S);
+  const d = out.data;
+  for (let i = 0; i < d.length; i += 4) {
+    let v = (src[i] * 0.3 + src[i + 1] * 0.59 + src[i + 2] * 0.11) / 255;
+    if (invert) v = 1 - v;
+    const c = Math.max(0, Math.min(255, Math.round((minV + v * (maxV - minV)) * 255)));
+    d[i] = d[i + 1] = d[i + 2] = c;
+    d[i + 3] = 255;
+  }
+  rctx.putImageData(out, 0, 0);
+  return toTexture(rc, rx, ry, false);
 }
 
 function cached(key, fn) {
@@ -69,9 +121,9 @@ const hexToRgb = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
 // ---------- Texturas concretas ----------
 
-/** Asfalto agrietado con manchas. */
-export function asphaltTexture() {
-  return cached('asphalt', () => {
+/** Asfalto agrietado con manchas y charcos húmedos (PBR completo). */
+export function asphaltPBR() {
+  return cached('asphalt-pbr', () => {
     const S = 512;
     const [c, ctx] = makeCanvas(S);
     ctx.fillStyle = '#3d3b37';
@@ -79,20 +131,61 @@ export function asphaltTexture() {
     addBlotches(ctx, S, 40, '20,18,15', 90, 0.35);
     addBlotches(ctx, S, 25, '110,100,85', 70, 0.18); // polvo
     addCracks(ctx, S, 14, 'rgba(15,14,12,0.7)', 1.5);
-    addNoise(ctx, S, 40);
-    return toTexture(c, 8, 8);
+    addNoise(ctx, S, 36);
+
+    // Canvas de rugosidad base (asfalto seco ~0.88..0.96)
+    const roughMap = canvasToScalar(c, 0.78, 0.98, true, 8, 8);
+    const normMap = canvasToNormal(c, 2.4, 8, 8);
+
+    // Charcos húmedos: zonas lisas y oscurecidas en albedo + baja rugosidad en roughnessMap
+    const rCanvas = roughMap.image;
+    const rCtx = rCanvas.getContext('2d');
+    const nCanvas = normMap.image;
+    const nCtx = nCanvas.getContext('2d');
+    const puddles = [
+      { x: 140, y: 160, rx: 68, ry: 44, rot: 0.4 },
+      { x: 370, y: 340, rx: 82, ry: 52, rot: -0.3 },
+      { x: 260, y: 430, rx: 50, ry: 35, rot: 0.9 },
+    ];
+    for (const p of puddles) {
+      for (const [targetCtx, fill] of [
+        [ctx, 'rgba(12,13,15,0.42)'],
+        [rCtx, 'rgb(18,18,18)'],      // rugosidad ~0.07 (reflejo húmedo)
+        [nCtx, 'rgba(128,128,255,0.85)'], // normal plana en el charco
+      ]) {
+        targetCtx.save();
+        targetCtx.translate(p.x, p.y);
+        targetCtx.rotate(p.rot);
+        targetCtx.scale(1, p.ry / p.rx);
+        const g = targetCtx.createRadialGradient(0, 0, p.rx * 0.25, 0, 0, p.rx);
+        g.addColorStop(0, fill);
+        g.addColorStop(0.75, fill);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        targetCtx.fillStyle = g;
+        targetCtx.beginPath();
+        targetCtx.arc(0, 0, p.rx, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.restore();
+      }
+    }
+    roughMap.needsUpdate = true;
+    normMap.needsUpdate = true;
+    return { map: toTexture(c, 8, 8), normalMap: normMap, roughnessMap: roughMap };
   });
 }
 
-/** Hormigón con juntas de paneles y churretes. */
-export function concreteTexture() {
-  return cached('concrete', () => {
+export function asphaltTexture() {
+  return asphaltPBR().map;
+}
+
+/** Hormigón con juntas de paneles, churretes y mapas PBR. */
+export function concretePBR(rx = 1, ry = 1) {
+  return cached(`concrete-pbr-${rx}-${ry}`, () => {
     const S = 512;
     const [c, ctx] = makeCanvas(S);
     ctx.fillStyle = '#8a857b';
     ctx.fillRect(0, 0, S, S);
     addBlotches(ctx, S, 30, '60,55,48', 80, 0.3);
-    // Churretes verticales de humedad
     for (let i = 0; i < 25; i++) {
       const x = Math.random() * S;
       const g = ctx.createLinearGradient(0, 0, 0, S);
@@ -101,19 +194,26 @@ export function concreteTexture() {
       ctx.fillStyle = g;
       ctx.fillRect(x, 0, rand(3, 12), rand(S * 0.3, S));
     }
-    // Juntas de panel
     ctx.fillStyle = 'rgba(40,36,30,0.8)';
     ctx.fillRect(0, 0, 4, S);
     ctx.fillRect(0, S - 6, S, 6);
     addCracks(ctx, S, 6, 'rgba(40,36,30,0.6)', 1);
     addNoise(ctx, S, 30);
-    return toTexture(c);
+    return {
+      map: toTexture(c, rx, ry),
+      normalMap: canvasToNormal(c, 2.2, rx, ry),
+      roughnessMap: canvasToScalar(c, 0.78, 0.98, true, rx, ry),
+    };
   });
 }
 
-/** Chapa ondulada de contenedor con óxido. */
-export function containerTexture(hex) {
-  return cached(`container-${hex}`, () => {
+export function concreteTexture() {
+  return concretePBR().map;
+}
+
+/** Chapa ondulada de contenedor con óxido y mapas PBR. */
+export function containerPBR(hex) {
+  return cached(`container-pbr-${hex}`, () => {
     const S = 256;
     const [c, ctx] = makeCanvas(S);
     const [r, g, b] = hexToRgb(hex);
@@ -122,16 +222,27 @@ export function containerTexture(hex) {
       ctx.fillStyle = `rgb(${r * k | 0},${g * k | 0},${b * k | 0})`;
       ctx.fillRect(x, 0, 1, S);
     }
-    addBlotches(ctx, S, 18, '120,60,25', 40, 0.45);  // óxido
+    // Mapa de altura para la chapa ondulada antes de añadir manchas
+    const normalMap = canvasToNormal(c, 3.0);
+    addBlotches(ctx, S, 18, '120,60,25', 40, 0.45); // óxido
     addBlotches(ctx, S, 10, '30,25,20', 50, 0.3);
     addNoise(ctx, S, 25);
-    return toTexture(c);
+    return {
+      map: toTexture(c),
+      normalMap,
+      roughnessMap: canvasToScalar(c, 0.42, 0.9, true),
+      metalnessMap: canvasToScalar(c, 0.25, 0.72, false),
+    };
   });
 }
 
-/** Tablones de madera (cajas de munición). */
-export function woodTexture() {
-  return cached('wood', () => {
+export function containerTexture(hex) {
+  return containerPBR(hex).map;
+}
+
+/** Tablones de madera con mapas PBR. */
+export function woodPBR() {
+  return cached('wood-pbr', () => {
     const S = 256;
     const [c, ctx] = makeCanvas(S);
     ctx.fillStyle = '#6b5638';
@@ -154,13 +265,21 @@ export function woodTexture() {
     ctx.lineWidth = 8;
     ctx.strokeRect(4, 4, S - 8, S - 8);
     addNoise(ctx, S, 20);
-    return toTexture(c);
+    return {
+      map: toTexture(c),
+      normalMap: canvasToNormal(c, 2.0),
+      roughnessMap: canvasToScalar(c, 0.65, 0.94, true),
+    };
   });
 }
 
-/** Tela de saco (arpillera). */
-export function burlapTexture() {
-  return cached('burlap', () => {
+export function woodTexture() {
+  return woodPBR().map;
+}
+
+/** Tela de saco / uniforme con trama y mapas PBR. */
+export function burlapPBR() {
+  return cached('burlap-pbr', () => {
     const S = 128;
     const [c, ctx] = makeCanvas(S);
     ctx.fillStyle = '#8f7d58';
@@ -172,13 +291,21 @@ export function burlapTexture() {
     }
     addBlotches(ctx, S, 8, '50,40,25', 30, 0.3);
     addNoise(ctx, S, 30);
-    return toTexture(c);
+    return {
+      map: toTexture(c),
+      normalMap: canvasToNormal(c, 1.8),
+      roughnessMap: canvasToScalar(c, 0.8, 0.98, true),
+    };
   });
 }
 
-/** Metal pintado y rayado (vehículos, barriles). */
-export function paintedMetalTexture(hex) {
-  return cached(`metal-${hex}`, () => {
+export function burlapTexture() {
+  return burlapPBR().map;
+}
+
+/** Metal pintado y rayado (vehículos, barriles, armas) con PBR. */
+export function paintedMetalPBR(hex) {
+  return cached(`metal-pbr-${hex}`, () => {
     const S = 256;
     const [c, ctx] = makeCanvas(S);
     const [r, g, b] = hexToRgb(hex);
@@ -186,8 +313,8 @@ export function paintedMetalTexture(hex) {
     ctx.fillRect(0, 0, S, S);
     addBlotches(ctx, S, 15, '25,22,18', 50, 0.35);
     addBlotches(ctx, S, 10, '110,65,30', 25, 0.35);
-    ctx.strokeStyle = 'rgba(180,170,150,0.15)';
-    for (let i = 0; i < 40; i++) {
+    ctx.strokeStyle = 'rgba(180,170,150,0.18)';
+    for (let i = 0; i < 45; i++) {
       ctx.beginPath();
       const x = Math.random() * S, y = Math.random() * S;
       ctx.moveTo(x, y);
@@ -195,7 +322,108 @@ export function paintedMetalTexture(hex) {
       ctx.stroke();
     }
     addNoise(ctx, S, 22);
-    return toTexture(c);
+    return {
+      map: toTexture(c),
+      normalMap: canvasToNormal(c, 1.8),
+      roughnessMap: canvasToScalar(c, 0.35, 0.85, true),
+      metalnessMap: canvasToScalar(c, 0.3, 0.78, false),
+    };
+  });
+}
+
+export function paintedMetalTexture(hex) {
+  return paintedMetalPBR(hex).map;
+}
+
+/** Normal/roughness genérico de tela militar para uniformes (sin alterar el color base). */
+export function clothDetailMaps() {
+  return cached('cloth-detail', () => {
+    const S = 128;
+    const [c, ctx] = makeCanvas(S);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, S, S);
+    for (let i = 0; i < S; i += 2) {
+      ctx.fillStyle = 'rgba(0,0,0,0.14)';
+      ctx.fillRect(i, 0, 1, S);
+      ctx.fillRect(0, i, S, 1);
+    }
+    addBlotches(ctx, S, 10, '40,40,40', 24, 0.25);
+    addNoise(ctx, S, 26);
+    return {
+      normalMap: canvasToNormal(c, 1.4, 2, 2),
+      roughnessMap: canvasToScalar(c, 0.78, 0.96, true, 2, 2),
+    };
+  });
+}
+
+/** Normal/roughness genérico para metal de armas (cepillado y rayaduras). */
+export function gunMetalDetailMaps() {
+  return cached('gunmetal-detail', () => {
+    const S = 128;
+    const [c, ctx] = makeCanvas(S);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, S, S);
+    for (let i = 0; i < 40; i++) {
+      ctx.strokeStyle = `rgba(220,220,220,${rand(0.06, 0.16)})`;
+      ctx.beginPath();
+      const y = Math.random() * S;
+      ctx.moveTo(0, y);
+      ctx.lineTo(S, y + rand(-3, 3));
+      ctx.stroke();
+    }
+    addNoise(ctx, S, 18);
+    return {
+      normalMap: canvasToNormal(c, 1.2),
+      roughnessMap: canvasToScalar(c, 0.3, 0.65, true),
+    };
+  });
+}
+
+/** Decal procedural de impacto de bala. */
+export function bulletDecalTexture() {
+  return cached('decal-bullet', () => {
+    const S = 64;
+    const [c, ctx] = makeCanvas(S);
+    const cx = S / 2;
+    const g = ctx.createRadialGradient(cx, cx, 1, cx, cx, cx * 0.85);
+    g.addColorStop(0, 'rgba(8,7,6,0.95)');
+    g.addColorStop(0.28, 'rgba(20,18,16,0.85)');
+    g.addColorStop(0.55, 'rgba(60,54,46,0.45)');
+    g.addColorStop(1, 'rgba(60,54,46,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = 'rgba(15,13,11,0.65)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + Math.random() * 0.4;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 5, cx + Math.sin(a) * 5);
+      ctx.lineTo(cx + Math.cos(a) * rand(14, 26), cx + Math.sin(a) * rand(14, 26));
+      ctx.stroke();
+    }
+    const t = toTexture(c);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  });
+}
+
+/** Decal procedural de marca de explosión / hollín. */
+export function scorchDecalTexture() {
+  return cached('decal-scorch', () => {
+    const S = 128;
+    const [c, ctx] = makeCanvas(S);
+    const cx = S / 2;
+    const g = ctx.createRadialGradient(cx, cx, 4, cx, cx, cx * 0.95);
+    g.addColorStop(0, 'rgba(10,9,8,0.9)');
+    g.addColorStop(0.45, 'rgba(22,19,16,0.68)');
+    g.addColorStop(0.75, 'rgba(35,30,25,0.28)');
+    g.addColorStop(1, 'rgba(35,30,25,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    addBlotches(ctx, S, 14, '10,8,6', 24, 0.35);
+    const t = toTexture(c);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
   });
 }
 

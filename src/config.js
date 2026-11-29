@@ -7,15 +7,63 @@ export const CONFIG = {
   // --- Render y postprocesado ---
   render: {
     maxPixelRatio: 1.5,       // limita la resolución en pantallas retina (rendimiento)
-    exposure: 1.0,            // exposición del tone mapping
+    exposure: 1.05,           // exposición del tone mapping ACES
     fogColor: 0x8a7258,       // niebla de polvo (marrón arena)
-    fogDensity: 0.021,
+    fogDensity: 0.019,
     shadows: true,            // sombras del sol (desactívalo si va lento)
     shadowMapSize: 2048,
     bloom: {
-      strength: 0.3,          // bloom sutil: el neón queda reservado al gambling
+      strength: 0.28,         // bloom sutil: el neón queda reservado al gambling y luces
       radius: 0.4,
-      threshold: 0.85,
+      threshold: 0.88,
+    },
+    ssao: {
+      kernelSize: 16,
+      kernelRadius: 0.85,
+      minDistance: 0.001,
+      maxDistance: 0.08,
+    },
+    dof: {
+      focus: 19,
+      aperture: 0.00014,
+      maxblur: 0.0045,
+    },
+    postfx: {
+      baseAberration: 0.00045, // ligera aberración cromática en los bordes
+      baseVignette: 0.22,      // viñeta cinematográfica suave
+      grain: 0.022,            // grano de película sutil
+      contrast: 1.06,
+      saturation: 1.08,
+    },
+    dynamicRes: {
+      enabled: true,
+      minFps: 52,             // si baja de este umbral, reduce la escala de resolución
+      recoverFps: 58,         // si supera este umbral de forma estable, la recupera
+      minScale: 0.65,
+      step: 0.08,
+      checkInterval: 1.5,     // segundos entre comprobaciones
+    },
+    presets: {
+      low: {
+        pixelRatio: 0.85, msaa: 0, shadows: false, shadowMapSize: 0, towerShadows: false,
+        ssao: false, bloom: false, godrays: false, dof: false,
+        particleScale: 0.35, maxDecals: 40, motesPerSecond: 6,
+      },
+      medium: {
+        pixelRatio: 1.0, msaa: 2, shadows: true, shadowMapSize: 1024, towerShadows: false,
+        ssao: false, bloom: true, godrays: false, dof: false,
+        particleScale: 0.65, maxDecals: 80, motesPerSecond: 14,
+      },
+      high: {
+        pixelRatio: 1.25, msaa: 4, shadows: true, shadowMapSize: 2048, towerShadows: false,
+        ssao: true, bloom: true, godrays: true, dof: true,
+        particleScale: 1.0, maxDecals: 140, motesPerSecond: 25,
+      },
+      ultra: {
+        pixelRatio: 1.5, msaa: 4, shadows: true, shadowMapSize: 2048, towerShadows: true,
+        ssao: true, bloom: true, godrays: true, dof: true,
+        particleScale: 1.25, maxDecals: 200, motesPerSecond: 36,
+      },
     },
   },
 

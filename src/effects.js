@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
+import { bulletDecalTexture, scorchDecalTexture } from './textures.js';
 
 // ---------- Textura de brillo radial (compartida) ----------
 let glowTexture = null;
@@ -203,6 +204,108 @@ class CasingSystem {
 }
 
 // =============================================================
+//  Pool de decals (impactos de bala y marcas de explosión) con
+//  InstancedMesh (1 draw call) y desvanecimiento suave por instancia.
+// =============================================================
+class DecalPool {
+  constructor(scene, max, texture, life) {
+    this.max = max;
+    this.limit = max;
+    this.life = life;
+    this.cursor = 0;
+    this.count = 0;
+    this.ages = new Float32Array(max);
+    this.alphas = new Float32Array(max);
+
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const alphaAttr = new THREE.InstancedBufferAttribute(this.alphas, 1).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aAlpha', alphaAttr);
+    this.alphaAttr = alphaAttr;
+
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      uniforms: { uMap: { value: texture } },
+      vertexShader: /* glsl */ `
+        attribute float aAlpha;
+        varying vec2 vUv;
+        varying float vAlpha;
+        void main() {
+          vUv = uv;
+          vAlpha = aAlpha;
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        varying vec2 vUv;
+        varying float vAlpha;
+        void main() {
+          vec4 tex = texture2D(uMap, vUv);
+          float a = tex.a * vAlpha;
+          if (a < 0.01) discard;
+          gl_FragColor = vec4(tex.rgb, a);
+        }`,
+    });
+
+    this.mesh = new THREE.InstancedMesh(geo, mat, max);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    scene.add(this.mesh);
+
+    this._dummy = new THREE.Object3D();
+    this._z = new THREE.Vector3(0, 0, 1);
+    this._n = new THREE.Vector3();
+  }
+
+  spawn(pos, normal, size) {
+    const cap = Math.min(this.max, this.limit);
+    if (cap <= 0) return;
+    const i = this.cursor % cap;
+    this.cursor = (this.cursor + 1) % cap;
+    if (this.count < cap) this.count++;
+
+    this._n.copy(normal).normalize();
+    this._dummy.position.copy(pos).addScaledVector(this._n, 0.012);
+    this._dummy.quaternion.setFromUnitVectors(this._z, this._n);
+    this._dummy.rotateZ(Math.random() * Math.PI * 2);
+    this._dummy.scale.setScalar(size);
+    this._dummy.updateMatrix();
+    this.mesh.setMatrixAt(i, this._dummy.matrix);
+    this.mesh.instanceMatrix.needsUpdate = true;
+
+    this.ages[i] = this.life;
+    this.alphas[i] = 1;
+    this.alphaAttr.needsUpdate = true;
+    this.mesh.count = this.count;
+  }
+
+  update(dt) {
+    if (this.count === 0) return;
+    let dirty = false;
+    for (let i = 0; i < this.count; i++) {
+      if (this.ages[i] <= 0) continue;
+      this.ages[i] -= dt;
+      const a = Math.max(0, Math.min(1, this.ages[i] / 2.5));
+      if (a !== this.alphas[i]) {
+        this.alphas[i] = a;
+        dirty = true;
+      }
+    }
+    if (dirty) this.alphaAttr.needsUpdate = true;
+  }
+
+  clear() {
+    this.cursor = 0;
+    this.count = 0;
+    this.mesh.count = 0;
+    this.ages.fill(0);
+    this.alphas.fill(0);
+  }
+}
+
+// =============================================================
 //  Gestor de efectos
 // =============================================================
 export class Effects {
@@ -210,6 +313,7 @@ export class Effects {
     const fx = CONFIG.effects;
     this.time = 0;
     this.trauma = 0; // 0..1, controla la intensidad del screen shake
+    this.particleScale = 1;
 
     // Chispas: brillantes (aditivas), pequeñas, con gravedad y rebote
     this.sparks = new ParticleSystem(scene, fx.maxSparks, {
@@ -224,6 +328,8 @@ export class Effects {
       size: 0.07, blending: THREE.NormalBlending, gravity: 14, drag: 0.8, bounce: true,
     });
     this.casings = new CasingSystem(scene, fx.maxCasings);
+    this.bulletDecals = new DecalPool(scene, 200, bulletDecalTexture(), 16);
+    this.scorchDecals = new DecalPool(scene, 32, scorchDecalTexture(), 22);
 
     // Pool de luces para destellos (fijo: añadir/quitar luces recompila shaders)
     this.flashLights = [];
@@ -252,6 +358,13 @@ export class Effects {
     this._spark = new THREE.Color(0xffc070);
     this._concrete = new THREE.Color(0x6e6a62);
     this._v = new THREE.Vector3();
+    this._up = new THREE.Vector3(0, 1, 0);
+  }
+
+  setQuality(preset) {
+    this.particleScale = preset.particleScale ?? 1;
+    this.bulletDecals.limit = preset.maxDecals ?? 140;
+    this.scorchDecals.limit = Math.max(8, Math.round((preset.maxDecals ?? 140) * 0.2));
   }
 
   // ---------- Screen shake ----------

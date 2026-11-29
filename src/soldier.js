@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { getGlowTexture } from './effects.js';
+import { clothDetailMaps, gunMetalDetailMaps } from './textures.js';
 
 // ---------- Geometrías compartidas por todos los soldados ----------
 const box = (w, h, d, ty = 0, tz = 0) => new THREE.BoxGeometry(w, h, d).translate(0, ty, tz);
@@ -15,6 +16,10 @@ const GEO = {
   shin: box(0.17, 0.44, 0.19, -0.22),
   boot: box(0.19, 0.12, 0.3, -0.06, 0.04),
   belt: box(0.5, 0.08, 0.3),
+  buckle: box(0.09, 0.09, 0.03),
+  canteen: box(0.11, 0.16, 0.09),
+  antenna: new THREE.CylinderGeometry(0.008, 0.012, 0.38, 5),
+  kneePad: box(0.18, 0.12, 0.05),
   torso: box(0.48, 0.6, 0.27, 0.3),
   vest: box(0.54, 0.42, 0.34, 0.34),
   pouch: box(0.11, 0.12, 0.06),
@@ -22,6 +27,7 @@ const GEO = {
   pad: box(0.22, 0.1, 0.24),
   head: box(0.23, 0.26, 0.24, 0.13),
   helmet: new THREE.SphereGeometry(0.185, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.85, 1.05),
+  helmetRim: new THREE.CylinderGeometry(0.188, 0.195, 0.035, 12, 1, true).scale(1, 1, 1.05),
   heavyHelmet: box(0.32, 0.32, 0.32, 0.15),
   visor: box(0.26, 0.07, 0.02),
   goggles: box(0.22, 0.05, 0.03),
@@ -32,17 +38,21 @@ const GEO = {
   gunBarrel: new THREE.CylinderGeometry(0.016, 0.016, 0.32, 6).rotateX(Math.PI / 2),
   gunMag: box(0.05, 0.15, 0.07, -0.075),
   gunStock: box(0.06, 0.09, 0.2),
+  gunOptic: box(0.04, 0.045, 0.12),
   hitBody: box(0.62, 1.5, 0.5, 0.75),
   hitHead: box(0.36, 0.36, 0.36),
 };
 
 // ---------- Materiales ----------
+const clothPBR = clothDetailMaps();
+const gunPBR = gunMetalDetailMaps();
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true, ...extra });
 const SHARED = {
-  skin: std(0xc29a76),
-  boots: std(0x22201c),
-  metal: std(0x232425, { metalness: 0.6, roughness: 0.5 }),
-  visor: std(0x101418, { metalness: 0.5, roughness: 0.2 }),
+  skin: std(0xc29a76, { roughness: 0.78 }),
+  boots: std(0x22201c, { roughness: 0.72, metalness: 0.1 }),
+  metal: std(0x232425, { metalness: 0.72, roughness: 1.0, normalMap: gunPBR.normalMap, roughnessMap: gunPBR.roughnessMap }),
+  brass: std(0x8e7232, { metalness: 0.85, roughness: 0.35 }),
+  visor: std(0x101418, { metalness: 0.8, roughness: 0.15 }),
   hitbox: new THREE.MeshBasicMaterial({ visible: false }), // invisibles pero raycasteables
   flash: new THREE.MeshBasicMaterial({ color: 0xffe6d6 }),  // flash de impacto
   muzzle: new THREE.SpriteMaterial({
@@ -54,9 +64,18 @@ const SHARED = {
 const typeMaterials = new Map();
 function materialsFor(key, cfg) {
   if (!typeMaterials.has(key)) {
-    typeMaterials.set(key, { uniform: std(cfg.uniform), vest: std(cfg.vest), helmet: std(cfg.helmet) });
+    const variants = [0.92, 1.0, 1.08].map((shade) => {
+      const tint = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
+      return {
+        uniform: std(tint(cfg.uniform, shade), { normalMap: clothPBR.normalMap, roughnessMap: clothPBR.roughnessMap, roughness: 1.0 }),
+        vest: std(tint(cfg.vest, shade), { normalMap: clothPBR.normalMap, roughnessMap: clothPBR.roughnessMap, roughness: 0.95 }),
+        helmet: std(tint(cfg.helmet, shade), { roughness: 0.6, metalness: 0.2 }),
+      };
+    });
+    typeMaterials.set(key, variants);
   }
-  return typeMaterials.get(key);
+  const list = typeMaterials.get(key);
+  return list[Math.floor(Math.random() * list.length)];
 }
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -95,6 +114,7 @@ export class Soldier {
       add(hip, GEO.thigh, m.uniform);
       const knee = pivot(hip, 0, -0.48, 0);
       add(knee, GEO.shin, m.uniform);
+      add(knee, GEO.kneePad, SHARED.boots, 0, -0.02, 0.1);
       add(knee, GEO.boot, SHARED.boots, 0, -0.44, 0);
       return { hip, knee };
     });
@@ -102,10 +122,15 @@ export class Soldier {
     // --- Tronco (pivota en la cadera para inclinarse) ---
     this.upper = pivot(this.model, 0, 0.92, 0);
     add(this.upper, GEO.belt, SHARED.boots, 0, 0.02, 0);
+    add(this.upper, GEO.buckle, SHARED.brass, 0, 0.02, 0.16);
+    add(this.upper, GEO.canteen, m.vest, -0.24, 0.06, -0.08);
     add(this.upper, GEO.torso, m.uniform);
     add(this.upper, GEO.vest, m.vest);
     for (const px of [-0.14, 0, 0.14]) add(this.upper, GEO.pouch, m.vest, px, 0.22, 0.2);
     add(this.upper, GEO.pack, m.vest, 0, 0.35, -0.24);
+    if (typeKey === 'rifleman' || typeKey === 'elite') {
+      add(this.upper, GEO.antenna, SHARED.metal, -0.14, 0.68, -0.28);
+    }
     if (typeKey === 'heavy') {
       for (const sx of [-1, 1]) add(this.upper, GEO.pad, m.vest, 0.33 * sx, 0.62, 0);
     }
@@ -118,6 +143,7 @@ export class Soldier {
       add(this.neck, GEO.visor, SHARED.visor, 0, 0.16, 0.165);
     } else {
       add(this.neck, GEO.helmet, m.helmet, 0, 0.17, 0);
+      add(this.neck, GEO.helmetRim, SHARED.boots, 0, 0.17, 0);
       if (typeKey === 'elite') add(this.neck, GEO.goggles, SHARED.visor, 0, 0.2, 0.15);
     }
 
@@ -138,6 +164,7 @@ export class Soldier {
     add(this.gun, GEO.gunBarrel, SHARED.metal, 0, 0.01, 0.4);
     add(this.gun, GEO.gunMag, SHARED.metal, 0, -0.05, 0.08);
     add(this.gun, GEO.gunStock, m.vest, 0, -0.01, -0.3);
+    if (typeKey === 'rifleman' || typeKey === 'elite') add(this.gun, GEO.gunOptic, SHARED.visor, 0, 0.07, 0.02);
     this.muzzle = pivot(this.gun, 0, 0.01, 0.58);
     this.muzzleFlash = new THREE.Sprite(SHARED.muzzle);
     this.muzzleFlash.scale.setScalar(0.45);
