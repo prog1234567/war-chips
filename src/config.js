@@ -475,7 +475,7 @@ export const CONFIG = {
 
   // --- Depuración ---
   debug: {
-    enabled: true,
+    enabled: false,
     chipsKey: 'KeyK',         // da fichas
     chipsAmount: 100,
     forcePrizeKey: 'KeyJ',    // elige el premio de la siguiente tirada (pulsa varias veces)
