@@ -78,6 +78,9 @@ export class UI {
     this.lastStance = '';
     this.gap = 6;
     this.crouchAim = false;
+    this.buffEls = new Map();
+    this.lastAmmo = '';
+    this.lastPrompt = null;
     this.fillControls();
   }
 
@@ -132,9 +135,6 @@ export class UI {
       [{ opacity: strength, transform: 'scale(1.15)' }, { opacity: 0, transform: 'scale(1)' }],
       { duration, easing: 'ease-out' }
     );
-    this.buffEls = new Map();
-    this.lastAmmo = '';
-    this.lastPrompt = null;
   }
 
   // ---------- Arsenal ----------

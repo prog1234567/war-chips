@@ -95,6 +95,9 @@
       <div id="prompt" class="hidden"></div>
       <div id="toasts"></div>
 
+      <!-- FPS (opcional) -->
+      <div id="fps" class="hidden">0 FPS</div>
+
       <!-- Banner de oleada -->
       <div id="wave-banner">
         <div id="banner-title"></div>
@@ -102,12 +105,118 @@
       </div>
     </div>
 
-    <!-- ===== Pantalla de inicio / pausa ===== -->
-    <div id="start-screen" class="overlay">
-      <div class="stamp">CLASIFICADO</div>
-      <h1 id="start-title" class="title">WAR CHIPS</h1>
+    <!-- ===== Menú principal ===== -->
+    <div id="screen-main" class="overlay screen active" aria-hidden="false">
+      <div class="stamp">CLASIFICADO // SECTOR 777</div>
+      <h1 class="title menu-title">WAR CHIPS</h1>
       <p class="tagline">Sobrevive. Recoge fichas. Apuesta.</p>
-      <p id="start-prompt" class="blink">CLIC PARA JUGAR</p>
+      <nav class="menu-nav">
+        <button id="btn-play" class="m-btn primary">JUGAR</button>
+        <button id="btn-modes" class="m-btn">MODOS</button>
+        <button id="btn-options" class="m-btn">OPCIONES</button>
+        <button id="btn-credits" class="m-btn">CRÉDITOS</button>
+      </nav>
+      <div class="menu-hint">ESC para pausar en partida · M silenciar</div>
+    </div>
+
+    <!-- ===== Selección de modo ===== -->
+    <div id="screen-modes" class="overlay screen" aria-hidden="true">
+      <div class="screen-header">
+        <div class="screen-kicker">DESPLIEGUE TÁCTICO</div>
+        <h2 class="screen-title">MODOS DE JUEGO</h2>
+      </div>
+      <div id="modes-grid" class="modes-grid"></div>
+      <div class="screen-actions">
+        <button id="btn-modes-back" class="m-btn ghost">VOLVER</button>
+      </div>
+    </div>
+
+    <!-- ===== Opciones ===== -->
+    <div id="screen-options" class="overlay screen" aria-hidden="true">
+      <div class="screen-header">
+        <div class="screen-kicker">AJUSTES DEL SISTEMA</div>
+        <h2 class="screen-title">OPCIONES</h2>
+      </div>
+      <div class="options-panel panel-box">
+        <div class="opt-row">
+          <label for="opt-master">VOLUMEN GENERAL</label>
+          <input id="opt-master" type="range" min="0" max="1" step="0.01" />
+          <span id="opt-master-val" class="opt-val">70%</span>
+        </div>
+        <div class="opt-row">
+          <label for="opt-music">MÚSICA</label>
+          <input id="opt-music" type="range" min="0" max="1" step="0.01" />
+          <span id="opt-music-val" class="opt-val">35%</span>
+        </div>
+        <div class="opt-row">
+          <label for="opt-sfx">EFECTOS</label>
+          <input id="opt-sfx" type="range" min="0" max="1" step="0.01" />
+          <span id="opt-sfx-val" class="opt-val">90%</span>
+        </div>
+        <div class="opt-divider"></div>
+        <div class="opt-row">
+          <label for="opt-sens">SENSIBILIDAD RATÓN</label>
+          <input id="opt-sens" type="range" min="0.2" max="3" step="0.05" />
+          <span id="opt-sens-val" class="opt-val">1.00x</span>
+        </div>
+        <div class="opt-row">
+          <label for="opt-fov">CAMPO DE VISIÓN (FOV)</label>
+          <input id="opt-fov" type="range" min="60" max="110" step="1" />
+          <span id="opt-fov-val" class="opt-val">75°</span>
+        </div>
+        <div class="opt-divider"></div>
+        <div class="opt-row">
+          <label>CALIDAD GRÁFICA</label>
+          <div id="opt-quality" class="opt-seg">
+            <button type="button" data-quality="low">BAJA</button>
+            <button type="button" data-quality="medium">MEDIA</button>
+            <button type="button" data-quality="high">ALTA</button>
+            <button type="button" data-quality="ultra">ULTRA</button>
+          </div>
+          <span class="opt-val"></span>
+        </div>
+        <div class="opt-row">
+          <label for="opt-fps">MOSTRAR FPS</label>
+          <label class="opt-switch">
+            <input id="opt-fps" type="checkbox" />
+            <span class="switch-track"></span>
+          </label>
+          <span class="opt-val"></span>
+        </div>
+      </div>
+      <div class="screen-actions">
+        <button id="btn-options-reset" class="m-btn ghost">RESTABLECER</button>
+        <button id="btn-options-back" class="m-btn primary">VOLVER</button>
+      </div>
+    </div>
+
+    <!-- ===== Créditos ===== -->
+    <div id="screen-credits" class="overlay screen" aria-hidden="true">
+      <div class="screen-header">
+        <div class="screen-kicker">ARCHIVO CLASIFICADO</div>
+        <h2 class="screen-title">CRÉDITOS</h2>
+      </div>
+      <div class="credits-box panel-box">
+        <div class="cred-row"><span>PROYECTO</span><b>WAR CHIPS</b></div>
+        <div class="cred-row"><span>MOTOR 3D</span><b>Three.js + WebGL</b></div>
+        <div class="cred-row"><span>AUDIO</span><b>Web Audio API Procedural</b></div>
+        <div class="cred-row"><span>DISEÑO Y CÓDIGO</span><b>Comandante Pollartz</b></div>
+        <p class="cred-note">Base avanzada del desierto · Protocolo de supervivencia y azar.</p>
+      </div>
+      <div class="screen-actions">
+        <button id="btn-credits-back" class="m-btn ghost">VOLVER</button>
+      </div>
+    </div>
+
+    <!-- ===== Pausa ===== -->
+    <div id="screen-pause" class="overlay screen" aria-hidden="true">
+      <div class="stamp">OPERACIÓN SUSPENDIDA</div>
+      <h1 class="title">PAUSA</h1>
+      <nav class="menu-nav">
+        <button id="btn-resume" class="m-btn primary">REANUDAR</button>
+        <button id="btn-pause-options" class="m-btn">OPCIONES</button>
+        <button id="btn-pause-menu" class="m-btn ghost">VOLVER AL MENÚ</button>
+      </nav>
       <div class="controls">
         <div><b>WASD</b> moverse</div>
         <div><b>RATÓN</b> apuntar</div>
@@ -127,16 +236,21 @@
     </div>
 
     <!-- ===== Game over ===== -->
-    <div id="gameover-screen" class="overlay hidden">
+    <div id="screen-gameover" class="overlay screen" aria-hidden="true">
       <h1 class="title danger">K.I.A.</h1>
       <p class="tagline">Caído en combate</p>
+      <div id="go-new-best" class="new-best hidden">★ NUEVO RÉCORD ★</div>
       <div class="stats">
+        <div><span>PUNTUACIÓN</span><b id="go-score">0</b></div>
         <div><span>OLEADA</span><b id="go-wave">0</b></div>
         <div><span>BAJAS</span><b id="go-kills">0</b></div>
         <div><span>FICHAS</span><b id="go-coins">0</b></div>
         <div><span>MEJOR COMBO</span><b id="go-combo">0</b></div>
       </div>
-      <button id="restart-btn">REDESPLEGAR</button>
+      <div class="screen-actions">
+        <button id="btn-retry" class="m-btn primary">REINTENTAR</button>
+        <button id="btn-gameover-menu" class="m-btn ghost">VOLVER AL MENÚ</button>
+      </div>
     </div>
 
     <script type="module" src="/src/main.js"></script>

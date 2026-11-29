@@ -419,7 +419,7 @@ export class World {
     const light = new THREE.PointLight(0xff8a3a, 6, 14, 1.5);
     light.position.set(0, 1.4, 0);
     g.add(light);
-    this.fires.push({ sprite, light, seed: Math.random() * 10 });
+    this.fires.push({ sprite, light, seed: Math.random() * 10, pos: new THREE.Vector3(x, 1.2, z) });
   }
 
   crate(x, y, z, s, ry) {

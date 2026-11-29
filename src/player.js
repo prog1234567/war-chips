@@ -17,6 +17,8 @@ export class Player {
     this.position = new THREE.Vector3(); // posición de los PIES
     this.velocity = new THREE.Vector3();
     this.bob = { x: 0, y: 0 };           // balanceo al andar (lo usa también el arma)
+    this.sensitivityMul = 1;
+    this.baseFov = CONFIG.player.baseFov;
 
     // Callbacks que conecta main.js
     this.onLand = null;        // (velocidadDeImpacto) => void
@@ -64,7 +66,7 @@ export class Player {
     this.dashSpeed = 0;
     this.lastShiftTap = -10;
 
-    this.camera.fov = cfg.baseFov;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.updateCamera();
   }
@@ -140,7 +142,7 @@ export class Player {
     const md = input.consumeMouseDelta();
     if (on) {
       // Con zoom, la sensibilidad baja en proporción al FOV
-      const sens = cfg.mouseSensitivity * (this.camera.fov / cfg.baseFov);
+      const sens = cfg.mouseSensitivity * this.sensitivityMul * (this.camera.fov / this.baseFov);
       this.yaw -= md.x * sens;
       this.pitch -= md.y * sens;
     }
@@ -279,7 +281,8 @@ export class Player {
     horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     const moving = horizSpeed > 1;
     const fast = (this.sprinting || this.sliding) && moving;
-    const targetFov = this.zoomFov ?? (fast ? cfg.sprintFov : cfg.baseFov);
+    const sprintFov = this.baseFov + (cfg.sprintFov - cfg.baseFov);
+    const targetFov = this.zoomFov ?? (fast ? sprintFov : this.baseFov);
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, cfg.fovLerpSpeed * dt);
     this.camera.updateProjectionMatrix();
 

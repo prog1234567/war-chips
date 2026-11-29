@@ -358,9 +358,21 @@ export class Effects {
     this.flashLight(pos, 0xff9040, big ? 80 : 20, big ? 0.35 : 0.15);
   }
 
-  /** Humo oscuro (máquina atascada). */
+  /** Humo oscuro (máquina atascada / bidones). */
   smoke(pos) {
     this.dust.burst(pos, this._darkDust, 0.35, 1, 0.2, 0.8, 1.2, 2, 1.5);
+  }
+
+  /** Motas de polvo flotando en el aire (fondo del menú). */
+  mote(pos) {
+    this.dust.emit(
+      pos.x, pos.y, pos.z,
+      this._dustColor, 0.28,
+      (Math.random() - 0.5) * 0.35,
+      0.1 + Math.random() * 0.25,
+      (Math.random() - 0.5) * 0.35,
+      2.5 + Math.random() * 2.0
+    );
   }
 
   /** Chispas de color (luces de la tragaperras al tocar premio). */

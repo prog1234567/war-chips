@@ -20,10 +20,14 @@ import { CoinManager } from './coins.js';
 import { Effects } from './effects.js';
 import { Buffs } from './buffs.js';
 import { SlotSystem, RARITY_COLORS } from './slots.js';
-import { initAudio, sfx, music, toggleMute, changeVolume } from './audio.js';
+import { initAudio, sfx, music, toggleMute, changeVolume, setMasterVolume, setMusicVolume, setSfxVolume } from './audio.js';
 import { Combo } from './combo.js';
 import { createComboFxPass } from './postfx.js';
 import { UI } from './ui.js';
+import { STATES, GameStateMachine } from './gameState.js';
+import { getMode } from './modes.js';
+import { Settings, Records } from './storage.js';
+import { Menu } from './menu.js';
 
 // ---------- Renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -76,9 +80,31 @@ const comboColor = (level) => {
   return c[Math.min(level, c.length - 1)];
 };
 
+// ---------- Persistencia y menú ----------
+const settings = new Settings();
+const records = new Records();
+const menu = new Menu({ settings, records });
+
+function applySetting(key, value) {
+  switch (key) {
+    case 'masterVolume': setMasterVolume(value); break;
+    case 'musicVolume': setMusicVolume(value); break;
+    case 'sfxVolume': setSfxVolume(value); break;
+    case 'sensitivity': player.sensitivityMul = value; break;
+    case 'fov':
+      player.baseFov = value;
+      if (fsm.is(STATES.PLAYING)) {
+        camera.fov = value;
+        camera.updateProjectionMatrix();
+      }
+      break;
+    case 'showFps': ui.setFps(value, currentFps); break;
+  }
+}
+
 // ---------- Estado de la partida ----------
-// state: 'menu' | 'playing' | 'paused' | 'gameover'
-const game = { state: 'menu', coins: 0, kills: 0, hitStop: 0 };
+const fsm = new GameStateMachine(STATES.MENU);
+const game = { mode: null, modeId: null, coins: 0, coinsEarned: 0, kills: 0, hitStop: 0, wasCrouching: false };
 const timers = []; // acciones retrasadas: { t, fn }
 const later = (t, fn) => timers.push({ t, fn });
 
@@ -86,6 +112,7 @@ const _tmp = new THREE.Vector3();
 
 function addCoins(n) {
   game.coins += n;
+  game.coinsEarned += n;
   ui.setCoins(game.coins, true);
 }
 
@@ -227,7 +254,7 @@ function hurtPlayer(amount, knockX = 0, knockZ = 0, knockForce = 0) {
   effects.addTrauma(CONFIG.effects.hurtTrauma);
   ui.damageFlash();
   ui.setHealth(player.health, player.maxHealth);
-  if (player.isDead) gameOver();
+  if (player.isDead) finishRun('death');
 }
 
 enemies.onPlayerContact = (enemy, dirX, dirZ) => {
@@ -383,9 +410,15 @@ waves.onWaveCleared = (n) => {
 };
 
 // =============================================================
-//  Flujo de la partida
+//  Flujo de la partida y máquina de estados
 // =============================================================
-function resetGame() {
+const modeCtx = {
+  world, player, weapons, enemies, bullets, grenades, coins, slots, combo, buffs, effects, waves, ui,
+  stats: game,
+  endRun: (reason) => finishRun(reason),
+};
+
+function cleanArena() {
   player.reset();
   weapons.reset();
   enemies.clear();
@@ -404,52 +437,153 @@ function resetGame() {
   ui.clearDamageNumbers();
   timers.length = 0;
   game.coins = 0;
+  game.coinsEarned = 0;
   game.kills = 0;
   game.hitStop = 0;
+  game.wasCrouching = false;
   ui.setHealth(player.health, player.maxHealth);
   ui.setWave(0);
   ui.setCoins(0);
 }
 
-function gameOver() {
-  game.state = 'gameover';
-  input.exitLock();
-  slots.reset();
-  ui.setScope(false);
-  sfx.gameOver();
-  music.stop();
-  ui.showGameOver({ wave: waves.wave, kills: game.kills, coins: game.coins, bestCombo: combo.best });
-}
-
-// El audio solo puede arrancar tras un gesto del usuario (política de autoplay)
-function startAudio() {
+function startRun(modeId) {
+  cleanArena();
+  const mode = getMode(modeId) ?? getMode(CONFIG.modes.defaultMode);
+  game.mode = mode;
+  game.modeId = mode.id;
+  mode.start(modeCtx);
   initAudio();
   music.start();
 }
 
-ui.el.start.addEventListener('click', () => {
-  startAudio();
-  if (game.state === 'menu') resetGame();
-  input.requestLock();
+function finishRun(reason = 'death') {
+  if (!fsm.is(STATES.PLAYING)) return;
+  const result = game.mode?.end(modeCtx, reason) ?? {
+    score: 0, wave: waves.wave, kills: game.kills, coins: game.coinsEarned, bestCombo: combo.best,
+  };
+  const recordInfo = game.modeId ? records.submit(game.modeId, result) : { newBest: false };
+  fsm.set(STATES.GAMEOVER, { result, recordInfo });
+}
+
+// ---------- Menú 3D de fondo (cámara + humo + motas) ----------
+let menuTime = 0;
+let smokeTimer = 0;
+let moteAccum = 0;
+const _motePos = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+
+function updateMenuCamera(dt) {
+  menuTime += dt;
+  const m = CONFIG.menu;
+  const a = menuTime * m.cameraSpeed;
+  camera.position.set(
+    Math.cos(a) * m.cameraRadius,
+    m.cameraHeight + Math.sin(menuTime * 0.4) * 0.45,
+    Math.sin(a) * m.cameraRadius
+  );
+  camera.lookAt(0, 2.2, 0);
+  camera.rotation.z += Math.sin(menuTime * 0.55) * m.cameraSway;
+  if (Math.abs(camera.fov - m.fov) > 0.05) {
+    camera.fov += (m.fov - camera.fov) * Math.min(1, 5 * dt);
+    camera.updateProjectionMatrix();
+  }
+
+  // Humo de los bidones en llamas
+  smokeTimer += dt;
+  if (smokeTimer >= m.fireSmokeInterval) {
+    smokeTimer = 0;
+    for (const f of world.fires) effects.smoke(f.pos);
+  }
+
+  // Motas de polvo flotando frente a la cámara
+  moteAccum += dt * m.motesPerSecond;
+  camera.getWorldDirection(_camForward);
+  while (moteAccum >= 1) {
+    moteAccum -= 1;
+    _motePos.copy(camera.position)
+      .addScaledVector(_camForward, 3 + Math.random() * 10)
+      .add(new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 14));
+    effects.mote(_motePos);
+  }
+}
+
+// ---------- Estados ----------
+fsm.on(STATES.MENU, {
+  enter() {
+    input.exitLock();
+    cleanArena();
+    weapons.root.visible = false;
+    ui.setHudMode('hidden');
+    ui.setScope(false);
+    music.stop();
+    menu.show('main');
+  },
+  exit() {
+    weapons.root.visible = true;
+  },
+  update(dt) {
+    updateMenuCamera(dt);
+  },
 });
 
-ui.el.restart.addEventListener('click', () => {
-  startAudio();
-  resetGame();
-  input.requestLock();
-});
-
-// El estado de juego sigue al Pointer Lock (ESC = pausa)
-input.onLockChange = (locked) => {
-  if (locked) {
-    if (game.state === 'gameover') resetGame();
-    game.state = 'playing';
-    ui.hideOverlays();
+fsm.on(STATES.PLAYING, {
+  enter(prev, data) {
+    if (prev === STATES.MENU || prev === STATES.GAMEOVER || data?.restart) {
+      const modeId = data?.modeId ?? game.modeId ?? settings.get('lastMode') ?? CONFIG.modes.defaultMode;
+      startRun(modeId);
+    }
+    menu.hideAll();
+    ui.setHudMode('visible');
     music.pause(false);
-  } else if (game.state === 'playing') {
-    game.state = 'paused';
-    ui.showStart('pause');
+    input.requestLock();
+  },
+  update(dt) {
+    updatePlaying(dt);
+  },
+});
+
+fsm.on(STATES.PAUSED, {
+  enter() {
+    ui.setScope(false);
+    ui.setHudMode('dim');
     music.pause(true);
+    menu.show('pause');
+  },
+});
+
+fsm.on(STATES.GAMEOVER, {
+  enter(_prev, { result, recordInfo } = {}) {
+    input.exitLock();
+    slots.reset();
+    ui.setScope(false);
+    ui.setHudMode('dim');
+    sfx.gameOver();
+    music.stop();
+    menu.showGameOver(result, recordInfo);
+  },
+});
+
+// Callbacks de menú y Pointer Lock
+menu.onPlay = (modeId) => {
+  initAudio();
+  fsm.set(STATES.PLAYING, { modeId, restart: true });
+};
+menu.onResume = () => {
+  initAudio();
+  fsm.set(STATES.PLAYING);
+};
+menu.onRetry = () => {
+  initAudio();
+  fsm.set(STATES.PLAYING, { modeId: game.modeId, restart: true });
+};
+menu.onQuitToMenu = () => {
+  fsm.set(STATES.MENU);
+};
+
+// Salir del Pointer Lock (ESC) pausa la partida
+input.onLockChange = (locked) => {
+  if (!locked && fsm.is(STATES.PLAYING)) {
+    fsm.set(STATES.PAUSED);
   }
 };
 
@@ -463,6 +597,7 @@ function audioKeys() {
   const down = a.volumeDownKeys.some((k) => input.consumePress(k));
   if (up || down) {
     const v = changeVolume(up ? a.volumeStep : -a.volumeStep);
+    settings.set('masterVolume', v);
     ui.toast(`🔊 VOLUMEN ${Math.round(v * 100)}%`, '#d8d4c4');
   }
 }
@@ -489,7 +624,7 @@ function debugKeys() {
 // =============================================================
 const clock = new THREE.Clock();
 
-function update(dt) {
+function updatePlaying(dt) {
   // Hit-stop: al matar, el juego se ralentiza unos milisegundos
   let gameDt = dt;
   if (game.hitStop > 0) {
@@ -525,12 +660,12 @@ function update(dt) {
 
   weapons.update(gameDt, input, [...enemies.bodies, ...world.solidMeshes], player, !busy);
   enemies.update(gameDt, player, world);
-  if (game.state !== 'playing') return; // el contacto puede haber matado al jugador
+  if (!fsm.is(STATES.PLAYING)) return; // el contacto puede haber matado al jugador
   bullets.update(gameDt, player, world);
-  if (game.state !== 'playing') return;
+  if (!fsm.is(STATES.PLAYING)) return;
   grenades.update(gameDt, world, enemies);
   coins.update(gameDt, player);
-  waves.update(gameDt);
+  game.mode?.update(gameDt, modeCtx);
   slots.update(dt, player, input);
   buffs.update(gameDt);
 
@@ -560,13 +695,6 @@ function update(dt) {
   ui.setAmmo(w.mag, weapons.magSize(w), w.reserve, weapons.reloading ? 1 - weapons.reloadT / w.def.reloadTime : null);
   ui.setScope(weapons.aiming);
   ui.setBuffs(buffs.list());
-  if (waves.state === 'intermission') {
-    ui.setStatus(waves.wave === 0
-      ? `PRIMERA OLEADA EN ${Math.ceil(waves.timer)}`
-      : `SIGUIENTE OLEADA EN ${Math.ceil(waves.timer)}`);
-  } else {
-    ui.setStatus(`HOSTILES: ${waves.remaining}`);
-  }
 }
 
 /** Aberración cromática y viñeta según el nivel de combo (suavizadas). */
@@ -588,16 +716,30 @@ function updateComboFx(dt, level) {
   comboFx.uniforms.radialBlur.value = fx.radial * CONFIG.movement.dash.radialBlur;
 }
 
+let fpsAccum = 0;
+let fpsFrames = 0;
+let currentFps = 60;
+
 function loop() {
   requestAnimationFrame(loop);
   // Limitar dt evita saltos enormes si la pestaña estuvo en segundo plano
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = clock.getDelta();
+  const dt = Math.min(rawDt, 0.05);
+
+  fpsAccum += rawDt;
+  fpsFrames++;
+  if (fpsAccum >= 0.25) {
+    currentFps = fpsFrames / fpsAccum;
+    fpsAccum = 0;
+    fpsFrames = 0;
+  }
+  ui.setFps(settings.get('showFps'), currentFps);
 
   audioKeys();
   world.update(dt);
-  if (game.state === 'playing') update(dt);
+  fsm.update(dt);
   effects.update(dt);
-  if (game.state === 'playing') effects.applyShake(camera);
+  if (fsm.is(STATES.PLAYING)) effects.applyShake(camera);
   ui.update(dt, camera);
   input.endFrame();
 
@@ -614,7 +756,8 @@ window.addEventListener('resize', () => {
   bloomPass.setSize(w, h);
 });
 
-// Arranque
-resetGame();
-ui.showStart('start');
+// Arranque: aplicar opciones guardadas y entrar al menú principal
+for (const [k, v] of Object.entries(settings.all())) applySetting(k, v);
+settings.onChange(applySetting);
+fsm.start();
 loop();

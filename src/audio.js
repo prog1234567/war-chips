@@ -16,6 +16,8 @@ let musicFilter = null;
 let noiseBuf = null;
 let muted = false;
 let volume = CONFIG.audio.masterVolume;
+let musicVol = CONFIG.audio.musicVolume;
+let sfxVol = CONFIG.audio.sfxVolume;
 
 const throttles = {};
 /** Evita que el mismo sonido se dispare demasiadas veces seguidas. */
@@ -47,14 +49,14 @@ export function initAudio() {
   comp.connect(master).connect(ctx.destination);
 
   sfxBus = ctx.createGain();
-  sfxBus.gain.value = CONFIG.audio.sfxVolume;
+  sfxBus.gain.value = sfxVol;
   sfxBus.connect(comp);
 
   musicFilter = ctx.createBiquadFilter();
   musicFilter.type = 'lowpass';
   musicFilter.frequency.value = 900;
   musicBus = ctx.createGain();
-  musicBus.gain.value = CONFIG.audio.musicVolume;
+  musicBus.gain.value = musicVol;
   musicFilter.connect(musicBus).connect(comp);
 
   // Un segundo de ruido blanco reutilizable
@@ -75,6 +77,24 @@ export function changeVolume(delta) {
   if (muted) muted = false;
   if (master) master.gain.setTargetAtTime(volume, ctx.currentTime, 0.02);
   return volume;
+}
+
+export function setMasterVolume(v) {
+  volume = Math.max(0, Math.min(1, v));
+  if (muted && volume > 0) muted = false;
+  if (master) master.gain.setTargetAtTime(muted ? 0 : volume, ctx.currentTime, 0.02);
+}
+
+export function setMusicVolume(v) {
+  musicVol = Math.max(0, Math.min(1, v));
+  if (musicBus && music.playing && !music.paused) {
+    musicBus.gain.setTargetAtTime(musicVol, ctx.currentTime, 0.02);
+  }
+}
+
+export function setSfxVolume(v) {
+  sfxVol = Math.max(0, Math.min(1, v));
+  if (sfxBus) sfxBus.gain.setTargetAtTime(sfxVol, ctx.currentTime, 0.02);
 }
 
 // =============================================================
@@ -361,6 +381,19 @@ export const sfx = {
   denied() {
     osc(180, 0.15, { type: 'square', vol: 0.12 });
   },
+  uiHover() {
+    if (!ctx || !throttle('uiHover', 0.04)) return;
+    osc(920, 0.028, { type: 'triangle', vol: 0.06, slideTo: 1180 });
+  },
+  uiClick() {
+    if (!ctx) return;
+    osc(540, 0.05, { type: 'square', vol: 0.1, slideTo: 820 });
+    noise(0.025, { vol: 0.08, filter: 'highpass', freq: 2400 });
+  },
+  uiBack() {
+    if (!ctx) return;
+    osc(420, 0.05, { type: 'triangle', vol: 0.1, slideTo: 240 });
+  },
 };
 
 // =============================================================
@@ -388,7 +421,7 @@ export const music = {
     this.paused = false;
     this.step = 0;
     this.nextTime = ctx.currentTime + 0.1;
-    musicBus.gain.setTargetAtTime(CONFIG.audio.musicVolume, ctx.currentTime, 0.1);
+    musicBus.gain.setTargetAtTime(musicVol, ctx.currentTime, 0.1);
     this.timer = setInterval(() => this.schedule(), 25);
   },
 
@@ -401,7 +434,7 @@ export const music = {
   pause(on) {
     if (!ctx || !this.playing) return;
     this.paused = on;
-    musicBus.gain.setTargetAtTime(on ? 0 : CONFIG.audio.musicVolume, ctx.currentTime, 0.15);
+    musicBus.gain.setTargetAtTime(on ? 0 : musicVol, ctx.currentTime, 0.15);
   },
 
   setWave(w) { this.wave = Math.max(1, w); },
