@@ -584,6 +584,8 @@ enemies.onShoot = (origin, dir, speed, damage) => {
 /** Daño al jugador desde cualquier fuente (respeta invulnerabilidad y escudo). */
 function hurtPlayer(amount, knockX = 0, knockZ = 0, knockForce = 0) {
   if (!fsm.is(STATES.PLAYING) || player.isDead) return;
+  // No recibes daño mientras juegas a la tragaperras (el juego está "pausado" contra amenazas)
+  if (slots.busy) return;
   if (game.godMode || buffs.has('invuln') || player.invulnerable > 0) return;
   const shield = buffs.get('shield');
   if (shield) {
@@ -1343,11 +1345,11 @@ function updatePlaying(dt) {
   for (let i = 0; i < enemies.bodies.length; i++) _rayTargets.push(enemies.bodies[i]);
   for (let i = 0; i < world.solidMeshes.length; i++) _rayTargets.push(world.solidMeshes[i]);
   weapons.update(gameDt, input, _rayTargets, player, !busy);
-  enemies.update(gameDt, player, world);
+  if (!slots.busy) enemies.update(gameDt, player, world);
   if (!fsm.is(STATES.PLAYING)) return; // el contacto puede haber matado al jugador
-  bullets.update(gameDt, player, world);
+  if (!slots.busy) bullets.update(gameDt, player, world);
   if (!fsm.is(STATES.PLAYING)) return;
-  grenades.update(gameDt, world, enemies);
+  if (!slots.busy) grenades.update(gameDt, world, enemies);
   coins.update(gameDt, player);
   game.mode?.update(gameDt, modeCtx);
   slots.update(dt, player, input, { managePrompt: false });
