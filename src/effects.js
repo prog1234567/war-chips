@@ -389,18 +389,26 @@ export class Effects {
    * @param {'world'|'soldier'|'armor'} kind
    * @param {number} [color] color del uniforme en impactos a soldados
    */
-  impact(point, kind, color) {
+  impact(point, kind, color, normal = null, surface = 'concrete') {
+    const s = this.particleScale;
+    const n = (v) => Math.max(1, Math.round(v * s));
     if (kind === 'world') {
-      this.dust.burst(point, this._dustColor, 0.35, 2, 0.3, 1, 0.5, 0.9, 0.5);
-      this.debris.burst(point, this._concrete, 1, 5, 1.5, 4, 0.4, 0.8, 0.6);
-      this.sparks.burst(point, this._spark, 1, 3, 2, 6, 0.1, 0.25, 0.3);
+      if (surface === 'metal') {
+        this.sparks.burst(point, this._spark, 1, n(10), 2.5, 8, 0.12, 0.3, 0.35);
+        this.dust.burst(point, this._darkDust, 0.25, 1, 0.2, 0.8, 0.3, 0.6, 0.4);
+      } else {
+        this.dust.burst(point, this._dustColor, 0.38, n(3), 0.3, 1.2, 0.5, 0.9, 0.5);
+        this.debris.burst(point, this._concrete, 1, n(5), 1.5, 4, 0.4, 0.8, 0.6);
+        this.sparks.burst(point, this._spark, 1, n(2), 2, 5, 0.08, 0.2, 0.3);
+      }
+      if (normal) this.bulletDecals.spawn(point, normal, 0.18 + Math.random() * 0.08);
     } else if (kind === 'armor') {
-      this.sparks.burst(point, this._spark, 1, 8, 3, 8, 0.1, 0.3, 0.3);
-      this.debris.burst(point, this._c.set(color ?? 0x333333), 1, 2, 1, 3, 0.3, 0.6, 0.4);
+      this.sparks.burst(point, this._spark, 1, n(8), 3, 8, 0.1, 0.3, 0.3);
+      this.debris.burst(point, this._c.set(color ?? 0x333333), 1, n(2), 1, 3, 0.3, 0.6, 0.4);
     } else {
       this._c.set(color ?? 0x555544);
-      this.dust.burst(point, this._c, 0.4, 2, 0.3, 1, 0.3, 0.6, 0.3);
-      this.debris.burst(point, this._c.multiplyScalar(0.6), 1, 5, 1, 3.5, 0.3, 0.6, 0.5);
+      this.dust.burst(point, this._c, 0.4, n(2), 0.3, 1, 0.3, 0.6, 0.3);
+      this.debris.burst(point, this._c.multiplyScalar(0.6), 1, n(5), 1, 3.5, 0.3, 0.6, 0.5);
     }
   }
 
@@ -457,17 +465,20 @@ export class Effects {
 
   /** Explosión: bola de fuego, chispas, humo, escombros y luz. */
   explosion(pos, radius, big = true) {
-    const k = big ? 1 : 0.4;
+    const k = (big ? 1 : 0.4) * this.particleScale;
     const fb = this.fireballs.find((f) => f.life <= 0) || this.fireballs[0];
     fb.sprite.position.copy(pos);
     fb.sprite.visible = true;
     fb.life = fb.maxLife = big ? 0.45 : 0.25;
     fb.size = radius * (big ? 1.6 : 1.2);
-    this.sparks.burst(pos, this._spark, 1, Math.round(40 * k), 4, 14 * k + 3, 0.3, 0.8, 0.5);
-    this.debris.burst(pos, this._concrete, 1, Math.round(20 * k), 2, 8 * k + 2, 0.5, 1.1, 0.8);
-    for (let i = 0; i < 20 * k; i++) {
-      this.dust.burst(pos, this._darkDust, 0.5, 1, 0.5, 3 * k + 1, 1, 2, 0.6);
+    this.sparks.burst(pos, this._spark, 1, Math.max(2, Math.round(40 * k)), 4, 14 * (big ? 1 : 0.4) + 3, 0.3, 0.8, 0.5);
+    this.debris.burst(pos, this._concrete, 1, Math.max(2, Math.round(20 * k)), 2, 8 * (big ? 1 : 0.4) + 2, 0.5, 1.1, 0.8);
+    const smokeN = Math.max(2, Math.round(20 * k));
+    for (let i = 0; i < smokeN; i++) {
+      this.dust.burst(pos, this._darkDust, 0.5, 1, 0.5, 3 * (big ? 1 : 0.4) + 1, 1, 2, 0.6);
     }
+    this._v.set(pos.x, Math.max(0.02, pos.y < 0.5 ? 0.02 : pos.y), pos.z);
+    this.scorchDecals.spawn(this._v, this._up, radius * (big ? 1.35 : 0.75));
     this.flashLight(pos, 0xff9040, big ? 80 : 20, big ? 0.35 : 0.15);
   }
 
@@ -509,6 +520,8 @@ export class Effects {
     this.dust.update(dt);
     this.debris.update(dt);
     this.casings.update(dt);
+    this.bulletDecals.update(dt);
+    this.scorchDecals.update(dt);
     for (const fb of this.fireballs) {
       if (fb.life <= 0) continue;
       fb.life -= dt;
@@ -530,6 +543,8 @@ export class Effects {
     this.dust.clear();
     this.debris.clear();
     this.casings.clear();
+    this.bulletDecals.clear();
+    this.scorchDecals.clear();
     for (const fb of this.fireballs) { fb.life = 0; fb.sprite.visible = false; }
     for (const f of this.flashLights) { f.life = 0; f.light.intensity = 0; }
   }

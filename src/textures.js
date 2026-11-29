@@ -121,7 +121,7 @@ const hexToRgb = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
 // ---------- Texturas concretas ----------
 
-/** Asfalto agrietado con manchas y charcos húmedos (PBR completo). */
+/** Asfalto agrietado con manchas (PBR completo). */
 export function asphaltPBR() {
   return cached('asphalt-pbr', () => {
     const S = 512;
@@ -133,44 +133,34 @@ export function asphaltPBR() {
     addCracks(ctx, S, 14, 'rgba(15,14,12,0.7)', 1.5);
     addNoise(ctx, S, 36);
 
-    // Canvas de rugosidad base (asfalto seco ~0.88..0.96)
-    const roughMap = canvasToScalar(c, 0.78, 0.98, true, 8, 8);
-    const normMap = canvasToNormal(c, 2.4, 8, 8);
-
-    // Charcos húmedos: zonas lisas y oscurecidas en albedo + baja rugosidad en roughnessMap
-    const rCanvas = roughMap.image;
-    const rCtx = rCanvas.getContext('2d');
-    const nCanvas = normMap.image;
-    const nCtx = nCanvas.getContext('2d');
-    const puddles = [
-      { x: 140, y: 160, rx: 68, ry: 44, rot: 0.4 },
-      { x: 370, y: 340, rx: 82, ry: 52, rot: -0.3 },
-      { x: 260, y: 430, rx: 50, ry: 35, rot: 0.9 },
-    ];
-    for (const p of puddles) {
-      for (const [targetCtx, fill] of [
-        [ctx, 'rgba(12,13,15,0.42)'],
-        [rCtx, 'rgb(18,18,18)'],      // rugosidad ~0.07 (reflejo húmedo)
-        [nCtx, 'rgba(128,128,255,0.85)'], // normal plana en el charco
-      ]) {
-        targetCtx.save();
-        targetCtx.translate(p.x, p.y);
-        targetCtx.rotate(p.rot);
-        targetCtx.scale(1, p.ry / p.rx);
-        const g = targetCtx.createRadialGradient(0, 0, p.rx * 0.25, 0, 0, p.rx);
-        g.addColorStop(0, fill);
-        g.addColorStop(0.75, fill);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        targetCtx.fillStyle = g;
-        targetCtx.beginPath();
-        targetCtx.arc(0, 0, p.rx, 0, Math.PI * 2);
-        targetCtx.fill();
-        targetCtx.restore();
-      }
-    }
-    roughMap.needsUpdate = true;
-    normMap.needsUpdate = true;
+    const roughMap = canvasToScalar(c, 0.72, 0.96, true, 8, 8);
+    const normMap = canvasToNormal(c, 2.2, 8, 8);
     return { map: toTexture(c, 8, 8), normalMap: normMap, roughnessMap: roughMap };
+  });
+}
+
+/** Máscara orgánica suave para charcos individuales (no repetidos). */
+export function puddleAlphaTexture() {
+  return cached('puddle-alpha', () => {
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    ctx.clearRect(0, 0, S, S);
+    for (let i = 0; i < 7; i++) {
+      const x = S * 0.5 + rand(-36, 36);
+      const y = S * 0.5 + rand(-36, 36);
+      const r = rand(42, 76);
+      const g = ctx.createRadialGradient(x, y, r * 0.2, x, y, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.85)');
+      g.addColorStop(0.65, 'rgba(255,255,255,0.45)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const t = toTexture(c);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
   });
 }
 

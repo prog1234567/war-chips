@@ -1,18 +1,27 @@
 // =============================================================
-//  PostFX: pase de postprocesado con aberración cromática y viñeta
-//  de color. Se activa con el combo alto (y da un pico al subir de nivel).
+//  PostFX: grading cinematográfico, grano de película suave,
+//  viñeta, aberración cromática en los bordes y efectos de combo.
 // =============================================================
 
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { CONFIG } from './config.js';
+
+const pfx = CONFIG.render.postfx;
 
 const ComboFxShader = {
   uniforms: {
     tDiffuse: { value: null },
-    aberration: { value: 0 },          // desplazamiento de canales en los bordes
-    vignette: { value: 0 },            // intensidad de la viñeta (0..1)
-    radialBlur: { value: 0 },          // desenfoque radial (dash)
+    aberration: { value: pfx.baseAberration }, // desplazamiento de canales en los bordes
+    vignette: { value: pfx.baseVignette },     // intensidad de la viñeta (0..1)
+    radialBlur: { value: 0 },                  // desenfoque radial (dash)
     tint: { value: new THREE.Color(1, 0.3, 0.1) },
+    uTime: { value: 0 },
+    uGrain: { value: pfx.grain },
+    uContrast: { value: pfx.contrast },
+    uSaturation: { value: pfx.saturation },
+    uSunPos: { value: new THREE.Vector2(0.5, 0.5) },
+    uGodrays: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -26,7 +35,19 @@ const ComboFxShader = {
     uniform float vignette;
     uniform float radialBlur;
     uniform vec3 tint;
+    uniform float uTime;
+    uniform float uGrain;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform vec2 uSunPos;
+    uniform float uGodrays;
     varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
 
     // Muestra la escena; con radialBlur > 0 promedia hacia el centro (desenfoque de velocidad)
     vec4 scene(vec2 uv) {
@@ -50,14 +71,45 @@ const ComboFxShader = {
         c.r = scene(vUv + off).r;
         c.b = scene(vUv - off).b;
       }
-      // Viñeta oscura teñida del color del combo
-      float edge = smoothstep(0.3, 0.85, r);
-      c.rgb = mix(c.rgb, c.rgb * (1.0 - vignette) + tint * vignette * 0.25, edge);
+
+      // Godrays en espacio de pantalla hacia el sol (sin artefactos 3D)
+      if (uGodrays > 0.01) {
+        vec2 delta = (vUv - uSunPos) * 0.065;
+        vec2 suv = vUv;
+        float illum = 0.0;
+        float decay = 1.0;
+        for (int i = 0; i < 10; i++) {
+          suv -= delta;
+          vec3 s = texture2D(tDiffuse, clamp(suv, 0.0, 1.0)).rgb;
+          float bright = smoothstep(0.68, 1.15, dot(s, vec3(0.333)));
+          illum += bright * decay;
+          decay *= 0.86;
+        }
+        float sunDist = smoothstep(1.2, 0.0, length(vUv - uSunPos));
+        c.rgb += vec3(1.0, 0.72, 0.42) * (illum / 10.0) * sunDist * uGodrays * 0.38;
+      }
+
+      // Grading cinematográfico: contraste suave, saturación y split-tone cálido/frío
+      float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+      c.rgb = mix(vec3(luma), c.rgb, uSaturation);
+      c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
+      vec3 shadows = vec3(0.95, 0.98, 1.04);
+      vec3 highlights = vec3(1.04, 1.00, 0.95);
+      c.rgb *= mix(shadows, highlights, smoothstep(0.15, 0.85, luma));
+
+      // Viñeta oscura (base cinematográfica + tinte de combo)
+      float edge = smoothstep(0.32, 0.88, r);
+      c.rgb = mix(c.rgb, c.rgb * (1.0 - vignette) + tint * max(0.0, vignette - 0.22) * 0.25, edge);
+
+      // Grano de película sutil
+      float g = (hash12(vUv * 1000.0 + fract(uTime * 17.3) * 100.0) - 0.5) * uGrain;
+      c.rgb = max(vec3(0.0), c.rgb + g);
+
       gl_FragColor = c;
     }`,
 };
 
-/** Crea el pase. Ajusta `pass.uniforms.aberration/vignette/tint` cada frame. */
+/** Crea el pase. Ajusta `pass.uniforms.aberration/vignette/tint/uTime` cada frame. */
 export function createComboFxPass() {
   const pass = new ShaderPass(ComboFxShader);
   return pass;

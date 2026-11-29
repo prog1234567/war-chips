@@ -6,7 +6,9 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 import { CONFIG } from './config.js';
@@ -31,6 +33,7 @@ import { Menu } from './menu.js';
 
 // ---------- Renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.maxPixelRatio));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -46,23 +49,44 @@ scene.fog = new THREE.FogExp2(CONFIG.render.fogColor, CONFIG.render.fogDensity);
 const camera = new THREE.PerspectiveCamera(CONFIG.player.baseFov, window.innerWidth / window.innerHeight, 0.03, 900);
 scene.add(camera); // necesario porque el arma cuelga de la cámara
 
-// ---------- Postprocesado (bloom sutil) ----------
-const composer = new EffectComposer(renderer);
+// ---------- Postprocesado (MSAA + SSAO + Bloom + DoF menú + Grading) ----------
+let currentPreset = CONFIG.render.presets.high;
+let resScale = 1.0;
+
+const composerRT = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+  type: THREE.HalfFloatType,
+  samples: currentPreset.msaa,
+});
+const composer = new EffectComposer(renderer, composerRT);
 composer.addPass(new RenderPass(scene, camera));
+
+const ssaoCfg = CONFIG.render.ssao;
+const ssaoPass = new SSAOPass(scene, camera, window.innerWidth, window.innerHeight, ssaoCfg.kernelSize);
+ssaoPass.kernelRadius = ssaoCfg.kernelRadius;
+ssaoPass.minDistance = ssaoCfg.minDistance;
+ssaoPass.maxDistance = ssaoCfg.maxDistance;
+composer.addPass(ssaoPass);
+
 const bloom = CONFIG.render.bloom;
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
   bloom.strength, bloom.radius, bloom.threshold
 );
 composer.addPass(bloomPass);
-const comboFx = createComboFxPass(); // aberración cromática + viñeta con combo alto
+
+const bokehPass = new BokehPass(scene, camera, CONFIG.render.dof);
+bokehPass.enabled = false;
+composer.addPass(bokehPass);
+
+const comboFx = createComboFxPass(); // grading + grano + aberración cromática + viñeta
 composer.addPass(comboFx);
-composer.addPass(new OutputPass()); // tone mapping + conversión de color
+composer.addPass(new OutputPass()); // tone mapping ACES + conversión sRGB
 const fx = { aberration: 0, vignette: 0, spike: 0, radial: 0 };
 
 // ---------- Sistemas ----------
 const input = new Input(renderer.domElement);
 const world = new World(scene);
+world.initEnvMap(renderer);
 const effects = new Effects(scene);
 const ui = new UI();
 const player = new Player(camera, input);
@@ -85,6 +109,29 @@ const settings = new Settings();
 const records = new Records();
 const menu = new Menu({ settings, records });
 
+function applyResolution() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const pr = Math.min(window.devicePixelRatio, currentPreset.pixelRatio) * resScale;
+  renderer.setPixelRatio(pr);
+  renderer.setSize(w, h);
+  composer.setPixelRatio(pr);
+  composer.setSize(w, h);
+  bloomPass.setSize(w, h);
+  ssaoPass.setSize(w, h);
+}
+
+function applyQuality(key) {
+  currentPreset = CONFIG.render.presets[key] ?? CONFIG.render.presets.high;
+  resScale = 1.0;
+  renderer.shadowMap.enabled = currentPreset.shadows;
+  composerRT.samples = currentPreset.msaa;
+  ssaoPass.enabled = currentPreset.ssao;
+  bloomPass.enabled = currentPreset.bloom;
+  world.setQuality(currentPreset);
+  effects.setQuality(currentPreset);
+  applyResolution();
+}
+
 function applySetting(key, value) {
   switch (key) {
     case 'masterVolume': setMasterVolume(value); break;
@@ -98,6 +145,7 @@ function applySetting(key, value) {
         camera.updateProjectionMatrix();
       }
       break;
+    case 'quality': applyQuality(value); break;
     case 'showFps': ui.setFps(value, currentFps); break;
   }
 }
@@ -131,13 +179,21 @@ weapons.onFire = ({ muzzle, eject, ejectVel, inst }) => {
 };
 
 // Impactos de un disparo (varios en escopeta / rifle que atraviesa)
+const _hitNormal = new THREE.Vector3();
+const _normalMat = new THREE.Matrix3();
 weapons.onHits = (hits, dir, inst) => {
   const mul = damageMul();
   const perEnemy = new Map(); // agrupa perdigones: un número de daño por enemigo
   for (const hit of hits) {
     const data = hit.object.userData;
     if (!data.enemy) {
-      effects.impact(hit.point, 'world');
+      if (hit.face) {
+        _normalMat.getNormalMatrix(hit.object.matrixWorld);
+        _hitNormal.copy(hit.face.normal).applyMatrix3(_normalMat).normalize();
+      } else {
+        _hitNormal.copy(dir).negate();
+      }
+      effects.impact(hit.point, 'world', null, _hitNormal, data.surface || 'concrete');
       if (inst.def.splash) explode(hit.point, inst.def.splash.radius, inst.def.damage * inst.def.splash.factor * mul, false);
       continue;
     }
@@ -658,7 +714,10 @@ function updatePlaying(dt) {
     effects.footDust(player.position, player.velocity.x / sp, player.velocity.z / sp, player.dashing ? 3 : 1);
   }
 
-  weapons.update(gameDt, input, [...enemies.bodies, ...world.solidMeshes], player, !busy);
+  _rayTargets.length = 0;
+  for (let i = 0; i < enemies.bodies.length; i++) _rayTargets.push(enemies.bodies[i]);
+  for (let i = 0; i < world.solidMeshes.length; i++) _rayTargets.push(world.solidMeshes[i]);
+  weapons.update(gameDt, input, _rayTargets, player, !busy);
   enemies.update(gameDt, player, world);
   if (!fsm.is(STATES.PLAYING)) return; // el contacto puede haber matado al jugador
   bullets.update(gameDt, player, world);
@@ -697,10 +756,13 @@ function updatePlaying(dt) {
   ui.setBuffs(buffs.list());
 }
 
-/** Aberración cromática y viñeta según el nivel de combo (suavizadas). */
+/** Aberración cromática, viñeta y grano cinematográfico (suavizados). */
 const _tint = new THREE.Color();
+const _rayTargets = [];
+const _sunScreen = new THREE.Vector3();
 function updateComboFx(dt, level) {
   const c = CONFIG.combo;
+  const pfx = CONFIG.render.postfx;
   const steps = Math.max(0, level - c.fxFromLevel + 1);
   const targetAb = Math.min(c.maxAberration, steps * c.aberrationPerLevel);
   const targetVig = Math.min(c.maxVignette, steps * c.vignettePerLevel);
@@ -708,9 +770,10 @@ function updateComboFx(dt, level) {
   fx.aberration += (targetAb - fx.aberration) * k;
   fx.vignette += (targetVig - fx.vignette) * k;
   fx.spike = Math.max(0, fx.spike - dt * 3); // pico breve al subir de nivel
-  comboFx.uniforms.aberration.value = fx.aberration + fx.spike * 0.012;
-  comboFx.uniforms.vignette.value = fx.vignette + fx.spike * 0.2;
+  comboFx.uniforms.aberration.value = pfx.baseAberration + fx.aberration + fx.spike * 0.012;
+  comboFx.uniforms.vignette.value = pfx.baseVignette + fx.vignette + fx.spike * 0.2;
   comboFx.uniforms.tint.value.copy(_tint.set(comboColor(level)));
+  comboFx.uniforms.uTime.value += dt;
   // Desenfoque radial breve del dash
   fx.radial = Math.max(0, fx.radial - dt / (CONFIG.movement.dash.duration + 0.15));
   comboFx.uniforms.radialBlur.value = fx.radial * CONFIG.movement.dash.radialBlur;
@@ -719,6 +782,43 @@ function updateComboFx(dt, level) {
 let fpsAccum = 0;
 let fpsFrames = 0;
 let currentFps = 60;
+let dynTimer = 0;
+
+function updateAtmosphere(dt) {
+  if (fsm.is(STATES.MENU)) return; // el menú ya emite humo y motas en updateMenuCamera
+  smokeTimer += dt;
+  if (smokeTimer >= CONFIG.menu.fireSmokeInterval) {
+    smokeTimer = 0;
+    for (const f of world.fires) effects.smoke(f.pos);
+  }
+  moteAccum += dt * (currentPreset.motesPerSecond ?? 20);
+  camera.getWorldDirection(_camForward);
+  while (moteAccum >= 1) {
+    moteAccum -= 1;
+    _motePos.copy(camera.position)
+      .addScaledVector(_camForward, 3 + Math.random() * 11)
+      .add(_tmp.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 14));
+    effects.mote(_motePos);
+  }
+}
+
+function updateDynamicResolution(dt) {
+  const dr = CONFIG.render.dynamicRes;
+  if (!dr.enabled) return;
+  dynTimer += dt;
+  if (dynTimer < dr.checkInterval) return;
+  dynTimer = 0;
+  let next = resScale;
+  if (currentFps < dr.minFps && resScale > dr.minScale) {
+    next = Math.max(dr.minScale, resScale - dr.step);
+  } else if (currentFps > dr.recoverFps && resScale < 1.0) {
+    next = Math.min(1.0, resScale + dr.step * 0.5);
+  }
+  if (Math.abs(next - resScale) > 0.01) {
+    resScale = next;
+    applyResolution();
+  }
+}
 
 function loop() {
   requestAnimationFrame(loop);
@@ -734,26 +834,39 @@ function loop() {
     fpsFrames = 0;
   }
   ui.setFps(settings.get('showFps'), currentFps);
+  updateDynamicResolution(rawDt);
 
   audioKeys();
   world.update(dt);
+  updateAtmosphere(dt);
   fsm.update(dt);
   effects.update(dt);
   if (fsm.is(STATES.PLAYING)) effects.applyShake(camera);
   ui.update(dt, camera);
   input.endFrame();
 
+  bokehPass.enabled = fsm.is(STATES.MENU) && Boolean(currentPreset.dof);
+  if (currentPreset.godrays) {
+    camera.getWorldDirection(_camForward);
+    const facing = _camForward.dot(world.sunDir);
+    if (facing > 0.05) {
+      _sunScreen.copy(world.sunDir).multiplyScalar(400).project(camera);
+      comboFx.uniforms.uSunPos.value.set(_sunScreen.x * 0.5 + 0.5, _sunScreen.y * 0.5 + 0.5);
+      comboFx.uniforms.uGodrays.value = Math.min(1, facing * 1.4);
+    } else {
+      comboFx.uniforms.uGodrays.value = 0;
+    }
+  } else {
+    comboFx.uniforms.uGodrays.value = 0;
+  }
   composer.render();
 }
 
 // ---------- Redimensionado ----------
 window.addEventListener('resize', () => {
-  const w = window.innerWidth, h = window.innerHeight;
-  camera.aspect = w / h;
+  camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(w, h);
-  composer.setSize(w, h);
-  bloomPass.setSize(w, h);
+  applyResolution();
 });
 
 // Arranque: aplicar opciones guardadas y entrar al menú principal

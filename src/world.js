@@ -147,10 +147,10 @@ export class World {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
     envScene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
 
-    // Disco solar brillante en el envMap para reflejos especulares en charcos y metales
+    // Disco solar en el envMap para reflejos especulares naturales
     const sunDisc = new THREE.Mesh(
-      new THREE.SphereGeometry(2.2, 12, 8),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 3.0, 1.6) })
+      new THREE.SphereGeometry(2.6, 12, 8),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.0, 1.35, 0.85) })
     );
     sunDisc.position.copy(this.sunDir).multiplyScalar(16);
     envScene.add(sunDisc);
@@ -306,6 +306,33 @@ export class World {
     for (const x of [4, 8.5, 13, 17.5]) flat(new THREE.PlaneGeometry(0.2, 7), yellow, x, 25);
     // Línea discontinua de rodadura
     for (let z = -26; z < 20; z += 3) flat(new THREE.PlaneGeometry(0.25, 1.6), yellow, -9, z);
+
+    // Charcos húmedos individuales (no repetidos) con reflejo suave
+    const puddleMat = this.mat('puddle', {
+      color: 0x16181c,
+      alphaMap: TX.puddleAlphaTexture(),
+      roughness: 0.16,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    });
+    const puddleGeo = new THREE.PlaneGeometry(1, 1);
+    for (const [px, pz, sx, sz, rot] of [
+      [-6.5, 5.5, 4.2, 2.8, 0.4],
+      [7.8, -6.2, 5.0, 3.4, -0.5],
+      [-15.0, -12.0, 3.8, 2.6, 1.1],
+      [14.5, 13.0, 4.5, 3.0, 0.2],
+    ]) {
+      const p = new THREE.Mesh(puddleGeo, puddleMat);
+      p.rotation.set(-Math.PI / 2, 0, rot);
+      p.scale.set(sx, sz, 1);
+      p.position.set(px, 0.014, pz);
+      p.userData.noCast = true;
+      this.root.add(p);
+    }
   }
 
   // =============================================================
@@ -746,53 +773,8 @@ export class World {
     this.scene.add(sun, sun.target);
   }
 
-  /** Rayos de luz volumétricos falsos (godrays) desde el sol bajo y las torres. */
-  buildGodrays() {
-    this.godrayGroup = new THREE.Group();
-    const rayMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      uniforms: {
-        uColor: { value: new THREE.Color(0xffb470) },
-        uOpacity: { value: 0.085 },
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        varying vec3 vNormalView;
-        varying vec3 vViewPos;
-        void main() {
-          vUv = uv;
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          vViewPos = -mv.xyz;
-          vNormalView = normalize(normalMatrix * normal);
-          gl_Position = projectionMatrix * mv;
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        varying vec3 vNormalView;
-        varying vec3 vViewPos;
-        void main() {
-          float fadeLen = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
-          float fresnel = pow(abs(dot(normalize(vNormalView), normalize(vViewPos))), 1.8);
-          gl_FragColor = vec4(uColor, uOpacity * fadeLen * fresnel);
-        }`,
-    });
-
-    const coneGeo = new THREE.CylinderGeometry(1.4, 7.5, 42, 16, 1, true);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.sunDir.clone());
-    for (const [rx, ry, rz] of [[-18, 12, -22], [2, 11, -18], [16, 12, -14]]) {
-      const m = new THREE.Mesh(coneGeo, rayMat);
-      m.position.set(rx, ry, rz);
-      m.quaternion.copy(q);
-      m.userData.noCast = true;
-      this.godrayGroup.add(m);
-    }
-    this.scene.add(this.godrayGroup);
-  }
+  /** Los godrays ahora se calculan en espacio de pantalla en postfx.js para evitar artefactos con SSAO. */
+  buildGodrays() {}
 
   /** Aplica el preset de calidad gráfica a luces, sombras y godrays. */
   setQuality(preset) {
