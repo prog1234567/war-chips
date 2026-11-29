@@ -33,7 +33,7 @@ import { SaveStore, Settings, Records } from './save.js';
 import { ProgressionSystem } from './progression.js';
 import { ChestSystem } from './chests.js';
 import { Menu } from './menu.js';
-import { getMap, nextMapId, unlockedMaps } from './maps.js';
+import { getMap, nextMapId, unlockedMaps, pickStartMap } from './maps.js';
 import { ErrorReporter } from './errors.js';
 import { PerfPanel } from './perfPanel.js';
 import { AutoTest } from './autotest.js';
@@ -301,6 +301,10 @@ function selectedStartMapId() {
   const wanted = settings.get('mapId') ?? CONFIG.maps.defaultId;
   const mode = settings.get('mapMode') ?? 'rotation';
   if (mode === 'fixed' && allowed.includes(wanted)) return wanted;
+  if (mode === 'rotation') {
+    const start = pickStartMap(progression.getLevelInfo().level);
+    return start.id;
+  }
   if (allowed.includes(CONFIG.maps.defaultId)) return CONFIG.maps.defaultId;
   return allowed[0] ?? CONFIG.maps.defaultId;
 }

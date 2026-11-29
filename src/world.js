@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import * as TX from './textures.js';
 import { getGlowTexture } from './effects.js';
-import { MAPS, getMap, pickRandomMap } from './maps.js';
+import { getMap, pickRandomMap, pickStartMap } from './maps.js';
 import { mergeStatic } from './staticBatch.js';
 
 const COLORS = {
@@ -24,7 +24,11 @@ const _v = new THREE.Vector3();
 const _zAxis = new THREE.Vector3(0, 0, 1);
 
 export class World {
-  constructor(scene) {
+  /**
+   * @param {THREE.Scene} scene
+   * @param {number} [playerLevel=1] nivel del jugador: decide qué mapas pueden salir al empezar
+   */
+  constructor(scene, playerLevel = 1) {
     this.scene = scene;
     this.half = CONFIG.arena.size / 2;      // el interior jugable va de -half a +half
     this.colliders = [];                    // AABBs: { minX, maxX, minY, maxY, minZ, maxZ }
@@ -36,7 +40,7 @@ export class World {
     this.godrayGroup = null;
     this.skyMat = null;
     this.time = 0;
-    this.currentMap = MAPS[0];
+    this.currentMap = pickStartMap(playerLevel);
     this.explosiveBarrels = [];
     this.lamps = [];
     this._renderer = null;
@@ -58,7 +62,7 @@ export class World {
 
     this.buildSky();
     this.buildLights();
-    this.rebuild(MAPS[0].id);
+    this.rebuild(this.currentMap.id);
   }
 
   /** Reconstruye la arena con el mapa indicado (o uno aleatorio si no se especifica). */
@@ -133,9 +137,12 @@ export class World {
     return map;
   }
 
-  /** Carga un mapa aleatorio distinto al actual y devuelve su definición. */
-  loadRandomMap() {
-    return this.rebuild(null);
+  /**
+   * Carga un mapa aleatorio distinto al actual y devuelve su definición.
+   * @param {string[]|null} allowedIds ids permitidos (p. ej. los desbloqueados); null = todos
+   */
+  loadRandomMap(allowedIds = null) {
+    return this.rebuild(pickRandomMap(allowedIds).id);
   }
 
   // =============================================================
@@ -773,7 +780,8 @@ export class World {
     lamp.add(lens);
 
     g.updateMatrixWorld(true);
-    const L = CONFIG.lighting;
+    // El color/intensidad del foco sale del mapa actual (con CONFIG como respaldo).
+    const L = this.currentMap?.lighting ?? CONFIG.lighting;
     const spot = new THREE.SpotLight(L.floodColor, L.floodIntensity, 60, 0.42, 0.6, 1.2);
     lamp.getWorldPosition(spot.position);
     spot.target.position.set(x * 0.15, 0, z * 0.15);
@@ -1061,6 +1069,8 @@ export class World {
     m.receiveShadow = true;
     m.userData.noCast = true;
     this.root.add(m);
+    // Colisión aproximada al volumen de la duna
+    this.addCollider(x, -0.12, z, rx * 2, h * 1.6, rz * 2, m.rotation.y, 'sand');
   }
 
   /** Tienda de campaña tipo A. */
@@ -1176,12 +1186,15 @@ export class World {
     }
     this.addCollider(x, 0, z, length, 0.55, 0.7, ry, 'metal');
   }
+
   // =============================================================
-  //  Iluminación de atardecer
+  //  Iluminación (los colores e intensidades se aplican por mapa en rebuild())
   // =============================================================
   buildLights() {
     const L = CONFIG.lighting;
-    this.scene.add(new THREE.HemisphereLight(L.hemiSky, L.hemiGround, L.hemiIntensity));
+    // Se guarda la referencia: sin ella rebuild() no podía cambiar la luz hemisférica por mapa.
+    this.hemiLight = new THREE.HemisphereLight(L.hemiSky, L.hemiGround, L.hemiIntensity);
+    this.scene.add(this.hemiLight);
 
     const sun = new THREE.DirectionalLight(L.sunColor, L.sunIntensity);
     sun.position.copy(this.sunDir).multiplyScalar(60);
