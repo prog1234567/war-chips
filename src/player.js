@@ -26,6 +26,7 @@ export class Player {
     this.onDashReady = null;   // () => void   (cooldown terminado)
     this.onDashDenied = null;  // () => void   (dash en cooldown)
     this.onSlide = null;       // () => void
+    this.onHeal = null;        // (cantidadCurada) => void   (cura pasiva aplicada)
 
     this.reset();
   }
@@ -42,6 +43,7 @@ export class Player {
     this.health = this.maxHealth;
     this.dashCooldownMax = CONFIG.movement.dash.cooldown * (mods.dashCooldownMul || 1);
     this.invulnerable = 0;
+    this.regenTimer = 0;      // segundos transcurridos sin recibir daño (para cura pasiva)
     this.onGround = true;
     this.sprinting = false;
     this.bobTime = 0;
@@ -111,6 +113,7 @@ export class Player {
   /** Aplica daño si no estamos en periodo de invulnerabilidad. Devuelve true si se aplicó. */
   takeDamage(amount) {
     if (this.invulnerable > 0 || this.isDead) return false;
+    this.regenTimer = 0; // recibir daño interrumpe la regeneración
     this.health = Math.max(0, this.health - amount);
     this.invulnerable = CONFIG.player.invulnerabilityTime;
     return true;
@@ -317,6 +320,18 @@ export class Player {
 
     // --- Recuperación del retroceso de cámara ---
     this.recoilPitch -= this.recoilPitch * Math.min(1, CONFIG.weapon.cameraKickRecovery * dt);
+
+    // --- Cura pasiva (regeneración de salud con el tiempo) ---
+    const regen = CONFIG.player.regen;
+    if (regen.enabled && this.health > 0 && this.health < this.maxHealth) {
+      this.regenTimer += dt;
+      if (this.regenTimer >= regen.delay) {
+        const healed = this.heal(regen.rate * dt);
+        if (healed > 0) this.onHeal?.(healed);
+      }
+    } else if (this.health >= this.maxHealth) {
+      this.regenTimer = 0;
+    }
 
     this.updateCamera();
   }

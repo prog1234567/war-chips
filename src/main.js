@@ -636,6 +636,10 @@ player.onLand = (impact) => {
   if (impact > 7) effects.addTrauma(CONFIG.effects.landTrauma);
 };
 
+player.onHeal = (amount) => {
+  ui.setHealth(player.health, player.maxHealth);
+};
+
 // =============================================================
 //  Movimiento: dash y slide
 // =============================================================

@@ -128,6 +128,13 @@ export const CONFIG = {
     invulnerabilityTime: 0.3, // segundos de invulnerabilidad tras recibir daño
     knockbackForce: 8,        // empuje al recibir un golpe cuerpo a cuerpo
     headBobAmount: 0.045,
+
+    // --- Cura pasiva (regeneración de salud con el tiempo) ---
+    regen: {
+      enabled: true,          // regenerar vida sola con el tiempo
+      delay: 3.0,             // segundos sin recibir daño antes de empezar a curar
+      rate: 1,                // puntos de salud restaurados por segundo
+    },
   },
 
   // --- Movimiento avanzado: agacharse, deslizarse y dash ---
