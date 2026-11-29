@@ -22,6 +22,7 @@ import { CoinManager } from './coins.js';
 import { Effects } from './effects.js';
 import { Buffs } from './buffs.js';
 import { SlotSystem, RARITY_COLORS } from './slots.js';
+import { RouletteSystem } from './roulette.js';
 import { initAudio, sfx, music, toggleMute, changeVolume, setMasterVolume, setMusicVolume, setSfxVolume } from './audio.js';
 import { Combo } from './combo.js';
 import { createComboFxPass } from './postfx.js';
@@ -98,6 +99,7 @@ const coins = new CoinManager(scene);
 const buffs = new Buffs();
 const waves = new WaveManager(enemies, world, player);
 const slots = new SlotSystem({ scene, world, effects, ui });
+const roulette = new RouletteSystem({ effects, ui });
 const combo = new Combo();
 const comboColor = (level) => {
   const c = CONFIG.combo.levelColors;
@@ -152,7 +154,10 @@ function applySetting(key, value) {
 
 // ---------- Estado de la partida ----------
 const fsm = new GameStateMachine(STATES.MENU);
-const game = { mode: null, modeId: null, coins: 0, coinsEarned: 0, kills: 0, hitStop: 0, wasCrouching: false };
+const game = {
+  mode: null, modeId: null, coins: 0, coinsEarned: 0, kills: 0,
+  hitStop: 0, wasCrouching: false, waitingRoulette: false, pendingRouletteWave: 0,
+};
 const timers = []; // acciones retrasadas: { t, fn }
 const later = (t, fn) => timers.push({ t, fn });
 
@@ -445,11 +450,74 @@ slots.onPrize = (id, prize, machine) => {
 };
 
 // =============================================================
+//  Ruleta de campaña (entre oleadas)
+// =============================================================
+roulette.getCoins = () => game.coins;
+roulette.onSpend = (cost) => {
+  if (game.coins < cost) return false;
+  game.coins -= cost;
+  ui.spendCoins(game.coins);
+  return true;
+};
+roulette.onAddCoins = (n) => {
+  addCoins(n);
+  sfx.coin();
+  ui.toast(`+${n} FICHAS`, '#f2c14e');
+};
+roulette.onPrize = (id, cfg) => {
+  switch (id) {
+    case 'heal': {
+      const h = player.heal(cfg.amount);
+      ui.setHealth(player.health, player.maxHealth);
+      return h > 0 ? `+${Math.round(h)} salud` : 'Salud ya al máximo';
+    }
+    case 'ammo':
+      weapons.refillAll();
+      return 'Munición al máximo';
+    case 'shield':
+      buffs.add('shield', cfg.amount);
+      return `Escudo de ${cfg.amount} pts`;
+    case 'buff': {
+      const opts = ['doubleDamage', 'speed', 'invuln'];
+      const b = opts[Math.floor(Math.random() * opts.length)];
+      buffs.add(b);
+      return `${CONFIG.buffs[b].icon} ${CONFIG.buffs[b].name} (${CONFIG.buffs[b].duration}s)`;
+    }
+    case 'upgrade':
+      return weapons.upgradeCurrent();
+    case 'jackpot': {
+      const wText = weapons.give(cfg.weapon);
+      player.heal(player.maxHealth);
+      ui.setHealth(player.health, player.maxHealth);
+      return `${wText} + Cura total`;
+    }
+  }
+  return '';
+};
+roulette.onTrap = (trap) => {
+  waves.addNextModifier(trap);
+  ui.setWaveModifier(waves.nextModifiers.labels);
+  ui.toast(`☣ TRAMPA: ${trap.label}`, '#b8ff3a');
+};
+roulette.onHistoryChange = (h) => ui.setRouletteHistory(h);
+roulette.onClose = () => {
+  ui.setRouletteMode(false);
+  waves.locked = false;
+  waves.timer = CONFIG.roulette.nextWaveCountdown;
+  input.requestLock();
+};
+
+// =============================================================
 //  Oleadas
 // =============================================================
 waves.onWaveStart = (n) => {
   ui.setWave(n);
-  ui.showBanner(`OLEADA ${n}`, n === 1 ? 'Contacto en el perímetro' : 'Refuerzos enemigos en camino');
+  const mods = waves.activeModifiers?.labels ?? [];
+  ui.setWaveModifier(mods);
+  const sub = mods.length
+    ? `⚠ MODIFICADOR: ${mods.join(' · ')}`
+    : (n === 1 ? 'Contacto en el perímetro' : 'Refuerzos enemigos en camino');
+  ui.showBanner(`OLEADA ${n}`, sub);
   slots.resetUses(); // tiradas recargadas y máquinas reparadas
   sfx.waveStart();
   music.setWave(n);
@@ -457,12 +525,19 @@ waves.onWaveStart = (n) => {
 };
 
 waves.onWaveCleared = (n) => {
-  ui.showBanner('ZONA DESPEJADA', `Oleada ${n} completada`);
+  ui.showBanner('OLEADA SUPERADA', `Oleada ${n} completada`);
   sfx.waveClear();
   music.setCombat(false);
   coins.attractAllCoins(); // todas las fichas del suelo vuelan hacia ti
-  // FUTURO: aquí se abrirá la ruleta entre oleadas
-  //   waves.locked = true;  → y al terminar la tirada: waves.locked = false;
+  if (game.mode?.roulette) {
+    waves.locked = true;
+    game.pendingRouletteWave = n;
+    later(CONFIG.roulette.openDelay, () => {
+      if (fsm.is(STATES.PLAYING) && waves.state === 'intermission' && waves.locked) {
+        game.waitingRoulette = true;
+      }
+    });
+  }
 };
 
 // =============================================================
@@ -485,18 +560,24 @@ function cleanArena() {
   buffs.clear();
   waves.reset();
   slots.reset();
+  roulette.reset();
   combo.reset();
   fx.aberration = fx.vignette = fx.spike = fx.radial = 0;
   music.setWave(1);
   music.setCombat(false);
   music.setBoost(0);
   ui.clearDamageNumbers();
+  ui.setRouletteMode(false);
+  ui.setWaveModifier([]);
+  ui.setRouletteHistory([]);
   timers.length = 0;
   game.coins = 0;
   game.coinsEarned = 0;
   game.kills = 0;
   game.hitStop = 0;
   game.wasCrouching = false;
+  game.waitingRoulette = false;
+  game.pendingRouletteWave = 0;
   ui.setHealth(player.health, player.maxHealth);
   ui.setWave(0);
   ui.setCoins(0);
@@ -591,7 +672,11 @@ fsm.on(STATES.PLAYING, {
     menu.hideAll();
     ui.setHudMode('visible');
     music.pause(false);
-    input.requestLock();
+    if (roulette.isOpen) {
+      roulette.setHidden(false);
+    } else {
+      input.requestLock();
+    }
   },
   update(dt) {
     updatePlaying(dt);
@@ -603,6 +688,7 @@ fsm.on(STATES.PAUSED, {
     ui.setScope(false);
     ui.setHudMode('dim');
     music.pause(true);
+    if (roulette.isOpen) roulette.setHidden(true);
     menu.show('pause');
   },
 });
@@ -611,6 +697,8 @@ fsm.on(STATES.GAMEOVER, {
   enter(_prev, { result, recordInfo } = {}) {
     input.exitLock();
     slots.reset();
+    roulette.reset();
+    ui.setRouletteMode(false);
     ui.setScope(false);
     ui.setHudMode('dim');
     sfx.gameOver();
@@ -636,9 +724,9 @@ menu.onQuitToMenu = () => {
   fsm.set(STATES.MENU);
 };
 
-// Salir del Pointer Lock (ESC) pausa la partida
+// Salir del Pointer Lock (ESC) pausa la partida (salvo si la ruleta liberó el ratón)
 input.onLockChange = (locked) => {
-  if (!locked && fsm.is(STATES.PLAYING)) {
+  if (!locked && fsm.is(STATES.PLAYING) && !roulette.isOpen) {
     fsm.set(STATES.PAUSED);
   }
 };
@@ -673,6 +761,15 @@ function debugKeys() {
     const p = id && CONFIG.slots.prizes[id];
     ui.toast(id ? `DEBUG: próxima tirada → ${p.label}` : 'DEBUG: premio aleatorio', id ? RARITY_COLORS[p.rarity] : '#ccc');
   }
+  if (input.consumePress(d.clearWaveKey)) {
+    addCoins(d.chipsAmount);
+    if (!roulette.isOpen && !slots.busy) {
+      waves.forceClear();
+      ui.toast(`DEBUG: Oleada completada (+${d.chipsAmount} fichas)`, '#00f0ff');
+    } else {
+      ui.toast(`DEBUG: +${d.chipsAmount} fichas`, '#f2c14e');
+    }
+  }
 }
 
 // =============================================================
@@ -690,11 +787,25 @@ function updatePlaying(dt) {
 
   debugKeys();
 
-  // Mientras juegas a la tragaperras: no te mueves ni disparas, la cámara mira la máquina
-  const busy = slots.busy;
+  // Abrir la ruleta cuando termine el retraso y no haya tragaperras en marcha
+  if (game.waitingRoulette && !slots.busy && !roulette.isOpen) {
+    game.waitingRoulette = false;
+    ui.setRouletteMode(true);
+    input.exitLock();
+    roulette.open(game.pendingRouletteWave);
+  }
+
+  // ESC mientras la ruleta está abierta (pausa sin bloquear el puntero)
+  if (roulette.isOpen && !roulette.spinning && input.consumePress('Escape')) {
+    fsm.set(STATES.PAUSED);
+    return;
+  }
+
+  // Mientras juegas a la tragaperras o a la ruleta: no te mueves ni disparas
+  const busy = slots.busy || roulette.isOpen;
   player.inputEnabled = !busy;
   player.focus = slots.focusPoint;
-  player.zoomFov = busy ? 50 : weapons.zoomFov;
+  player.zoomFov = slots.busy ? 50 : weapons.zoomFov;
   player.speedMul = buffs.has('speed') ? CONFIG.buffs.speed.multiplier : 1;
 
   player.update(gameDt, world);
@@ -726,6 +837,7 @@ function updatePlaying(dt) {
   coins.update(gameDt, player);
   game.mode?.update(gameDt, modeCtx);
   slots.update(dt, player, input);
+  roulette.update(dt);
   buffs.update(gameDt);
 
   for (let i = timers.length - 1; i >= 0; i--) {

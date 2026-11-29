@@ -40,8 +40,9 @@ registerMode({
   name: 'ARCADE',
   subtitle: 'SUPERVIVENCIA',
   icon: '☠',
-  description: 'Oleadas infinitas de soldados cada vez mejor equipados. Gana fichas, apuesta en las tragaperras y aguanta todo lo que puedas.',
+  description: 'Oleadas infinitas de soldados cada vez mejor equipados. Gana fichas, apuesta en las tragaperras y en la ruleta de campaña.',
   status: 'available',
+  roulette: CONFIG.modes.arcade.roulette,
   recordFields: [
     { key: 'bestWave', label: 'OLEADA MÁX.' },
     { key: 'bestScore', label: 'PUNTOS' },
@@ -56,9 +57,13 @@ registerMode({
     const { waves, ui } = ctx;
     waves.update(dt);
     if (waves.state === 'intermission') {
-      ui.setStatus(waves.wave === 0
-        ? `PRIMERA OLEADA EN ${Math.ceil(waves.timer)}`
-        : `SIGUIENTE OLEADA EN ${Math.ceil(waves.timer)}`);
+      if (waves.locked) {
+        ui.setStatus('CASINO DE CAMPAÑA');
+      } else {
+        ui.setStatus(waves.wave === 0
+          ? `PRIMERA OLEADA EN ${Math.ceil(waves.timer)}`
+          : `SIGUIENTE OLEADA EN ${Math.ceil(waves.timer)}`);
+      }
     } else {
       ui.setStatus(`HOSTILES: ${waves.remaining}`);
     }

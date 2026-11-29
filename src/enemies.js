@@ -24,16 +24,19 @@ function angleDiff(a, b) {
 //  Un enemigo individual (estadísticas + estado de IA)
 // =============================================================
 class Enemy {
-  constructor(typeKey, wave) {
+  constructor(typeKey, wave, modifiers = null) {
     const t = CONFIG.enemies.types[typeKey];
     const w = CONFIG.waves;
     const k = wave - 1;
+    const healthMul = modifiers?.healthMul ?? 1;
+    const speedMul = modifiers?.speedMul ?? 1;
+    const damageMul = modifiers?.damageMul ?? 1;
     this.type = typeKey;
     this.cfg = t;
-    this.maxHealth = Math.round(t.health * (1 + k * w.healthScalePerWave));
+    this.maxHealth = Math.round(t.health * (1 + k * w.healthScalePerWave) * healthMul);
     this.health = this.maxHealth;
-    this.speed = t.speed * (1 + k * w.speedScalePerWave);
-    this.damageScale = 1 + k * w.damageScalePerWave;
+    this.speed = t.speed * (1 + k * w.speedScalePerWave) * speedMul;
+    this.damageScale = (1 + k * w.damageScalePerWave) * damageMul;
     this.meleeDamage = Math.round(t.meleeDamage * this.damageScale);
     this.radius = 0.4 * t.scale;
     this.height = 1.85 * t.scale;
@@ -93,8 +96,8 @@ export class EnemyManager {
   }
 
   /** Aparece en lo alto del muro y salta hacia dentro. */
-  spawn(typeKey, x, z, wave, inX, inZ) {
-    const e = new Enemy(typeKey, wave);
+  spawn(typeKey, x, z, wave, inX, inZ, modifiers = null) {
+    const e = new Enemy(typeKey, wave, modifiers);
     e.position.set(x, CONFIG.enemies.spawnDropHeight, z);
     e.vel.set(inX * 2.5, 1.5, inZ * 2.5);
     e.yaw = Math.atan2(inX, inZ);
@@ -355,9 +358,22 @@ export class WaveManager {
     this.timer = CONFIG.waves.firstDelay;
     this.toSpawn = 0;
     this.spawnTimer = 0;
-    // Si `locked` es true, la intermisión no avanza.
-    // FUTURO: la ruleta / tragaperras pondrá locked = true mientras el jugador apuesta.
+    // Si `locked` es true, la intermisión no avanza (ruleta de campaña activa).
     this.locked = false;
+    this.nextModifiers = { extraEnemies: 0, countMul: 1, speedMul: 1, damageMul: 1, healthMul: 1, labels: [] };
+    this.activeModifiers = { extraEnemies: 0, countMul: 1, speedMul: 1, damageMul: 1, healthMul: 1, labels: [] };
+  }
+
+  /** Añade un modificador (ej. trampa de la ruleta) para la siguiente oleada. */
+  addNextModifier(mod) {
+    if (!mod) return;
+    const m = this.nextModifiers;
+    if (mod.extraEnemies) m.extraEnemies += mod.extraEnemies;
+    if (mod.countMul) m.countMul *= mod.countMul;
+    if (mod.speedMul) m.speedMul *= mod.speedMul;
+    if (mod.damageMul) m.damageMul *= mod.damageMul;
+    if (mod.healthMul) m.healthMul *= mod.healthMul;
+    if (mod.label) m.labels.push(mod.label);
   }
 
   /** Enemigos que faltan por matar en esta oleada (vivos + por aparecer). */
@@ -368,11 +384,24 @@ export class WaveManager {
   startNextWave() {
     const w = CONFIG.waves;
     this.wave++;
-    this.toSpawn = w.baseCount + (this.wave - 1) * w.countPerWave;
+    this.activeModifiers = this.nextModifiers;
+    this.nextModifiers = { extraEnemies: 0, countMul: 1, speedMul: 1, damageMul: 1, healthMul: 1, labels: [] };
+    const base = w.baseCount + (this.wave - 1) * w.countPerWave;
+    this.toSpawn = Math.max(1, Math.round(base * this.activeModifiers.countMul) + this.activeModifiers.extraEnemies);
     this.spawnInterval = Math.max(w.spawnIntervalMin, w.spawnInterval - (this.wave - 1) * w.spawnIntervalDecay);
     this.spawnTimer = 0;
     this.state = 'spawning';
     this.onWaveStart?.(this.wave);
+  }
+
+  /** Depuración: da por completada la oleada actual al instante. */
+  forceClear() {
+    if (this.wave === 0) this.wave = 1;
+    this.toSpawn = 0;
+    this.enemies.clear();
+    this.state = 'intermission';
+    this.timer = CONFIG.waves.intermission;
+    this.onWaveCleared?.(this.wave);
   }
 
   /** Elige un tipo por sorteo ponderado; los pesos dependen de la oleada. */
@@ -406,7 +435,7 @@ export class WaveManager {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0 && this.enemies.count < CONFIG.waves.maxAlive) {
           const s = this.enemies.randomEdgePosition(this.world, this.player);
-          this.enemies.spawn(this.pickType(), s.x, s.z, this.wave, s.inX, s.inZ);
+          this.enemies.spawn(this.pickType(), s.x, s.z, this.wave, s.inX, s.inZ, this.activeModifiers);
           this.toSpawn--;
           this.spawnTimer = this.spawnInterval;
           if (this.toSpawn <= 0) this.state = 'fighting';

@@ -38,6 +38,9 @@ export class UI {
       bannerSub: $('banner-sub'),
       numbers: $('damage-numbers'),
       fps: $('fps'),
+      waveMod: $('wave-mod'),
+      rouletteHud: $('roulette-hud'),
+      rouletteHudHist: $('roulette-hud-hist'),
     };
     this.spread = 0;          // apertura extra de la mira (px)
     this.coinsTarget = 0;
@@ -318,6 +321,32 @@ export class UI {
     if (text === this.lastStatus) return; // evita tocar el DOM cada frame
     this.lastStatus = text;
     this.el.status.textContent = text;
+  }
+
+  /** Muestra el modificador negativo activo de la oleada (por trampa de ruleta). */
+  setWaveModifier(labels = []) {
+    const el = this.el.waveMod;
+    if (!el) return;
+    const has = labels.length > 0;
+    el.classList.toggle('hidden', !has);
+    el.textContent = has ? `☣ ${labels.join(' · ')}` : '';
+  }
+
+  /** Actualiza el historial compacto de la ruleta en el HUD. */
+  setRouletteHistory(history = []) {
+    const box = this.el.rouletteHud;
+    const list = this.el.rouletteHudHist;
+    if (!box || !list) return;
+    box.classList.toggle('hidden', history.length === 0);
+    list.innerHTML = history.slice(0, 6).map((h) =>
+      `<span class="rh-pill k-${h.kind} c-${h.color}" title="${h.tooltip}">${h.badge}</span>`
+    ).join('');
+  }
+
+  /** Oculta la mira y avisos de proximidad mientras está abierto el casino. */
+  setRouletteMode(open) {
+    this.el.crosshair.style.opacity = open ? 0 : 1;
+    if (open) this.showPrompt(null);
   }
 
   /** Actualiza el contador de monedas; con `pop` hace la animación de rebote. */

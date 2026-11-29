@@ -394,6 +394,59 @@ export const sfx = {
     if (!ctx) return;
     osc(420, 0.05, { type: 'triangle', vol: 0.1, slideTo: 240 });
   },
+
+  // ---------- Ruleta de campaña ----------
+  rouletteOpen() {
+    if (!ctx) return;
+    [330, 440, 554, 659].forEach((f, i) => osc(f, 0.14, { type: 'triangle', vol: 0.1, delay: i * 0.05 }));
+    osc(110, 0.28, { type: 'sine', vol: 0.18, slideTo: 55 });
+  },
+  rouletteSpin() {
+    if (!ctx) return;
+    noise(0.32, { vol: 0.25, filter: 'bandpass', freq: 1200, freqTo: 2800, q: 1.5 });
+    osc(140, 0.45, { type: 'sawtooth', vol: 0.08, slideTo: 320 });
+  },
+  /** Tic-tic sincronizado con el paso de la bolita por cada casilla. */
+  rouletteTick(speedNorm = 1) {
+    if (!ctx || !throttle('rTick', 0.022)) return;
+    const pitch = 1150 + speedNorm * 750 + (Math.random() - 0.5) * 90;
+    osc(pitch, 0.018, { type: 'triangle', vol: 0.09 + speedNorm * 0.04, slideTo: pitch * 0.55 });
+    noise(0.014, { vol: 0.12, filter: 'highpass', freq: 3200 });
+  },
+  /** Rebote metálico cuando la bolita cae hacia los casilleros. */
+  rouletteBounce() {
+    if (!ctx || !throttle('rBounce', 0.045)) return;
+    osc(620 + Math.random() * 140, 0.035, { type: 'sine', vol: 0.14, slideTo: 320 });
+    noise(0.025, { vol: 0.18, filter: 'bandpass', freq: 2400, q: 2.2 });
+  },
+  /** Tensión en la desaceleración final / casi-gane. */
+  rouletteSuspense() {
+    if (!ctx || !throttle('rSusp', 0.9)) return;
+    osc(260, 1.1, { type: 'sawtooth', vol: 0.055, slideTo: 620, attack: 0.06 });
+    osc(263, 1.1, { type: 'sawtooth', vol: 0.055, slideTo: 626, attack: 0.06 });
+  },
+  /** Estallido de premio (o victoria en ruleta). */
+  rouletteWin(tier = 1) {
+    if (!ctx) return;
+    if (tier >= 3) {
+      sfx.bigWin();
+      noise(0.35, { vol: 0.35, filter: 'highpass', freq: 2600 });
+      for (let i = 0; i < 8; i++) osc(1200 + Math.random() * 1600, 0.08, { type: 'sine', vol: 0.06, delay: 0.08 + i * 0.05 });
+      return;
+    }
+    const notes = [523, 659, 784, 1047, 1319];
+    const count = Math.min(notes.length, 3 + tier);
+    for (let i = 0; i < count; i++) {
+      osc(notes[i], 0.14, { type: 'square', vol: 0.09, delay: i * 0.065 });
+    }
+    noise(0.22, { vol: 0.2, filter: 'highpass', freq: 3500 });
+  },
+  /** Estallido masivo de JACKPOT. */
+  rouletteJackpot() {
+    if (!ctx) return;
+    sfx.explosion(true);
+    sfx.jackpot();
+  },
 };
 
 // =============================================================

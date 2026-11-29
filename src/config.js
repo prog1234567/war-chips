@@ -322,12 +322,79 @@ export const CONFIG = {
   modes: {
     defaultMode: 'arcade',
     arcade: {
+      roulette: true,         // casino de campaña activo entre oleadas
       score: {
         perKill: 100,
         perWave: 1000,        // por cada oleada superada
         perComboKill: 50,     // por cada kill del mejor combo
         perCoin: 2,           // por ficha ganada
       },
+    },
+  },
+
+  // --- Ruleta de campaña (entre oleadas, fichas virtuales) ---
+  roulette: {
+    openDelay: 2.0,           // segundos tras el banner "OLEADA SUPERADA"
+    nextWaveCountdown: 4,     // cuenta atrás tras cerrar la ruleta antes de la siguiente oleada
+    minBet: 1,
+    stepSmall: 1,
+    stepLarge: 10,
+    maxDoubles: 3,            // máximo de "DOBLAR O NADA" seguidos tras una victoria
+    maxHistory: 8,            // últimas tiradas visibles en el historial
+    nearMissChance: 0.42,     // probabilidad de casi-gane al fallar (tease junto a Jackpot/Pleno)
+
+    // Multiplicador de racha de victorias consecutivas
+    streak: {
+      bonusPerWin: 0.25,      // +25% al pago por cada victoria seguida (0 -> x1.0, 1 -> x1.25...)
+      maxMultiplier: 3.0,     // tope del multiplicador de racha
+    },
+
+    // Pagos base según tipo de apuesta
+    payouts: {
+      color: 2,               // Rojo / Negro: x2
+      pleno: 12,              // Número concreto (1-14): x12
+      jackpot: 10,            // Multiplicador extra sobre la apuesta al caer en JACKPOT
+    },
+
+    // Probabilidades relativas (pesos) por categoría de casilla en la ruleta
+    weights: {
+      red: 36,                // 7 números rojos (1,3,5,7,9,11,13)
+      black: 36,              // 7 números negros (2,4,6,8,10,12,14)
+      prize: 20,              // 5 casillas de Zona de Premios
+      loss: 4,                // 2 casillas de Pérdida Total
+      trap: 3,                // 2 casillas de Trampa
+      jackpot: 1,             // 1 casilla JACKPOT (muy rara)
+    },
+
+    // Zona de premios: recompensas de juego + pago propio en fichas (multiplicador)
+    prizes: {
+      ammo:    { label: 'MUNICIÓN',       short: 'MUN.',   icon: '📦', color: '#4fb4ff', weight: 28, payout: 1.8 },
+      heal:    { label: 'CURA TÁCTICA',   short: 'CURA',   icon: '❤️', color: '#7dff6a', weight: 25, payout: 2.0, amount: 60 },
+      shield:  { label: 'ESCUDO',         short: 'ESC.',   icon: '🛡️', color: '#5ac8ff', weight: 20, payout: 2.5, amount: 60 },
+      buff:    { label: 'POTENCIADOR',    short: 'POT.',   icon: '⚡', color: '#c46bff', weight: 16, payout: 3.0 },
+      upgrade: { label: 'MEJORA DE ARMA', short: 'MEJ.',   icon: '🔧', color: '#ff9a2a', weight: 11, payout: 4.0 },
+    },
+
+    // Premio enorme del JACKPOT
+    jackpot: {
+      chips: 80,              // lluvia de fichas base adicional
+      weapon: 'legendary',    // AURUM-777
+      fullHeal: true,
+    },
+
+    // Modificadores negativos al caer en TRAMPA (se aplican en la siguiente oleada)
+    traps: [
+      { id: 'horde', label: 'HORDA EXTRA', desc: '+4 enemigos y +25% oleada siguiente', extraEnemies: 4, countMul: 1.25 },
+      { id: 'frenzy', label: 'ADRENALINA HOSTIL', desc: 'Enemigos +25% más rápidos en la siguiente oleada', speedMul: 1.25 },
+      { id: 'brutal', label: 'ASALTO BRUTAL', desc: '+2 enemigos y +20% daño enemigo en la siguiente oleada', extraEnemies: 2, damageMul: 1.2 },
+    ],
+
+    // Animación y efectos visuales
+    animation: {
+      spinDuration: 4.4,
+      nearMissExtra: 1.35,
+      chipRainWin: 28,
+      chipRainJackpot: 80,
     },
   },
 
@@ -367,6 +434,7 @@ export const CONFIG = {
     chipsKey: 'KeyK',         // da fichas
     chipsAmount: 100,
     forcePrizeKey: 'KeyJ',    // elige el premio de la siguiente tirada (pulsa varias veces)
+    clearWaveKey: 'KeyL',     // termina la oleada actual y da fichas (para probar la ruleta rápido)
   },
 
   // --- Enemigos (soldados) ---
