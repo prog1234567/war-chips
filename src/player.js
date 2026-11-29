@@ -1,0 +1,349 @@
+// =============================================================
+//  Player: cámara en primera persona, movimiento, salto, sprint,
+//  agacharse, deslizamiento (slide), dash y vida.
+// =============================================================
+
+import * as THREE from 'three';
+import { CONFIG } from './config.js';
+
+const lerp = (a, b, t) => a + (b - a) * t;
+
+export class Player {
+  constructor(camera, input) {
+    this.camera = camera;
+    this.input = input;
+    camera.rotation.order = 'YXZ'; // yaw primero, luego pitch: típico de FPS
+
+    this.position = new THREE.Vector3(); // posición de los PIES
+    this.velocity = new THREE.Vector3();
+    this.bob = { x: 0, y: 0 };           // balanceo al andar (lo usa también el arma)
+
+    // Callbacks que conecta main.js
+    this.onLand = null;        // (velocidadDeImpacto) => void
+    this.onDash = null;        // (dirX, dirZ) => void
+    this.onDashReady = null;   // () => void   (cooldown terminado)
+    this.onDashDenied = null;  // () => void   (dash en cooldown)
+    this.onSlide = null;       // () => void
+
+    this.reset();
+  }
+
+  reset() {
+    const cfg = CONFIG.player;
+    this.position.set(0, 0, 0);
+    this.velocity.set(0, 0, 0);
+    this.yaw = 0;
+    this.pitch = 0;
+    this.roll = 0;
+    this.recoilPitch = 0;
+    this.health = cfg.maxHealth;
+    this.maxHealth = cfg.maxHealth;
+    this.invulnerable = 0;
+    this.onGround = true;
+    this.sprinting = false;
+    this.bobTime = 0;
+    this.bobAmount = 0;
+    this.inputEnabled = true; // false mientras juegas a la tragaperras
+    this.focus = null;        // Vector3: si existe, la cámara gira hacia ese punto
+    this.zoomFov = null;      // FOV forzado (apuntar con mira / acercarse a la máquina)
+    this.speedMul = 1;        // multiplicador de velocidad (potenciador)
+    this.time = 0;
+
+    // Agacharse / slide
+    this.crouchWanted = false;
+    this.crouching = false;
+    this.crouchT = 0;         // 0 = de pie, 1 = agachado (interpolado)
+    this.sliding = false;
+    this.slideT = 0;
+    this.slideCooldown = 0;
+
+    // Dash
+    this.dashT = 0;           // tiempo restante del impulso
+    this.dashCooldown = 0;
+    this.dashDir = new THREE.Vector2();
+    this.dashSpeed = 0;
+    this.lastShiftTap = -10;
+
+    this.camera.fov = cfg.baseFov;
+    this.camera.updateProjectionMatrix();
+    this.updateCamera();
+  }
+
+  get radius() { return CONFIG.player.radius; }
+  get isDead() { return this.health <= 0; }
+  get dashing() { return this.dashT > 0; }
+  /** 0..1: carga del dash (1 = listo). */
+  get dashCharge() { return 1 - this.dashCooldown / CONFIG.movement.dash.cooldown; }
+
+  /** Altura actual de los ojos (baja al agacharse). Los enemigos apuntan aquí. */
+  get eyeHeight() {
+    return lerp(CONFIG.player.eyeHeight, CONFIG.movement.crouch.eyeHeight, this.crouchT);
+  }
+
+  /** Altura actual de colisión. */
+  get bodyHeight() {
+    return lerp(CONFIG.player.bodyHeight, CONFIG.movement.crouch.bodyHeight, this.crouchT);
+  }
+
+  /** Pequeño salto de cámara hacia arriba (retroceso). */
+  addRecoil(amount) {
+    this.recoilPitch += amount;
+  }
+
+  /** Aplica daño si no estamos en periodo de invulnerabilidad. Devuelve true si se aplicó. */
+  takeDamage(amount) {
+    if (this.invulnerable > 0 || this.isDead) return false;
+    this.health = Math.max(0, this.health - amount);
+    this.invulnerable = CONFIG.player.invulnerabilityTime;
+    return true;
+  }
+
+  /** "Golpe" de FOV: se abre de golpe y vuelve solo con el suavizado normal. */
+  punchFov(degrees) {
+    this.camera.fov += degrees;
+  }
+
+  heal(amount) {
+    const before = this.health;
+    this.health = Math.min(this.maxHealth, this.health + amount);
+    return this.health - before;
+  }
+
+  /** Empuje horizontal (dx, dz normalizados) más un pequeño salto. */
+  knockback(dx, dz, force) {
+    this.velocity.x += dx * force;
+    this.velocity.z += dz * force;
+    if (this.onGround) {
+      this.velocity.y = 3;
+      this.onGround = false;
+    }
+  }
+
+  update(dt, world) {
+    const cfg = CONFIG.player;
+    const mv = CONFIG.movement;
+    const input = this.input;
+    const on = this.inputEnabled;
+    this.time += dt;
+
+    this.invulnerable = Math.max(0, this.invulnerable - dt);
+    this.slideCooldown = Math.max(0, this.slideCooldown - dt);
+    if (this.dashCooldown > 0) {
+      this.dashCooldown -= dt;
+      if (this.dashCooldown <= 0) {
+        this.dashCooldown = 0;
+        this.onDashReady?.();
+      }
+    }
+
+    // --- Mirar con el ratón ---
+    const md = input.consumeMouseDelta();
+    if (on) {
+      // Con zoom, la sensibilidad baja en proporción al FOV
+      const sens = cfg.mouseSensitivity * (this.camera.fov / cfg.baseFov);
+      this.yaw -= md.x * sens;
+      this.pitch -= md.y * sens;
+    }
+    if (this.focus) {
+      // Girar suavemente la vista hacia el punto de interés (la tragaperras)
+      const dx = this.focus.x - this.position.x;
+      const dz = this.focus.z - this.position.z;
+      const dy = this.focus.y - (this.position.y + this.eyeHeight);
+      const targetYaw = Math.atan2(-dx, -dz);
+      const targetPitch = Math.atan2(dy, Math.hypot(dx, dz));
+      let d = targetYaw - this.yaw;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      const k = Math.min(1, 6 * dt);
+      this.yaw += d * k;
+      this.pitch += (targetPitch - this.pitch) * k;
+    }
+    const maxPitch = Math.PI / 2 - 0.01;
+    this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
+
+    // --- Dirección deseada (WASD) relativa a hacia dónde miramos ---
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw); // adelante
+    const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);  // derecha
+    const forward = on ? (input.isDown('KeyW') ? 1 : 0) - (input.isDown('KeyS') ? 1 : 0) : 0;
+    const strafe = on ? (input.isDown('KeyD') ? 1 : 0) - (input.isDown('KeyA') ? 1 : 0) : 0;
+    let wx = fx * forward + rx * strafe;
+    let wz = fz * forward + rz * strafe;
+    const len = Math.hypot(wx, wz);
+    if (len > 0) { wx /= len; wz /= len; }
+
+    const shift = on && (input.isDown('ShiftLeft') || input.isDown('ShiftRight'));
+    let horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+
+    // --- Agacharse (mantener o alternar) ---
+    const crouchPressed = on && mv.crouch.keys.some((k) => input.consumePress(k));
+    if (on) {
+      if (mv.crouch.mode === 'toggle') {
+        if (crouchPressed) this.crouchWanted = !this.crouchWanted;
+        // En modo alternar, empezar a esprintar te levanta
+        if (input.pressed.has('ShiftLeft') && forward > 0 && !this.sliding) this.crouchWanted = false;
+      } else {
+        this.crouchWanted = mv.crouch.keys.some((k) => input.isDown(k));
+      }
+    }
+
+    // Slide: agacharse mientras corres en el suelo
+    if (crouchPressed && this.sprinting && this.onGround && !this.sliding &&
+        horizSpeed >= mv.slide.minSpeed && this.slideCooldown <= 0) {
+      this.startSlide(horizSpeed);
+    }
+
+    if (this.crouchWanted || this.sliding) {
+      this.crouching = true;
+    } else if (this.crouching) {
+      // Solo se levanta si no hay nada encima
+      const free = !world.isSpaceBlocked(this.position, cfg.radius * 0.9,
+        this.position.y + mv.crouch.bodyHeight, this.position.y + cfg.bodyHeight);
+      if (free) this.crouching = false;
+    }
+    this.crouchT += ((this.crouching ? 1 : 0) - this.crouchT) * Math.min(1, mv.crouch.transitionSpeed * dt);
+
+    // Sprint: solo hacia delante y no agachado (agacharse lo cancela)
+    this.sprinting = shift && forward > 0 && !this.crouching;
+
+    // --- Dash (tecla o doble toque de Shift) ---
+    let dashPressed = on && mv.dash.keys.some((k) => input.consumePress(k));
+    if (on && mv.dash.doubleTapEnabled && input.pressed.has(mv.dash.doubleTapKey)) {
+      if (this.time - this.lastShiftTap < mv.dash.doubleTapWindow) {
+        dashPressed = true;
+        this.lastShiftTap = -10;
+      } else {
+        this.lastShiftTap = this.time;
+      }
+    }
+    if (dashPressed) this.tryDash(len > 0 ? wx : fx, len > 0 ? wz : fz, strafe);
+
+    // --- Velocidad horizontal según el estado ---
+    if (this.dashT > 0) {
+      // Impulso a velocidad constante, sin gravedad
+      this.dashT -= dt;
+      this.velocity.x = this.dashDir.x * this.dashSpeed;
+      this.velocity.z = this.dashDir.y * this.dashSpeed;
+      this.velocity.y = Math.max(0, this.velocity.y);
+      if (this.dashT <= 0) {
+        this.velocity.x *= mv.dash.endSpeedKeep;
+        this.velocity.z *= mv.dash.endSpeedKeep;
+      }
+    } else if (this.sliding) {
+      // El slide conserva la inercia y decae poco a poco
+      this.slideT -= dt;
+      const decay = Math.exp(-mv.slide.friction * dt);
+      this.velocity.x *= decay;
+      this.velocity.z *= decay;
+      if (this.slideT <= 0 || horizSpeed < mv.slide.endSpeed || !this.onGround) this.endSlide();
+    } else {
+      let speed = (this.sprinting ? cfg.sprintSpeed : cfg.walkSpeed) * this.speedMul;
+      if (this.crouching) speed *= mv.crouch.speedMultiplier;
+      const accel = this.onGround ? cfg.groundAccel : cfg.airAccel;
+      const k = Math.min(1, accel * dt);
+      this.velocity.x += (wx * speed - this.velocity.x) * k;
+      this.velocity.z += (wz * speed - this.velocity.z) * k;
+    }
+
+    // --- Salto y gravedad ---
+    if (on && input.isDown('Space') && this.onGround && this.dashT <= 0) {
+      this.velocity.y = cfg.jumpForce;
+      this.onGround = false;
+      if (this.sliding) this.endSlide(); // salto desde el slide: conserva la inercia
+    }
+    if (this.dashT <= 0) this.velocity.y -= cfg.gravity * dt;
+
+    // --- Integración con subpasos (el dash no atraviesa paredes) ---
+    const stepLen = Math.hypot(this.velocity.x, this.velocity.z) * dt;
+    const steps = Math.max(1, Math.ceil(stepLen / (cfg.radius * 0.5)));
+    const body = this.bodyHeight;
+    for (let s = 0; s < steps; s++) {
+      this.position.x += (this.velocity.x * dt) / steps;
+      this.position.z += (this.velocity.z * dt) / steps;
+      world.resolveCircle(this.position, cfg.radius, this.position.y, body);
+    }
+    this.position.y += this.velocity.y * dt;
+
+    // El suelo puede ser el asfalto o lo alto de sacos/cajas bajas
+    const ground = world.groundHeightAt(this.position, cfg.radius * 0.7, this.position.y);
+    if (this.position.y <= ground) {
+      if (!this.onGround) this.onLand?.(-this.velocity.y);
+      this.position.y = ground;
+      this.velocity.y = 0;
+      this.onGround = true;
+    } else {
+      this.onGround = false;
+    }
+    world.resolveCircle(this.position, cfg.radius, this.position.y, body);
+
+    // --- FOV dinámico ---
+    horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    const moving = horizSpeed > 1;
+    const fast = (this.sprinting || this.sliding) && moving;
+    const targetFov = this.zoomFov ?? (fast ? cfg.sprintFov : cfg.baseFov);
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, cfg.fovLerpSpeed * dt);
+    this.camera.updateProjectionMatrix();
+
+    // --- Inclinación de cámara (slide y dash lateral) ---
+    let rollTarget = 0;
+    if (this.sliding) rollTarget = mv.slide.cameraTilt;
+    else if (this.dashT > 0) rollTarget = -this.dashStrafe * mv.dash.cameraTilt;
+    this.roll += (rollTarget - this.roll) * Math.min(1, 10 * dt);
+
+    // --- Balanceo de cabeza (head bob) ---
+    const walking = this.onGround && moving && !this.sliding && this.dashT <= 0;
+    this.bobAmount += ((walking ? (this.crouching ? 0.5 : 1) : 0) - this.bobAmount) * Math.min(1, 10 * dt);
+    if (walking) this.bobTime += dt * horizSpeed * 1.4;
+    this.bob.y = Math.sin(this.bobTime * 2) * cfg.headBobAmount * this.bobAmount;
+    this.bob.x = Math.cos(this.bobTime) * cfg.headBobAmount * 0.7 * this.bobAmount;
+
+    // --- Recuperación del retroceso de cámara ---
+    this.recoilPitch -= this.recoilPitch * Math.min(1, CONFIG.weapon.cameraKickRecovery * dt);
+
+    this.updateCamera();
+  }
+
+  startSlide(speed) {
+    const mv = CONFIG.movement.slide;
+    this.sliding = true;
+    this.slideT = mv.duration;
+    const ux = this.velocity.x / speed, uz = this.velocity.z / speed;
+    this.velocity.x += ux * mv.boost;
+    this.velocity.z += uz * mv.boost;
+    this.crouching = true;
+    this.punchFov(mv.fovPunch);
+    this.onSlide?.();
+  }
+
+  endSlide() {
+    this.sliding = false;
+    this.slideCooldown = CONFIG.movement.slide.cooldown;
+  }
+
+  tryDash(dx, dz, strafe) {
+    const mv = CONFIG.movement.dash;
+    if (this.dashCooldown > 0 || this.dashT > 0) {
+      this.onDashDenied?.();
+      return;
+    }
+    const l = Math.hypot(dx, dz) || 1;
+    this.dashDir.set(dx / l, dz / l);
+    this.dashSpeed = mv.distance / mv.duration;
+    this.dashT = mv.duration;
+    this.dashStrafe = strafe;
+    this.dashCooldown = mv.cooldown;
+    this.invulnerable = Math.max(this.invulnerable, mv.invulnerability);
+    if (this.sliding) this.endSlide();
+    this.punchFov(mv.fovPunch);
+    this.onDash?.(this.dashDir.x, this.dashDir.y);
+  }
+
+  /** Coloca la cámara en los ojos del jugador con la rotación actual. */
+  updateCamera() {
+    this.camera.position.set(
+      this.position.x,
+      this.position.y + this.eyeHeight + (this.bob?.y ?? 0),
+      this.position.z
+    );
+    this.camera.rotation.set(this.pitch + this.recoilPitch, this.yaw, this.roll ?? 0);
+  }
+}

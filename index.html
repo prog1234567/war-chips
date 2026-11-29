@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>War Chips</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <!-- Aquí se inserta el canvas de Three.js -->
+    <div id="app"></div>
+
+    <!-- ===== HUD ===== -->
+    <div id="hud">
+      <div id="vignette"></div>
+      <div id="damage-flash"></div>
+      <div id="damage-numbers"></div>
+
+      <!-- Mira + hit marker -->
+      <div id="crosshair">
+        <span class="ch t"></span><span class="ch b"></span>
+        <span class="ch l"></span><span class="ch r"></span>
+        <span class="ch dot"></span>
+        <div id="hitmarker">
+          <span class="hm t"></span><span class="hm b"></span>
+          <span class="hm l"></span><span class="hm r"></span>
+        </div>
+      </div>
+
+      <!-- Oleada (arriba centro) -->
+      <div id="wave-info" class="panel">
+        <div class="label">OLEADA <span id="wave-value">0</span></div>
+        <div id="wave-status"></div>
+      </div>
+
+      <!-- Fichas (arriba derecha) -->
+      <div id="coins" class="panel">
+        <span class="chip-icon"></span>
+        <div>
+          <div class="tag">FICHAS</div>
+          <span id="coins-value">0</span>
+        </div>
+      </div>
+
+      <!-- Vida (abajo izquierda) -->
+      <div id="health" class="panel">
+        <div class="row">
+          <span class="tag">SALUD</span>
+          <span id="health-text">100</span>
+        </div>
+        <div class="bar"><div id="health-fill"></div></div>
+      </div>
+
+      <!-- Mira telescópica (rifle de precisión con clic derecho) -->
+      <div id="scope" class="hidden"></div>
+      <div id="shield-flash"></div>
+
+      <!-- Líneas de velocidad (dash / slide) -->
+      <div id="speedlines"></div>
+
+      <!-- Dash (carga circular) y postura -->
+      <div id="dash" class="ready">
+        <span class="dash-icon">»</span>
+        <span id="dash-key" class="dash-key">Q</span>
+      </div>
+      <div id="stance" class="hidden">▼ AGACHADO</div>
+
+      <!-- Potenciadores activos (encima de la vida) -->
+      <div id="buffs"></div>
+
+      <!-- Armas y munición (abajo derecha) -->
+      <div id="weapons" class="panel">
+        <div id="weapon-list"></div>
+        <div class="ammo">
+          <span id="ammo-mag">30</span><span id="ammo-reserve">/ ∞</span>
+        </div>
+        <div class="reload"><div id="reload-bar"></div></div>
+        <div class="reload-label">RECARGANDO</div>
+      </div>
+
+      <!-- Combo (derecha) + flash de nivel + mensajes de racha -->
+      <div id="combo-flash"></div>
+      <div id="combo">
+        <div id="combo-inner">
+          <div id="combo-mult">x1</div>
+          <div class="combo-row"><span id="combo-count">0</span> <span class="tag">COMBO</span></div>
+          <div class="combo-timer"><div id="combo-bar"></div></div>
+        </div>
+      </div>
+      <div id="streaks"></div>
+
+      <!-- Aviso de interacción y mensajes -->
+      <div id="prompt" class="hidden"></div>
+      <div id="toasts"></div>
+
+      <!-- Banner de oleada -->
+      <div id="wave-banner">
+        <div id="banner-title"></div>
+        <div id="banner-sub"></div>
+      </div>
+    </div>
+
+    <!-- ===== Pantalla de inicio / pausa ===== -->
+    <div id="start-screen" class="overlay">
+      <div class="stamp">CLASIFICADO</div>
+      <h1 id="start-title" class="title">WAR CHIPS</h1>
+      <p class="tagline">Sobrevive. Recoge fichas. Apuesta.</p>
+      <p id="start-prompt" class="blink">CLIC PARA JUGAR</p>
+      <div class="controls">
+        <div><b>WASD</b> moverse</div>
+        <div><b>RATÓN</b> apuntar</div>
+        <div><b>CLIC</b> disparar</div>
+        <div><b>ESPACIO</b> saltar</div>
+        <div><b>SHIFT</b> esprintar</div>
+        <div><b id="ctl-crouch">C</b> agacharse (<span id="ctl-crouch-mode">mantener</span>)</div>
+        <div><b>CORRER + AGACHARSE</b> deslizarse</div>
+        <div><b id="ctl-dash">Q</b> dash</div>
+        <div><b>ESC</b> pausa</div>
+        <div><b>1-3 / RUEDA</b> cambiar arma</div>
+        <div><b>R</b> recargar</div>
+        <div><b>E</b> tragaperras</div>
+        <div><b>M</b> silenciar</div>
+        <div><b>+ / -</b> volumen</div>
+      </div>
+    </div>
+
+    <!-- ===== Game over ===== -->
+    <div id="gameover-screen" class="overlay hidden">
+      <h1 class="title danger">K.I.A.</h1>
+      <p class="tagline">Caído en combate</p>
+      <div class="stats">
+        <div><span>OLEADA</span><b id="go-wave">0</b></div>
+        <div><span>BAJAS</span><b id="go-kills">0</b></div>
+        <div><span>FICHAS</span><b id="go-coins">0</b></div>
+        <div><span>MEJOR COMBO</span><b id="go-combo">0</b></div>
+      </div>
+      <button id="restart-btn">REDESPLEGAR</button>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
