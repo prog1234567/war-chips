@@ -65,6 +65,7 @@ export class AutoTest {
   //  Control
   // =============================================================
   start(opts = {}) {
+    if (!CONFIG.debug.enabled) return;
     if (this.active) this.stop('reiniciado');
     this.o = { ...DEFAULTS, ...opts };
     this.o.speed = this.o.bot === false ? 1 : Math.max(1, Math.min(4, Math.round(this.o.speed)));

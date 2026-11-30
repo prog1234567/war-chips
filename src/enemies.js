@@ -3,20 +3,23 @@
 //  (quemadura, aturdimiento), auras de comandante, láser de
 //  francotirador, cadáveres y oleadas.
 //  La IA de cada tipo está en enemyAI.js; el balance en
-//  src/config/enemies.js.
+//  src/config/enemies.js; la navegación (flow field + A*) en nav.js;
+//  el modo debug en aiDebug.js.
 // =============================================================
 
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { Soldier } from './soldier.js';
 import { Drone } from './drone.js';
-import { AI, steer } from './enemyAI.js';
+import { AI, steer, perceive, search, usesSearch, aiv } from './enemyAI.js';
 
 const _origin = new THREE.Vector3();
 const _target = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _eye = new THREE.Vector3();
 const _laserEnd = new THREE.Vector3();
+const _aim = new THREE.Vector3();
+const _sup = new THREE.Vector3();
 
 /** Diferencia angular en [-PI, PI]. */
 function angleDiff(a, b) {
@@ -39,6 +42,7 @@ class Enemy {
     const damageMul = modifiers?.damageMul ?? 1;
     this.type = typeKey;
     this.cfg = t;
+    this.wave = wave;
     this.flying = t.model === 'drone';
     this.maxHealth = Math.round(t.health * (1 + k * w.healthScalePerWave) * healthMul);
     this.health = this.maxHealth;
@@ -65,6 +69,7 @@ class Enemy {
     this.lastZ = 0;
     this.mx = 0; this.mz = 0; this.speedMul = 1;
     this.faceX = null; this.faceZ = null;
+    this.dist = Infinity;
 
     // IA general
     const ai = CONFIG.enemies.ai;
@@ -76,9 +81,36 @@ class Enemy {
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     this.strafeTimer = 1 + Math.random() * 2;
     this.avoidSign = Math.random() < 0.5 ? -1 : 1;
+    // Rol inicial; EnemyManager lo reasigna cada ~2 s ('rush' | 'flank' | 'hold').
+    // rolePref es la preferencia estable (cuando no carga): evita el parpadeo de roles.
     this.role = Math.random() < (t.ranged ? ai.flankChance : 0.5) ? 'flank' : 'hold';
+    this.rolePref = this.role;
+    this.roleSince = -Infinity;
     this.flankSide = Math.random() < 0.5 ? -1 : 1;
     this.cover = null; this.coverT = 0; this.coverCd = 2 + Math.random() * 3;
+
+    // Percepción y memoria
+    this.lastSeen = null;        // { x, z, t }: se crea en perceive()
+    this.mode = 'hunt';          // 'hunt' (va a lastSeen) | 'search' (rastrea alrededor)
+    this.huntT = 0; this.searchLeft = 0; this.searchPt = null; this.searchPtT = 0;
+    this.knownX = 0; this.knownZ = 0;
+    this.visT = 0;               // s de visión continua (decae al perderte)
+    this.reactNeeded = 0.5;      // s de visión necesarios antes de disparar
+
+    // Puntería y combate táctico
+    this.leadScale = Math.min(1, aiv('leadStart') + k * aiv('leadPerWave'));
+    this.windupT = 0;            // aviso previo a la ráfaga
+    this.sidestepT = 0; this.sidestepDir = 1;
+    this.exposedT = 0;
+    this.peekAfter = aiv('peekExposeMin') + Math.random() * (aiv('peekExposeMax') - aiv('peekExposeMin'));
+    this.peekCd = Math.random() * 2;
+
+    // Navegación
+    this.path = null;
+    this.pathT = Math.random() * 0.5;
+    this.pathGoal = null;
+    this.navPt = null;
+    this.navT = Math.random() * 0.2;
 
     // IA específica
     this.aimT = 0; this.sniperCd = 1 + Math.random();
@@ -109,12 +141,23 @@ export class EnemyManager {
     this.scene = scene;
     this.list = [];
     this.corpses = [];
+    // Navegación: asignar con `enemies.nav = new NavGrid(world)` tras cargar/generar cada mapa
+    this.nav = null;
+    this._player = null;
+    this._world = null;
+    this.roleT = 0;
+    this.rolesDirty = false;      // true cuando muere un 'rush': repone la carga sin esperar
+    this.time = 0;                // reloj de la IA (s)
+    this.intel = null;            // última posición del jugador vista por alguien { x, z, t, sx, sz }
+    this.pathBudget = 0;          // A* restantes en este frame
+    this.activeBursts = 0;        // ráfagas (o avisos) en curso: tope maxAttackers
     // Callbacks que conecta main.js
     this.onKill = null;           // (enemy, rewarded) => void
     this.onPlayerContact = null;  // (enemy, dirX, dirZ) => void
     this.onSpawn = null;          // (enemy) => void
     this.onLand = null;           // (enemy) => void
     this.onShoot = null;          // (origin, dir, speed, damage, style) => void
+    this.onTelegraph = null;      // (enemy, kind: 'burst' | 'suppress') => void  (aviso antes de una ráfaga)
     this.onThrowGrenade = null;   // (enemy, targetX, targetZ, cfg) => void
     this.onDetonate = null;       // (enemy) => void   (kamikaze)
     this.onFuse = null;           // (enemy) => void   (kamikaze empieza la cuenta atrás)
@@ -127,6 +170,7 @@ export class EnemyManager {
     this.lodDistance = 26;        // más lejos: se ocultan las piezas pequeñas
     this.shadowDistance = 30;     // más lejos: no proyectan sombra
     this.sightMul = 1;            // la niebla y la tormenta reducen la visión
+    this.hearMul = 1;             // la tormenta puede tapar el ruido (< 1)
     this._bodies = [];
     this.buildLasers();
   }
@@ -152,6 +196,26 @@ export class EnemyManager {
   setQuality(preset) {
     this.lodDistance = preset.enemyLodDistance ?? 26;
     this.shadowDistance = preset.enemyShadowDistance ?? 30;
+  }
+
+  /**
+   * Ruido del jugador (disparo, explosión...): alerta a los enemigos que no te ven
+   * dentro del radio. La posición que reciben tiene un error que crece con la distancia.
+   * Llamar desde main.js al disparar: enemies.hearNoise(p.x, p.z, 35)
+   */
+  hearNoise(x, z, radius = aiv('hearRadius')) {
+    const r = radius * this.hearMul;
+    for (const e of this.list) {
+      if (e.state !== 'active' || e.hasLOS) continue;
+      const d = Math.hypot(e.position.x - x, e.position.z - z);
+      if (d > r) continue;
+      const err = 1 + 4 * (d / r);
+      const ls = e.lastSeen ?? (e.lastSeen = { x, z, t: -1e9 });
+      ls.x = x + (Math.random() * 2 - 1) * err;
+      ls.z = z + (Math.random() * 2 - 1) * err;
+      ls.t = this.time;
+      e.mode = 'hunt'; e.huntT = 0;
+    }
   }
 
   // ---------- Láseres de francotirador ----------
@@ -243,6 +307,7 @@ export class EnemyManager {
   }
 
   releaseSoldier(soldier) {
+    soldier.setTelegraph?.(false);
     this.scene.remove(soldier.root);
     let list = this.pool.get(soldier.type);
     if (!list) this.pool.set(soldier.type, (list = []));
@@ -338,6 +403,8 @@ export class EnemyManager {
     } else if (kind === 'stun') {
       enemy.stunT = Math.max(enemy.stunT, p.duration);
       enemy.burstLeft = 0;
+      enemy.windupT = 0;
+      enemy.soldier.setTelegraph?.(false);
       enemy.aimT = 0;
     }
   }
@@ -350,7 +417,10 @@ export class EnemyManager {
     enemy.alive = false;
     const i = this.list.indexOf(enemy);
     if (i >= 0) this.list.splice(i, 1);
+    if (enemy.role === 'rush') this.rolesDirty = true; // repone la carga sin esperar a la histéresis
     this.releaseLaser(enemy);
+    enemy.windupT = 0;
+    enemy.soldier.setTelegraph?.(false);
     if (enemy.healTarget) enemy.healTarget = null;
     enemy.soldier.die();
     enemy.vel.set(dirX * 3, 0, dirZ * 3); // sale despedido en la dirección del disparo
@@ -405,17 +475,57 @@ export class EnemyManager {
     }
   }
 
+  /**
+   * Reparte roles entre los tiradores de IA 'assault' cada ~2 s:
+   * los más cercanos (rushSlots) cargan ('rush'); el resto usa su preferencia
+   * estable ('flank' o 'hold'). Histéresis: un rol no cambia hasta pasados
+   * roleMinTime s, salvo que muera un 'rush' (entonces se repone la carga ya).
+   */
+  updateRoles(dt) {
+    this.roleT -= dt;
+    if (this.roleT > 0 && !this.rolesDirty) return;
+    this.roleT = 2;
+    const force = this.rolesDirty;
+    this.rolesDirty = false;
+    const slots = aiv('rushSlots');
+    const minT = aiv('roleMinTime');
+    const shooters = this.list
+      .filter((e) => e.state === 'active' && e.cfg.ai === 'assault' && e.cfg.ranged)
+      .sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity));
+    shooters.forEach((e, i) => {
+      const want = i < slots ? 'rush' : e.rolePref;
+      if (want === e.role) return;
+      const held = this.time - e.roleSince;
+      if (held < minT && !(force && want === 'rush')) return;
+      e.role = want;
+      e.roleSince = this.time;
+    });
+  }
+
   update(dt, player, world) {
     const p = player.position;
     const list = this.list;
+    this._player = player;
+    this._world = world;
+    this.time += dt;
+    this.pathBudget = aiv('pathsPerFrame');
     // Apuntan a la altura actual del jugador: agachado tras los sacos estás a cubierto
     _target.set(p.x, p.y + player.eyeHeight * 0.9, p.z);
     const sight = CONFIG.enemies.ai.sightRange * this.sightMul;
 
     this.updateStatus(dt);
     this.updateAuras();
+    this.updateRoles(dt);
 
-    const ctx = { m: this, player, world, dt, px: p.x, pz: p.z, dist: 0, nx: 0, nz: 0 };
+    // Ráfagas (o avisos) ya en curso: para el tope de atacantes simultáneos
+    let bursts = 0;
+    for (const e of list) if (e.burstLeft > 0 || e.windupT > 0) bursts++;
+    this.activeBursts = bursts;
+
+    // Flow field: raíz = última posición del jugador vista por alguien del grupo
+    if (this.nav && this.intel) this.nav.setGoal(this.intel.x, this.intel.z, this.time);
+
+    const ctx = { m: this, player, world, nav: this.nav, dt, px: p.x, pz: p.z, dist: 0, nx: 0, nz: 0 };
 
     // --- IA y movimiento deseado ---
     for (const e of list) {
@@ -436,10 +546,13 @@ export class EnemyManager {
         continue;
       }
 
+      // Posición REAL del jugador (la IA la recibe sustituida por la creída tras perceive)
       const dx = p.x - e.position.x;
       const dz = p.z - e.position.z;
       const dist = Math.hypot(dx, dz) || 0.001;
+      ctx.px = p.x; ctx.pz = p.z;
       ctx.dist = dist; ctx.nx = dx / dist; ctx.nz = dz / dist;
+      e.dist = dist; // distancia real: updateRoles, anti-atasco y revelado del infiltrado
 
       // Línea de visión (no cada frame, por rendimiento): obstáculos y visibilidad
       e.losTimer -= dt;
@@ -449,18 +562,24 @@ export class EnemyManager {
         e.hasLOS = dist <= sight && !world.segmentBlocked(_eye, _target);
       }
 
+      // Qué sabe del jugador: reescribe ctx.px/pz/dist/nx/nz con la posición creída
+      perceive(e, ctx, this.time);
+      if (e.sidestepT > 0) e.sidestepT -= dt;
+
       e.faceX = null; e.faceZ = null;
       if (e.stunT > 0) {
         e.mx = 0; e.mz = 0; e.speedMul = 0;
         e.burstLeft = 0;
         if (e.cfg.ai === 'sniper') this.setLaser(e, 0);
+      } else if (e.mode === 'search' && !e.hasLOS && usesSearch(e)) {
+        search(e, ctx);
       } else {
         (AI[e.cfg.ai] ?? AI.assault)(e, ctx);
       }
       if (!e.alive) continue; // un kamikaze puede haber detonado
 
-      // Girar hacia el jugador (o hacia su objetivo); el escudero gira despacio
-      const fx = (e.faceX ?? p.x) - e.position.x, fz = (e.faceZ ?? p.z) - e.position.z;
+      // Girar hacia donde cree que está el jugador (o hacia su objetivo); el escudero gira despacio
+      const fx = (e.faceX ?? ctx.px) - e.position.x, fz = (e.faceZ ?? ctx.pz) - e.position.z;
       const turn = e.stunT > 0 ? 0 : (e.cfg.turnRate ?? 8);
       e.yaw += angleDiff(e.yaw, Math.atan2(fx, fz)) * Math.min(1, turn * dt);
       e.root.rotation.y = e.yaw;
@@ -477,7 +596,6 @@ export class EnemyManager {
         const targetY = h.height + Math.sin(performance.now() * 0.002 + e.orbitA) * h.bob;
         e.position.y += (targetY - e.position.y) * Math.min(1, 3 * dt);
       }
-      e.dist = dist;
     }
 
     // --- Separación entre enemigos (los drones solo entre sí) ---
@@ -525,6 +643,8 @@ export class EnemyManager {
       e.stuckT = (wantsToMove && e.moveSpeed < 0.25 && !e.flying) ? (e.stuckT ?? 0) + dt : 0;
       if (e.stuckT > 10) {
         e.stuckT = 0;
+        e.path = null;
+        e.navPt = null;
         const s = this.randomEdgePosition(world, player, e.type === 'boss');
         e.position.set(s.x, CONFIG.enemies.spawnDropHeight, s.z);
         e.vel.set(s.inX * 2.5, 1.5, s.inZ * 2.5);
@@ -581,11 +701,56 @@ export class EnemyManager {
     for (const c of this.corpses) c.soldier.setLod(true, false); // los cadáveres no proyectan sombra
   }
 
-  /** Disparo a distancia: disparos sueltos o ráfagas. */
-  updateShooting(e, dt, dist) {
+  /**
+   * ¿Hay un aliado en la línea de tiro de `e` hacia (tx, tz)? Si es así, fija el
+   * paso lateral (e.sidestepDir) hacia el lado contrario al aliado.
+   */
+  allyInLine(e, tx, tz) {
+    const ex = e.position.x, ez = e.position.z;
+    const dx = tx - ex, dz = tz - ez;
+    const len2 = dx * dx + dz * dz;
+    if (len2 < 1) return false;
+    for (const o of this.list) {
+      if (o === e || o.state !== 'active' || o.flying !== e.flying) continue;
+      const ox = o.position.x - ex, oz = o.position.z - ez;
+      const t = (ox * dx + oz * dz) / len2;
+      if (t <= 0.05 || t >= 0.95) continue;
+      const cx = ox - dx * t, cz = oz - dz * t; // vector perpendicular de la línea al aliado
+      const rr = o.radius + 0.25;
+      if (cx * cx + cz * cz < rr * rr) {
+        // Perpendicular usada al hacer strafe: (-nz, nx); se mueve al lado contrario del aliado
+        const side = cx * -dz + cz * dx;
+        e.sidestepDir = side > 0 ? -1 : 1;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Disparo a distancia en ráfagas, con:
+   *  · tiempo de reacción tras verte (e.reactNeeded) y precisión que mejora con la visión continua,
+   *  · aviso previo a la ráfaga (windup + onTelegraph),
+   *  · tope de ráfagas simultáneas (maxAttackers),
+   *  · paso lateral si un aliado tapa el tiro,
+   *  · fuego de supresión hacia tu última posición conocida (allowSuppress).
+   * `dist` es la distancia a la posición creída del jugador.
+   */
+  updateShooting(e, dt, dist, allowSuppress = true) {
     const r = e.cfg.ranged;
     if (!r) return;
     e.fireTimer -= dt;
+
+    // Aviso en curso: al terminar empieza la ráfaga
+    if (e.windupT > 0) {
+      e.windupT -= dt;
+      if (e.windupT <= 0) {
+        e.soldier.setTelegraph?.(false);
+        e.burstLeft = r.burst;
+        e.burstTimer = 0;
+      }
+      return;
+    }
 
     // Ráfaga en curso
     if (e.burstLeft > 0) {
@@ -597,22 +762,80 @@ export class EnemyManager {
       }
       return;
     }
+    if (e.fireTimer > 0) return;
 
-    const facing = Math.abs(angleDiff(e.yaw, Math.atan2(_target.x - e.position.x, _target.z - e.position.z))) < 0.3;
-    if (e.fireTimer <= 0 && e.hasLOS && dist <= r.range && facing) {
+    const ai = CONFIG.enemies.ai;
+    let suppress = false;
+    if (e.hasLOS) {
+      if (e.visT < e.reactNeeded || dist > r.range) return; // aún reacciona
+      const facing = Math.abs(angleDiff(e.yaw, Math.atan2(_target.x - e.position.x, _target.z - e.position.z))) < 0.3;
+      if (!facing) return;
+      if (this.allyInLine(e, _target.x, _target.z)) {
+        e.sidestepT = 0.8;
+        e.fireTimer = 0.25;
+        return;
+      }
+    } else {
+      // Sin visión: fuego de supresión hacia donde te vio por última vez (si aún es reciente)
+      const ls = e.lastSeen;
+      if (!allowSuppress || !aiv('suppress') || !ls || this.time - ls.t > aiv('suppressTime') || dist > r.range) return;
+      if (Math.abs(angleDiff(e.yaw, Math.atan2(ls.x - e.position.x, ls.z - e.position.z))) > 0.3) return;
+      _eye.set(e.position.x, e.position.y + e.height * 0.8, e.position.z);
+      _sup.set(ls.x, 1.1, ls.z);
+      if (this._world.segmentBlocked(_eye, _sup)) return; // dispararía contra un muro
+      suppress = true;
+    }
+
+    // Tope de atacantes simultáneos: el resto presiona sin disparar
+    if (this.activeBursts >= aiv('maxAttackers')) {
+      e.fireTimer = 0.3 + Math.random() * 0.4;
+      return;
+    }
+    this.activeBursts++;
+    e.fireTimer = r.fireInterval * (0.8 + Math.random() * 0.4) * (suppress ? 1.5 : 1);
+    const tel = r.telegraph ?? aiv('telegraphTime');
+    if (tel > 0) {
+      e.windupT = tel;
+      e.soldier.setTelegraph?.(true); // opcional: brillo/parpadeo del arma en el modelo
+      this.onTelegraph?.(e, suppress ? 'suppress' : 'burst'); // opcional: sonido de aviso
+    } else {
       e.burstLeft = r.burst;
       e.burstTimer = 0;
-      e.fireTimer = r.fireInterval * (0.8 + Math.random() * 0.4);
     }
   }
 
+  /**
+   * Dispara con puntería predictiva: apunta a donde estará el jugador cuando
+   * llegue la bala. La predicción (r.lead, 0..1, por defecto 0.7) se escala por la
+   * oleada (e.leadScale) y el spread baja con los segundos de visión continua.
+   * Sin visión dispara hacia su última posición conocida, con peor puntería.
+   */
   shoot(e, r) {
+    const ai = CONFIG.enemies.ai;
     e.soldier.muzzle.getWorldPosition(_origin);
-    _dir.subVectors(_target, _origin).normalize();
+    let spreadMul;
+    if (!e.hasLOS && e.lastSeen) {
+      // A ciegas: supresión sobre la última posición conocida
+      _aim.set(e.lastSeen.x, _target.y, e.lastSeen.z);
+      spreadMul = aiv('suppressSpreadMul');
+    } else {
+      const flight = Math.min(0.6, _origin.distanceTo(_target) / r.bulletSpeed) * (r.lead ?? 0.7) * e.leadScale;
+      const v = this._player?.velocity;
+      _aim.set(
+        _target.x + (v ? v.x * flight : 0),
+        _target.y,
+        _target.z + (v ? v.z * flight : 0),
+      );
+      // El francotirador ya apunta con láser: sin penalización de precisión
+      const k = e.cfg.sniper ? 1 : Math.min(1, e.visT / aiv('focusTime'));
+      spreadMul = aiv('spreadStartMul') + (1 - aiv('spreadStartMul')) * k;
+    }
+    _dir.subVectors(_aim, _origin).normalize();
     // Precisión limitada
-    _dir.x += (Math.random() - 0.5) * 2 * r.spread;
-    _dir.y += (Math.random() - 0.5) * 2 * r.spread * 0.6;
-    _dir.z += (Math.random() - 0.5) * 2 * r.spread;
+    const spread = r.spread * spreadMul;
+    _dir.x += (Math.random() - 0.5) * 2 * spread;
+    _dir.y += (Math.random() - 0.5) * 2 * spread * 0.6;
+    _dir.z += (Math.random() - 0.5) * 2 * spread;
     _dir.normalize();
     e.soldier.fire();
     if (e.cfg.cloak) e.revealT = e.cfg.cloak.revealTime;
@@ -625,6 +848,7 @@ export class EnemyManager {
     for (const c of this.corpses) this.releaseSoldier(c.soldier);
     this.list.length = 0;
     this.corpses.length = 0;
+    this.intel = null;
   }
 }
 
