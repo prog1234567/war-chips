@@ -325,6 +325,13 @@ export const sfx = {
     noise(0.22, { vol: 0.5, freq: 500, freqTo: 150 });
     osc(170, 0.22, { type: 'sawtooth', vol: 0.15, slideTo: 70 });
   },
+  /** El escudo se rompe: cristal que estalla + caída grave. */
+  shieldBreak() {
+    if (!ctx) return;
+    noise(0.5, { vol: 0.45, filter: 'highpass', freq: 5000, freqTo: 1200 });
+    [2400, 1800, 1350, 900].forEach((f, i) => osc(f, 0.12, { type: 'triangle', vol: 0.09, delay: i * 0.04, slideTo: f * 0.6 }));
+    osc(220, 0.35, { type: 'sine', vol: 0.25, slideTo: 60 });
+  },
   shieldHit() {
     osc(1300, 0.15, { type: 'sine', vol: 0.2, slideTo: 600 });
     noise(0.08, { vol: 0.15, filter: 'highpass', freq: 3000 });

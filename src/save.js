@@ -89,6 +89,17 @@ function sanitizeRecords(rec) {
   return out;
 }
 
+/** Mejor oleada superada en cada mapa: { mapId: oleada }. */
+function sanitizeMapRecords(rec) {
+  const out = {};
+  if (!rec || typeof rec !== 'object') return out;
+  for (const [id, wave] of Object.entries(rec)) {
+    const n = Math.floor(num(wave, 0, 0, 1e6));
+    if (n > 0) out[id] = n;
+  }
+  return out;
+}
+
 /** Estructura por defecto de una partida guardada en la versión actual. */
 export function defaultProgression() {
   return {
@@ -126,6 +137,7 @@ export function defaultSave() {
     version: SAVE_VERSION,
     settings: { ...CONFIG.settings.defaults },
     records: {},
+    mapRecords: {},
     progression: defaultProgression(),
   };
 }
@@ -209,6 +221,7 @@ export function migrateSave(raw) {
     version: SAVE_VERSION,
     settings: sanitizeSettings(data.settings),
     records: sanitizeRecords(data.records),
+    mapRecords: sanitizeMapRecords(data.mapRecords),
     progression: {
       // Tope finito: levelFromTotalXp(Infinity) sería un bucle infinito al cargar
       totalXp: Math.floor(num(p.totalXp, 0, 0, 1e9)),
@@ -350,5 +363,18 @@ export class Records {
     this.data[modeId] = rec;
     this.store.save();
     return { record: rec, newBest: improved.includes('bestScore'), improved };
+  }
+
+  /** Mejor oleada superada en un mapa (0 si nunca se ha jugado). */
+  getMapBest(mapId) {
+    return this.store.data.mapRecords?.[mapId] ?? 0;
+  }
+
+  /** Registra una oleada superada en un mapa. Devuelve true si es récord. */
+  submitMapWave(mapId, wave) {
+    if (!mapId || !(wave > this.getMapBest(mapId))) return false;
+    (this.store.data.mapRecords ??= {})[mapId] = wave;
+    this.store.save();
+    return true;
   }
 }

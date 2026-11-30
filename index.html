@@ -133,6 +133,12 @@
 
       <!-- Vida (abajo izquierda) -->
       <div id="health" class="panel">
+        <!-- Escudo por puntos (solo visible mientras hay escudo) -->
+        <div id="shield-hud" class="hidden">
+          <span class="tag">🛡️ ESCUDO</span>
+          <div class="bar"><div id="shield-fill"></div></div>
+          <span id="shield-text">0</span>
+        </div>
         <div class="row">
           <span class="tag">SALUD</span>
           <span id="health-text">100</span>
@@ -142,6 +148,7 @@
 
       <!-- Mira telescópica (rifle de precisión con clic derecho) -->
       <div id="scope" class="hidden"></div>
+      <div id="shield-aura"></div>
       <div id="shield-flash"></div>
 
       <!-- Líneas de velocidad (dash / slide) -->
@@ -310,10 +317,24 @@
         <div class="screen-kicker">RECONOCIMIENTO DE SECTOR</div>
         <h2 class="screen-title">SELECCIÓN DE MAPA</h2>
       </div>
-      <div id="maps-grid" class="maps-grid"></div>
-      <div class="screen-actions">
-        <button id="btn-maps-back" class="m-btn primary">VOLVER</button>
+      <div class="maps-toolbar panel-box">
+        <div id="maps-filter-seg" class="opt-seg" role="group" aria-label="Filtro de mapas">
+          <button type="button" data-filter="all">TODOS</button>
+          <button type="button" data-filter="available">DISPONIBLES</button>
+        </div>
+        <label class="maps-theme-wrap">
+          <span class="mmp-label">ZONA</span>
+          <select id="maps-theme"></select>
+        </label>
+        <span id="maps-count" class="maps-count"></span>
       </div>
+      <div id="maps-scroll" class="maps-scroll">
+        <div id="maps-grid" class="maps-grid" role="listbox" aria-label="Mapas"></div>
+      </div>
+      <div class="screen-actions">
+        <button id="btn-maps-back" class="m-btn ghost">VOLVER</button>
+      </div>
+      <div class="maps-hint">← ↑ → ↓ NAVEGAR · ENTER SELECCIONAR / JUGAR · ESC VOLVER</div>
     </div>
 
     <!-- ===== Opciones ===== -->

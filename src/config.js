@@ -201,10 +201,21 @@ export const CONFIG = {
     doubleDamage: { name: 'DAÑO x2', icon: '🔥', duration: 12 },
     speed: { name: 'VELOCIDAD', icon: '⚡', duration: 15, multiplier: 1.4 },
     invuln: { name: 'INVULNERABLE', icon: '✨', duration: 5 },
-    shield: { name: 'ESCUDO', icon: '🛡️', duration: 20, amount: 60 }, // absorbe 60 de daño
     regenBoost: { name: 'ESTIMULANTE', icon: '💉', duration: 15, regen: 6 }, // +6 de cura por segundo
   },
   randomBuffs: ['doubleDamage', 'speed', 'invuln'], // los que salen en "POTENCIADOR"
+
+  // --- Escudo del jugador (por puntos, sin tiempo: dura hasta romperse) ---
+  // Cada fuente de escudo indica `amount` (puntos exactos), `size` (small/medium/large)
+  // o nada: entonces se usa la rareza del premio (byRarity) o defaultAmount.
+  shield: {
+    defaultAmount: 50,        // puntos si la fuente no indica tamaño ni rareza
+    maxAmount: 150,           // tope de puntos acumulados
+    stacking: 'add',          // 'add': suma al escudo actual (hasta maxAmount) · 'refill': rellena hasta el nuevo valor sin sumar
+    sizes: { small: 30, medium: 50, large: 80 },
+    // Tamaño según la rareza del premio (tragaperras: common/uncommon/rare/legendary; cofres: common/rare/epic/legendary)
+    byRarity: { common: 'small', uncommon: 'medium', rare: 'medium', epic: 'large', legendary: 'large' },
+  },
 
   // --- Mejoras roguelike, reliquias y maldiciones (config/perks.js) ---
   perks: PERKS,
@@ -340,7 +351,7 @@ export const CONFIG = {
     prizes: {
       ammo:    { label: 'MUNICIÓN',       short: 'MUN.',   icon: '📦', color: '#4fb4ff', weight: 28, payout: 1.8 },
       heal:    { label: 'CURA TÁCTICA',   short: 'CURA',   icon: '❤️', color: '#7dff6a', weight: 25, payout: 2.0, amount: 60 },
-      shield:  { label: 'ESCUDO',         short: 'ESC.',   icon: '🛡️', color: '#5ac8ff', weight: 20, payout: 2.5, amount: 60 },
+      shield:  { label: 'ESCUDO',         short: 'ESC.',   icon: '🛡️', color: '#5ac8ff', weight: 20, payout: 2.5, size: 'medium' },
       buff:    { label: 'POTENCIADOR',    short: 'POT.',   icon: '⚡', color: '#c46bff', weight: 16, payout: 3.0 },
       upgrade: { label: 'MEJORA DE ARMA', short: 'MEJ.',   icon: '🔧', color: '#ff9a2a', weight: 11, payout: 4.0 },
       perk:    { label: 'MEJORA ROGUELIKE', short: 'PERK', icon: '🧬', color: '#ff6bd6', weight: 9, payout: 3.0 },
@@ -557,7 +568,7 @@ export const CONFIG = {
       rare: [
         { type: 'chips',   weight: 26, min: 18, max: 30, label: 'LOTE DE FICHAS',    icon: '🪙' },
         { type: 'heal',    weight: 18, amount: 65,       label: 'BOTIQUÍN TÁCTICO',  icon: '🩹' },
-        { type: 'buff',    weight: 20, buff: 'shield',   label: 'PLACA BALÍSTICA',   icon: '🛡️' },
+        { type: 'shield',  weight: 20,                   label: 'PLACA BALÍSTICA',   icon: '🛡️' },
         { type: 'upgrade', weight: 20, count: 1,         label: 'MEJORA DE ARMA',    icon: '🔧' },
         { type: 'weapon',  weight: 16,                   label: 'ARMA DE CAMPAÑA',   icon: '🔫' },
       ],
@@ -565,9 +576,9 @@ export const CONFIG = {
         { type: 'chips',   weight: 22, min: 36, max: 56, label: 'ALijo DE FICHAS',   icon: '💰' },
         { type: 'weapon',  weight: 24, upgrade: true, minRarity: 'rare', label: 'ARMA MEJORADA', icon: '🔫' },
         { type: 'perkPick', weight: 14,                  label: 'PROTOCOLO DE MEJORA', icon: '🧬' },
-        { type: 'upgrade', weight: 24, count: 1, shield: 40, label: 'KIT DE ARMERÍA', icon: '🔧' },
+        { type: 'upgrade', weight: 24, count: 1, shield: 'small', label: 'KIT DE ARMERÍA', icon: '🔧' },
         { type: 'buff',    weight: 18, buff: 'doubleDamage', label: 'MUNICIÓN CALIBRADA', icon: '🔥' },
-        { type: 'heal',    weight: 12, full: true, shield: 40, label: 'TRAJE MÉDICO', icon: '✚' },
+        { type: 'heal',    weight: 12, full: true, shield: 'small', label: 'TRAJE MÉDICO', icon: '✚' },
       ],
       legendary: [
         { type: 'legendaryWeapon', weight: 28, chips: 30, label: 'AURUM-777 + FICHAS', icon: '★' },

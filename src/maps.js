@@ -15,6 +15,33 @@ const remember = (id) => { recent.push(id); if (recent.length > RECENT_MAX) rece
 export function getMap(id) { return byId.get(id) ?? MAPS[0]; }
 export function getMapIndex(id) { return MAPS.findIndex((m) => m.id === id); }
 export function mapUnlockLevel(map) { return map.unlockLevel ?? 1; }
+/**
+ * Zona (tema) de un mapa para filtrar la selección. Los generados se llaman
+ * "TEMA · DISPOSICIÓN"; los hechos a mano forman la zona "CLÁSICOS".
+ */
+export function mapZone(map) {
+  const name = map.nombre || map.name || '';
+  const i = name.indexOf(' · ');
+  if (i < 0) return { key: 'core', label: 'CLÁSICOS' };
+  const label = name.slice(0, i);
+  return { key: label, label };
+}
+
+/** Etiquetas de dificultad (índice 1-5). */
+export const DIFFICULTY_LABELS = ['', 'FÁCIL', 'NORMAL', 'DURO', 'MUY DURO', 'EXTREMO'];
+
+/**
+ * Dificultad de 1 a 5. Usa `map.difficulty` si existe; si no, la deduce del
+ * nivel de desbloqueo (1-20) y de si el mapa trae más pesados o tiradores.
+ */
+export function mapDifficulty(map) {
+  if (map.difficulty) return Math.max(1, Math.min(5, Math.round(map.difficulty)));
+  let d = 1 + Math.floor((mapUnlockLevel(map) - 1) / 5);
+  const mix = map.enemyMix ?? {};
+  if ((mix.heavy ?? 1) >= 1.4 || (mix.rifleman ?? 1) >= 1.4 || (mix.elite ?? 1) >= 1.4) d++;
+  return Math.max(1, Math.min(5, d));
+}
+
 export function unlockedMaps(level = 1) { return MAPS.filter((m) => mapUnlockLevel(m) <= level); }
 
 /** Aleatorio evitando el actual y los últimos RECENT_MAX (si hay suficientes). */

@@ -18,6 +18,16 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* Barras de scroll de toda la interfaz: finas, ámbar sobre fondo oscuro.
+   scrollbar-color/width (estándar, Firefox y Chrome 121+) y ::-webkit-scrollbar
+   (Safari y Chrome antiguos). */
+* { scrollbar-width: thin; scrollbar-color: rgba(255, 180, 58, 0.7) rgba(10, 11, 8, 0.6); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: rgba(10, 11, 8, 0.6); border-left: 1px solid rgba(169, 189, 122, 0.15); }
+::-webkit-scrollbar-thumb { background: linear-gradient(180deg, #ffb43a, #8a7a3a); border: 2px solid rgba(10, 11, 8, 0.6); }
+::-webkit-scrollbar-thumb:hover { background: #ffb43a; }
+::-webkit-scrollbar-corner { background: transparent; }
+
 html, body {
   width: 100%;
   height: 100%;
@@ -234,14 +244,25 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* "safe": si la pantalla no cabe (ventanas bajas) no se corta por arriba, hace scroll */
+  justify-content: safe center;
+  overflow-y: auto;
   gap: 16px;
-  background:
-    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.12) 0 2px, transparent 2px 4px),
-    radial-gradient(ellipse at center, rgba(40, 36, 24, 0.48), rgba(10, 9, 6, 0.88));
+  background: radial-gradient(ellipse at center, rgba(40, 36, 24, 0.48), rgba(10, 9, 6, 0.88));
   backdrop-filter: blur(2px);
   text-align: center;
   padding: 24px;
+}
+/* Scanlines (efecto CRT): capa propia, por DEBAJO del contenido y sin capturar el ratón.
+   .overlay es position:fixed (contexto de apilamiento), así que z-index:-1 queda
+   detrás de sus hijos pero encima de su fondo. */
+.overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.05) 0 1px, transparent 1px 4px);
 }
 .overlay.hidden { display: none; }
 
@@ -256,11 +277,13 @@ html, body {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  /* Al MOSTRAR, visibility cambia al instante (si se anima, empieza en "hidden" y
+     no se puede enfocar nada de la pantalla recién abierta: teclado roto).
+     Al ocultar se usa la regla de .screen, que mantiene el fundido de salida. */
+  transition: opacity 0.25s ease, visibility 0s;
 }
 #screen-main {
-  background:
-    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.1) 0 2px, transparent 2px 4px),
-    radial-gradient(ellipse at center, rgba(20, 18, 12, 0.25), rgba(8, 7, 5, 0.78));
+  background: radial-gradient(ellipse at center, rgba(20, 18, 12, 0.25), rgba(8, 7, 5, 0.78));
   backdrop-filter: none;
 }
 
@@ -638,8 +661,6 @@ html, body {
 .buff .btime { color: #f0ecdc; }
 .buff .bbar { grid-column: 1 / -1; height: 3px; background: rgba(0, 0, 0, 0.5); }
 .buff .bbar i { display: block; height: 100%; background: var(--chip); }
-.buff.b-shield { border-color: #5ac8ff; color: #8ad8ff; }
-.buff.b-shield .bbar i { background: #5ac8ff; }
 .buff.ending { animation: blink 0.4s steps(2, start) infinite; }
 
 /* ---------- Aviso de interacción y mensajes ---------- */
@@ -694,6 +715,46 @@ html, body {
   opacity: 0;
   background: radial-gradient(ellipse at center, transparent 40%, rgba(60, 170, 255, 0.7));
 }
+
+/* ---------- Escudo por puntos ---------- */
+/* Barra encima de la vida: icono · barra · puntos */
+#shield-hud {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  transform-origin: left center;
+}
+#shield-hud.hidden { display: none; }
+#shield-hud .tag { color: #8ad8ff; }
+#shield-hud .bar {
+  height: 9px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(90, 200, 255, 0.55);
+}
+#shield-fill {
+  width: 0;
+  height: 100%;
+  background: repeating-linear-gradient(90deg, #5ac8ff 0 12px, rgba(90, 200, 255, 0.35) 12px 14px);
+  box-shadow: 0 0 8px rgba(90, 200, 255, 0.7);
+  transition: width 0.15s ease-out;
+}
+#shield-text { font-size: 18px; color: #8ad8ff; min-width: 3ch; text-align: right; }
+/* Con escudo, los potenciadores suben para no taparse con la barra */
+#hud:has(#shield-hud:not(.hidden)) #buffs { bottom: 138px; }
+
+/* Aura sutil en los bordes de la pantalla mientras hay escudo */
+#shield-aura {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 70px rgba(70, 180, 255, 0.28);
+  transition: opacity 0.35s ease-out;
+}
+#shield-aura.on { opacity: 1; animation: shield-breathe 3s ease-in-out infinite; }
+@keyframes shield-breathe { 50% { box-shadow: inset 0 0 95px rgba(70, 180, 255, 0.4); } }
 
 /* ---------- Dash (carga circular) y postura ---------- */
 #dash {
@@ -1926,15 +1987,51 @@ html, body {
 .mmp-current { font-size: 13px; letter-spacing: 1px; color: var(--amber); }
 .mmp-btn { font-size: 14px; padding: 9px 18px; letter-spacing: 2px; }
 
+/* La pantalla ocupa el alto disponible: cabecera, filtros, lista y botones.
+   El scroll vive en .maps-scroll, NO en la rejilla: así las filas de la rejilla
+   miden lo que mide su contenido (con el scroll en la propia rejilla y cientos
+   de tarjetas con overflow:hidden, las filas se aplastaban a 0 px). */
+#screen-maps { justify-content: flex-start; gap: 12px; padding-top: 3vh; padding-bottom: 2vh; }
+.maps-toolbar {
+  width: min(880px, 94vw);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 8px 14px;
+}
+.maps-theme-wrap { display: flex; align-items: center; gap: 8px; }
+#maps-theme {
+  background: rgba(10, 12, 8, 0.85);
+  color: #ece6cf;
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 13px;
+  letter-spacing: 1px;
+  padding: 5px 8px;
+  max-width: 220px;
+}
+#maps-theme:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.maps-count { margin-left: auto; font-size: 12px; letter-spacing: 1px; color: var(--green-dim); }
+.maps-scroll {
+  width: min(880px, 94vw);
+  flex: 0 1 auto;           /* se encoge hasta el hueco libre de la pantalla... */
+  min-height: 160px;        /* ...sin desaparecer en pantallas muy bajas */
+  overflow-y: auto;         /* scroll interno solo si hace falta */
+  overscroll-behavior: contain;
+  padding: 6px 10px 6px 4px;
+  background: rgba(8, 9, 6, 0.45);
+  border: 1px solid rgba(169, 189, 122, 0.18);
+}
 .maps-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(260px, 410px));
-  gap: 16px;
-  max-height: 62vh;
-  overflow-y: auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: auto;
+  align-items: stretch;
+  gap: 14px;
   padding: 4px;
-  justify-content: center;
 }
+.maps-hint { font-size: 11px; letter-spacing: 2px; color: var(--green-dim); }
 .map-card {
   --map-accent: #ffb43a;
   display: flex;
@@ -1953,10 +2050,63 @@ html, body {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 16px color-mix(in srgb, var(--map-accent) 28%, transparent);
 }
 .map-card.selected {
-  border-color: var(--map-accent);
-  box-shadow: 0 0 18px color-mix(in srgb, var(--map-accent) 35%, transparent);
+  border: 2px solid var(--map-accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 0 22px color-mix(in srgb, var(--map-accent) 45%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--map-accent) 12%, rgba(18, 20, 14, 0.94)), rgba(18, 20, 14, 0.94));
 }
-.map-card.locked { opacity: 0.56; cursor: not-allowed; filter: grayscale(0.35); }
+.map-card.locked { cursor: not-allowed; }
+.map-card.locked .map-card-body,
+.map-card.locked .map-thumb-wrap canvas { opacity: 0.5; filter: grayscale(0.6); }
+.map-card:focus { outline: none; }
+.map-card:focus-visible { outline: 2px dashed var(--amber); outline-offset: 3px; }
+
+/* Candado sobre la miniatura de un mapa bloqueado */
+.map-lock {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: rgba(6, 7, 5, 0.62);
+  color: #ece6cf;
+  font-family: var(--stencil);
+  font-size: 14px;
+  letter-spacing: 2px;
+}
+.map-lock-icon { font-size: 24px; }
+.map-lock small { font-family: var(--mono); font-size: 11px; letter-spacing: 1px; color: var(--amber); }
+
+/* Dificultad y mejor oleada */
+.map-stats { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-size: 11px; letter-spacing: 1px; }
+.map-diff { color: #ece6cf; }
+.map-diff i { font-style: normal; letter-spacing: 1px; color: var(--amber); }
+.map-diff i b { font-weight: normal; color: rgba(255, 255, 255, 0.18); }
+.map-diff.d4 i, .map-diff.d5 i { color: #ff6e4a; }
+.map-best { color: var(--chip); }
+.map-best.none { color: var(--green-dim); }
+
+/* Tarjeta de rotación automática: ocupa toda la fila */
+.rot-card {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  --map-accent: #7dff6a;
+}
+.rot-icon {
+  font-size: 42px;
+  padding: 0 18px;
+  color: var(--map-accent);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--map-accent) 50%, transparent);
+}
+.rot-card .map-foot { border-top: none; flex-direction: column; align-items: flex-end; }
+.rot-order { margin-top: 4px; }
+
+/* Pie: acción de la tarjeta */
+.map-foot { align-items: center; gap: 10px; }
+.map-play { font-size: 13px; padding: 7px 14px; letter-spacing: 2px; }
 .map-thumb-wrap {
   position: relative;
   height: 96px;
@@ -2000,6 +2150,10 @@ html, body {
 
 @media (max-width: 780px) {
   .maps-grid { grid-template-columns: 1fr; }
+  .rot-card { grid-template-columns: auto 1fr; }
+  .rot-card .map-foot { grid-column: 1 / -1; flex-direction: row; justify-content: flex-end; }
+  .maps-count { margin-left: 0; width: 100%; }
+  .maps-hint { display: none; }
   .mmp-right { margin-left: 0; width: 100%; justify-content: space-between; }
 }
 

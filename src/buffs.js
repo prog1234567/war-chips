@@ -1,25 +1,20 @@
 // =============================================================
 //  Buffs: potenciadores temporales (doble daño, velocidad,
-//  invulnerabilidad, escudo). Solo guarda el estado; main.js decide
-//  cómo afectan al juego.
+//  invulnerabilidad, estimulante). Solo guarda el estado; main.js decide
+//  cómo afectan al juego. El escudo NO es un buff: va por puntos (shield.js).
 // =============================================================
 
 import { CONFIG } from './config.js';
 
 export class Buffs {
   constructor() {
-    this.active = new Map(); // id → { time, duration, value }
+    this.active = new Map(); // id → { time, duration }
   }
 
-  /** Activa (o renueva) un potenciador. `value` sirve para el escudo (puntos restantes). */
-  add(id, value = 0) {
+  /** Activa (o renueva) un potenciador. */
+  add(id) {
     const cfg = CONFIG.buffs[id];
-    const prev = this.active.get(id);
-    this.active.set(id, {
-      time: cfg.duration,
-      duration: cfg.duration,
-      value: prev ? Math.max(prev.value, value) : value,
-    });
+    this.active.set(id, { time: cfg.duration, duration: cfg.duration });
   }
 
   has(id) { return this.active.has(id); }
@@ -40,7 +35,7 @@ export class Buffs {
     const out = [];
     for (const [id, b] of this.active) {
       const cfg = CONFIG.buffs[id];
-      out.push({ id, icon: cfg.icon, name: cfg.name, time: b.time, ratio: b.time / b.duration, value: b.value });
+      out.push({ id, icon: cfg.icon, name: cfg.name, time: b.time, ratio: b.time / b.duration });
     }
     return out;
   }

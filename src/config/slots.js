@@ -8,7 +8,8 @@
 //  Premios: { label, rarity, weight, symbol, match (0/2/3), effect, ...parámetros }
 //   rarity: 'common' | 'uncommon' | 'rare' | 'legendary' | 'trap'
 //   effect (lo aplica rewards.js):
-//     none · refund · chips{multiplier} · heal{amount|full} · ammo · shield{amount}
+//     none · refund · chips{multiplier} · heal{amount|full} · ammo
+//     shield{amount|size} (sin ninguno: tamaño por rareza, ver CONFIG.shield.byRarity)
 //     buff{buff|random} · upgrade{count} · weapon{minRarity, rarityBoost}
 //     jam · ambush{count:[a,b]} · jackpot{chips} · perkPick · relic
 //     curse{multiplier} · maxHealth{amount}
@@ -23,6 +24,7 @@ const CLASSIC_PRIZES = {
   medkit:    { label: 'BOTIQUÍN COMPLETO', rarity: 'rare', weight: 2.5, symbol: 'medkit', match: 3, effect: 'heal', full: true },
   ammo:      { label: 'MUNICIÓN', rarity: 'common', weight: 9, symbol: 'ammo', match: 2, effect: 'ammo' },
   shield:    { label: 'ESCUDO', rarity: 'uncommon', weight: 6, symbol: 'shield', match: 2, effect: 'shield' },
+  shieldBig: { label: 'ESCUDO GRANDE', rarity: 'rare', weight: 2, symbol: 'shield', match: 3, effect: 'shield', size: 'large' },
   powerup:   { label: 'POTENCIADOR', rarity: 'uncommon', weight: 7, symbol: 'bolt', match: 2, effect: 'buff', random: true },
   upgrade:   { label: 'MEJORA DE ARMA', rarity: 'rare', weight: 5, symbol: 'wrench', match: 2, effect: 'upgrade', count: 1 },
   weapon:    { label: 'ARMA NUEVA', rarity: 'rare', weight: 4, symbol: 'gun', match: 3, effect: 'weapon' },
@@ -103,6 +105,7 @@ export const SLOTS = {
         healSmall: { label: 'CURA', rarity: 'common', weight: 18, symbol: 'heart', match: 2, effect: 'heal', amount: 35 },
         healBig:   { label: 'CURA GRANDE', rarity: 'uncommon', weight: 9, symbol: 'heart', match: 3, effect: 'heal', amount: 75 },
         shield:    { label: 'ESCUDO', rarity: 'uncommon', weight: 9, symbol: 'shield', match: 2, effect: 'shield' },
+        shieldBig: { label: 'ESCUDO GRANDE', rarity: 'rare', weight: 3, symbol: 'shield', match: 3, effect: 'shield', size: 'large' },
         stim:      { label: 'ESTIMULANTE', rarity: 'uncommon', weight: 7, symbol: 'syringe', match: 2, effect: 'buff', buff: 'regenBoost' },
         medkit:    { label: 'BOTIQUÍN COMPLETO', rarity: 'rare', weight: 4, symbol: 'medkit', match: 3, effect: 'heal', full: true },
         maxHp:     { label: '+VIDA MÁXIMA', rarity: 'rare', weight: 2.5, symbol: 'syringe', match: 3, effect: 'maxHealth', amount: 15 },

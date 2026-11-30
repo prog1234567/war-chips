@@ -11,7 +11,7 @@ import { CONFIG } from './config.js';
  * @param {object} ctx sistemas y acciones de main.js:
  *   player, weapons, buffs, ui, addCoins(n), chipShower(machine, n, bursts),
  *   ambush(machine, n), queuePerkPick(opts), grantRelic(), grantCurse(),
- *   healPlayer(n), addMaxHealth(n)
+ *   healPlayer(n), addMaxHealth(n), grantShield(src) → texto "Escudo +X"
  */
 export function createRewards(ctx) {
   const randomBuff = () => {
@@ -43,14 +43,12 @@ export function createRewards(ctx) {
       case 'ammo':
         ctx.weapons.refillAll();
         return { detail: 'Munición al máximo en todas las armas' };
-      case 'shield': {
-        const amount = prize.amount ?? CONFIG.buffs.shield.amount;
-        ctx.buffs.add('shield', amount);
-        return { detail: `Escudo de ${amount} puntos` };
-      }
+      case 'shield':
+        // Tamaño: amount → size → rareza del premio (CONFIG.shield)
+        return { detail: ctx.grantShield({ amount: prize.amount, size: prize.size, rarity: prize.rarity }) };
       case 'buff': {
         const b = prize.random || !prize.buff ? randomBuff() : prize.buff;
-        ctx.buffs.add(b, b === 'shield' ? CONFIG.buffs.shield.amount : 0);
+        ctx.buffs.add(b);
         return { detail: buffText(b) };
       }
       case 'upgrade': {

@@ -284,7 +284,7 @@ export class UI {
         el.animate([{ transform: 'translateX(-40px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 250 });
         this.buffEls.set(b.id, el);
       }
-      el.querySelector('.btime').textContent = b.id === 'shield' ? `${Math.ceil(b.value)} · ${Math.ceil(b.time)}s` : `${Math.ceil(b.time)}s`;
+      el.querySelector('.btime').textContent = `${Math.ceil(b.time)}s`;
       el.querySelector('.bbar i').style.width = `${b.ratio * 100}%`;
       el.classList.toggle('ending', b.time < 3);
     }
@@ -440,8 +440,57 @@ export class UI {
     ).onfinish = () => el.remove();
   }
 
+  /** Destello al absorber un golpe con el escudo. */
   shieldFlash() {
     this.el.shieldFlash.animate([{ opacity: 0.7 }, { opacity: 0 }], { duration: 300, easing: 'ease-out' });
+    this.el.shieldHud?.animate([{ filter: 'brightness(2.2)' }, { filter: 'none' }], { duration: 220 });
+  }
+
+  /**
+   * Barra de escudo (sin cuenta atrás). Se oculta con 0 puntos.
+   * @param {number} value puntos actuales · @param {number} capacity tamaño de la barra
+   */
+  setShield(value, capacity) {
+    const hud = this.el.shieldHud ??= $('shield-hud');
+    if (!hud) return;
+    const v = Math.ceil(value);
+    const key = `${v}/${Math.ceil(capacity)}`;
+    if (key === this.lastShield) return; // evita tocar el DOM cada frame
+    this.lastShield = key;
+    const on = v > 0;
+    hud.classList.toggle('hidden', !on);
+    (this.el.shieldAura ??= $('shield-aura'))?.classList.toggle('on', on);
+    if (!on) return;
+    (this.el.shieldFill ??= $('shield-fill')).style.width = `${Math.min(1, value / Math.max(1, capacity)) * 100}%`;
+    (this.el.shieldText ??= $('shield-text')).textContent = v;
+  }
+
+  /** Pulso al conseguir escudo. */
+  shieldGain() {
+    this.el.shieldHud?.animate(
+      [{ transform: 'scale(1.08)', filter: 'brightness(1.8)' }, { transform: 'none', filter: 'none' }],
+      { duration: 350, easing: 'ease-out' },
+    );
+  }
+
+  /** El escudo se rompe: destello fuerte y la barra "estalla" antes de ocultarse. */
+  shieldBreak() {
+    this.screenFlash('#5ac8ff', 0.55, 450);
+    const hud = this.el.shieldHud;
+    if (!hud) return;
+    hud.classList.remove('hidden'); // se queda visible durante la animación
+    this.el.shieldFill.style.width = '0%';
+    this.el.shieldText.textContent = '0';
+    hud.animate([
+      { transform: 'none', opacity: 1, filter: 'brightness(3)' },
+      { transform: 'translateX(-4px) scaleY(1.6)', opacity: 0.9, offset: 0.2 },
+      { transform: 'translateX(4px) scaleX(1.05)', opacity: 0.6, offset: 0.45 },
+      { transform: 'scale(1.25)', opacity: 0, filter: 'blur(3px)' },
+    ], { duration: 500, easing: 'ease-out' }).onfinish = () => {
+      if (this.lastShield?.startsWith('0/')) hud.classList.add('hidden');
+    };
+    this.lastShield = '0/0';
+    this.el.shieldAura?.classList.remove('on');
   }
 
   // ---------- HUD ----------

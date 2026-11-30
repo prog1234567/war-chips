@@ -6,7 +6,7 @@
 
 import { CONFIG } from './config.js';
 import { listModes, isPlayable } from './modes.js';
-import { MAPS, getMap, mapUnlockLevel } from './maps.js';
+import { MAPS, getMap, mapUnlockLevel, mapDifficulty, mapZone, DIFFICULTY_LABELS } from './maps.js';
 import { initAudio, sfx } from './audio.js';
 import { levelFromTotalXp } from './progression.js';
 
@@ -83,13 +83,13 @@ export class Menu {
   // ---------- Eventos de botones ----------
   bindEvents() {
     document.addEventListener('mouseover', (e) => {
-      const btn = e.target.closest('.m-btn, .mode-card, .map-card.available, .opt-seg button, .a-tab, .arsenal-card.interactive');
+      const btn = e.target.closest('.m-btn, .mode-card, .map-card, .opt-seg button, .a-tab, .arsenal-card.interactive');
       if (!btn || btn === this._lastHover) return;
       this._lastHover = btn;
       sfx.uiHover();
     });
     document.addEventListener('mouseout', (e) => {
-      const btn = e.target.closest('.m-btn, .mode-card, .map-card.available, .opt-seg button, .a-tab, .arsenal-card.interactive');
+      const btn = e.target.closest('.m-btn, .mode-card, .map-card, .opt-seg button, .a-tab, .arsenal-card.interactive');
       if (btn && btn === this._lastHover) this._lastHover = null;
     });
 
@@ -551,67 +551,277 @@ export class Menu {
     }
   }
 
+  // =============================================================
+  //  Selección de mapa
+  //  Una tarjeta por mapa registrado (MAPS) + la tarjeta de rotación.
+  //  La lista se construye al abrir la pantalla o cambiar el filtro;
+  //  seleccionar solo cambia clases (hay cientos de mapas). Las miniaturas
+  //  se dibujan al entrar en pantalla (IntersectionObserver).
+  // =============================================================
   renderMaps() {
     const grid = $('maps-grid');
     if (!grid) return;
+    this._setupMapsUI();
+
+    const level = this._playerLevel();
+    const list = MAPS.filter((m) =>
+      (this.mapTheme === 'all' || mapZone(m).key === this.mapTheme) &&
+      (this.mapFilter === 'all' || mapUnlockLevel(m) <= level));
+
+    this._thumbObserver?.disconnect();
     grid.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    frag.appendChild(this._buildRotationCard(level));
+    for (const m of list) frag.appendChild(this._buildMapCard(m, level));
+    grid.appendChild(frag);
 
-    const level = this.progression?.getLevelInfo().level ?? 1;
-    const selectedId = this.settings.get('mapId') ?? CONFIG.maps.defaultId;
+    // Miniaturas perezosas: solo las tarjetas visibles (o casi) dibujan su canvas
+    const scroller = $('maps-scroll');
+    this._thumbObserver = new IntersectionObserver((entries, obs) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        obs.unobserve(e.target);
+        const m = getMap(e.target.dataset.id);
+        this._drawMapThumb(e.target.querySelector('.map-mini'), m);
+      }
+    }, { root: scroller, rootMargin: '300px 0px' });
+    for (const c of grid.querySelectorAll('.map-card[data-id]')) this._thumbObserver.observe(c);
 
-    for (const m of MAPS) {
-      const reqLvl = mapUnlockLevel(m);
-      const locked = level < reqLvl;
-      const selected = m.id === selectedId;
-      const card = document.createElement('div');
-      card.className = `map-card ${locked ? 'locked' : 'available'} ${selected ? 'selected' : ''}`;
-      card.style.setProperty('--map-accent', m.accent || '#ffb43a');
+    const unlocked = MAPS.filter((m) => mapUnlockLevel(m) <= level).length;
+    $('maps-count').textContent = `${list.length} de ${MAPS.length} mapas · ${unlocked} desbloqueados`;
+    for (const b of $('maps-filter-seg').querySelectorAll('button')) b.classList.toggle('selected', b.dataset.filter === this.mapFilter);
+    $('maps-theme').value = this.mapTheme;
 
-      const mix = m.enemyMix ?? {};
-      const traits = [];
-      if (mix.rifleman >= 1.4) traits.push('Largo alcance');
-      if (mix.heavy >= 1.4) traits.push('Más pesados');
-      if (m.ambience?.sandstorm) traits.push('Tormenta de arena');
-      if (m.id === 'ruins') traits.push('Cobertura vertical · Barriles');
-      else if (m.id === 'industrial') traits.push('Pasillos estrechos · Barriles');
-      else if (m.id === 'outpost') traits.push('Cobertura equilibrada');
+    this._refreshMapSelection();
+    // Lleva la vista (y el foco de teclado) a la opción elegida
+    const sel = grid.querySelector('.map-card.selected') ?? grid.firstElementChild;
+    if (sel) this._focusMapCard(sel, { sound: false, block: 'center' });
+  }
 
-      card.innerHTML = `
-        <div class="map-thumb-wrap" style="background:${m.thumb}">
-          <canvas class="map-mini" width="260" height="96"></canvas>
-          <span class="map-lvl-tag">${locked ? `🔒 NIVEL ${reqLvl}` : `DESBLOQUEADO`}</span>
-        </div>
-        <div class="map-card-body">
-          <div class="map-sub">${m.subtitulo || m.subtitle || ''}</div>
-          <h3 class="map-name">${m.nombre || m.name}</h3>
-          <p class="map-desc">${m.descripcion || ''}</p>
-          <div class="map-traits">${traits.map((t) => `<span>${t}</span>`).join('')}</div>
-        </div>
-        <div class="map-foot">
-          <span class="map-cta">${locked ? `REQUIERE NIVEL ${reqLvl}` : selected ? '★ MAPA SELECCIONADO' : 'SELECCIONAR ▸'}</span>
-        </div>
-      `;
+  _playerLevel() {
+    return this.progression?.getLevelInfo().level ?? 1;
+  }
 
-      this._drawMapThumb(card.querySelector('.map-mini'), m);
+  /** Filtros, desplegable de zona, teclado y botón de jugar (una sola vez). */
+  _setupMapsUI() {
+    if (this._mapsUIReady) return;
+    this._mapsUIReady = true;
+    this.mapFilter = 'all';
+    this.mapTheme = 'all';
 
-      card.addEventListener('click', () => {
-        initAudio();
-        if (locked) {
-          sfx.denied();
-          card.animate(
-            [{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }],
-            { duration: 180 }
-          );
-          return;
-        }
+    const themeSel = $('maps-theme');
+    const zones = new Map();
+    for (const m of MAPS) { const z = mapZone(m); if (!zones.has(z.key)) zones.set(z.key, z.label); }
+    themeSel.innerHTML = `<option value="all">TODAS</option>` +
+      [...zones].map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
+    themeSel.addEventListener('change', () => {
+      initAudio(); sfx.uiClick();
+      this.mapTheme = themeSel.value;
+      this.renderMaps();
+    });
+
+    $('maps-filter-seg').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-filter]');
+      if (!b) return;
+      initAudio(); sfx.uiClick();
+      this.mapFilter = b.dataset.filter;
+      this.renderMaps();
+    });
+
+    const grid = $('maps-grid');
+    grid.addEventListener('click', (e) => {
+      const card = e.target.closest('.map-card');
+      if (!card) return;
+      initAudio();
+      const order = e.target.closest('button[data-maporder]');
+      if (order) {
         sfx.uiClick();
-        this.settings.set('mapId', m.id);
-        this.settings.set('mapMode', 'fixed');
-        this.renderMaps();
-      });
+        this.settings.set('mapOrder', order.dataset.maporder);
+        this._selectMapCard(card, { sound: false });
+        return;
+      }
+      if (e.target.closest('.map-play')) { this._playFromMaps(); return; }
+      this._selectMapCard(card);
+    });
 
-      grid.appendChild(card);
+    // Teclado: flechas para moverse, Enter para seleccionar (o jugar si ya está elegida), Esc para volver
+    document.addEventListener('keydown', (e) => {
+      if (this.current !== 'maps') return;
+      if (e.target?.tagName === 'SELECT' && e.key !== 'Escape') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        initAudio(); sfx.uiBack();
+        this.show('modes');
+      } else if (e.key.startsWith('Arrow')) {
+        e.preventDefault();
+        this._moveMapFocus(e.key);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        const card = document.activeElement?.closest?.('#maps-grid .map-card');
+        if (!card || e.target.closest?.('button')) return; // los botones ya hacen su clic
+        e.preventDefault();
+        initAudio();
+        if (card.classList.contains('selected')) this._playFromMaps();
+        else this._selectMapCard(card);
+      }
+    });
+  }
+
+  /** Tarjeta especial: rotación automática entre los mapas desbloqueados. */
+  _buildRotationCard(level) {
+    const every = CONFIG.maps.rotation.everyWaves;
+    const n = MAPS.filter((m) => mapUnlockLevel(m) <= level).length;
+    const card = document.createElement('div');
+    card.className = 'map-card rot-card available';
+    card.dataset.rotation = '1';
+    card.setAttribute('role', 'option');
+    card.tabIndex = -1;
+    card.innerHTML = `
+      <div class="rot-icon" aria-hidden="true">⟳</div>
+      <div class="map-card-body">
+        <div class="map-sub">DESPLIEGUE VARIABLE</div>
+        <h3 class="map-name">ROTACIÓN AUTOMÁTICA</h3>
+        <p class="map-desc">Cambia de mapa cada ${every} oleadas entre tus ${n} mapas desbloqueados.</p>
+        <div class="opt-seg rot-order">
+          <button type="button" data-maporder="fixed">ORDEN FIJO</button>
+          <button type="button" data-maporder="random">ALEATORIO</button>
+        </div>
+      </div>
+      <div class="map-foot"></div>`;
+    return card;
+  }
+
+  _buildMapCard(m, level) {
+    const reqLvl = mapUnlockLevel(m);
+    const locked = level < reqLvl;
+    const diff = mapDifficulty(m);
+    const best = this.records?.getMapBest?.(m.id) ?? 0;
+
+    const mix = m.enemyMix ?? {};
+    const traits = [];
+    if (mix.rifleman >= 1.4) traits.push('Largo alcance');
+    if (mix.heavy >= 1.4) traits.push('Más pesados');
+    if (m.ambience?.sandstorm) traits.push('Tormenta de arena');
+    if (m.id === 'ruins') traits.push('Cobertura vertical · Barriles');
+    else if (m.id === 'industrial') traits.push('Pasillos estrechos · Barriles');
+    else if (m.id === 'outpost') traits.push('Cobertura equilibrada');
+
+    const card = document.createElement('div');
+    card.className = `map-card ${locked ? 'locked' : 'available'}`;
+    card.dataset.id = m.id;
+    card.setAttribute('role', 'option');
+    card.setAttribute('aria-disabled', String(locked));
+    card.tabIndex = -1;
+    card.style.setProperty('--map-accent', m.accent || '#ffb43a');
+    card.innerHTML = `
+      <div class="map-thumb-wrap" style="background:${m.thumb || m.accent || '#3a3a2a'}">
+        <canvas class="map-mini" width="260" height="96"></canvas>
+        <span class="map-lvl-tag">${locked ? `🔒 NIVEL ${reqLvl}` : 'DISPONIBLE'}</span>
+        ${locked ? `<div class="map-lock"><span class="map-lock-icon">🔒</span>
+          <span>REQUIERE NIVEL ${reqLvl}</span>
+          <small>Te ${reqLvl - level === 1 ? 'falta 1 nivel' : `faltan ${reqLvl - level} niveles`}</small></div>` : ''}
+      </div>
+      <div class="map-card-body">
+        <div class="map-sub">${m.subtitulo || m.subtitle || ''}</div>
+        <h3 class="map-name">${m.nombre || m.name}</h3>
+        <p class="map-desc">${m.descripcion || m.description || ''}</p>
+        <div class="map-stats">
+          <span class="map-diff d${diff}" title="Dificultad ${diff}/5">
+            <i>${'■'.repeat(diff)}<b>${'■'.repeat(5 - diff)}</b></i> ${DIFFICULTY_LABELS[diff]}
+          </span>
+          <span class="map-best ${best ? '' : 'none'}">${best ? `★ MEJOR OLEADA ${best}` : 'SIN RÉCORD'}</span>
+        </div>
+        ${traits.length ? `<div class="map-traits">${traits.map((t) => `<span>${t}</span>`).join('')}</div>` : ''}
+      </div>
+      <div class="map-foot"></div>`;
+    return card;
+  }
+
+  /** Marca la opción elegida (mapa fijo o rotación) y actualiza los pies de tarjeta. */
+  _refreshMapSelection() {
+    const grid = $('maps-grid');
+    if (!grid) return;
+    const rotation = (this.settings.get('mapMode') ?? 'rotation') === 'rotation';
+    const selectedId = this.settings.get('mapId') ?? CONFIG.maps.defaultId;
+    const order = this.settings.get('mapOrder') ?? 'fixed';
+    for (const card of grid.querySelectorAll('.map-card')) {
+      const isRot = Boolean(card.dataset.rotation);
+      const selected = isRot ? rotation : !rotation && card.dataset.id === selectedId;
+      const locked = card.classList.contains('locked');
+      card.classList.toggle('selected', selected);
+      card.setAttribute('aria-selected', String(selected));
+      const foot = card.querySelector('.map-foot');
+      const html = locked ? '<span class="map-cta">🔒 BLOQUEADO</span>'
+        : selected ? `<span class="map-cta">★ ${isRot ? 'ROTACIÓN ACTIVA' : 'SELECCIONADO'}</span>
+            <button type="button" class="m-btn primary map-play">JUGAR ${isRot ? 'CON ROTACIÓN' : 'EN ESTE MAPA'} ▸</button>`
+        : `<span class="map-cta">${isRot ? 'ACTIVAR ROTACIÓN ▸' : 'SELECCIONAR ▸'}</span>`;
+      if (foot.dataset.html !== html) { foot.innerHTML = html; foot.dataset.html = html; }
+      if (isRot) {
+        for (const b of card.querySelectorAll('button[data-maporder]')) b.classList.toggle('selected', b.dataset.maporder === order);
+      }
     }
+  }
+
+  _selectMapCard(card, { sound = true } = {}) {
+    if (card.classList.contains('locked')) {
+      sfx.denied();
+      card.animate(
+        [{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }],
+        { duration: 180 }
+      );
+      return;
+    }
+    if (sound) sfx.uiClick();
+    if (card.dataset.rotation) {
+      this.settings.set('mapMode', 'rotation');
+    } else {
+      this.settings.set('mapId', card.dataset.id);
+      this.settings.set('mapMode', 'fixed');
+    }
+    this._refreshMapSelection();
+    this._focusMapCard(card, { sound: false });
+    card.animate([{ filter: 'brightness(1.5)' }, { filter: 'none' }], { duration: 260 });
+  }
+
+  _playFromMaps() {
+    initAudio();
+    sfx.uiClick();
+    this.onPlay?.(this.selectedMode);
+  }
+
+  /** Foco itinerante: solo la tarjeta enfocada es tabulable. */
+  _focusMapCard(card, { sound = true, block = 'nearest' } = {}) {
+    const grid = $('maps-grid');
+    for (const c of grid.querySelectorAll('.map-card[tabindex="0"]')) c.tabIndex = -1;
+    card.tabIndex = 0;
+    card.focus({ preventScroll: true });
+    // Scroll instantáneo: con flechas repetidas, un scroll suave interrumpe al anterior y la tarjeta queda fuera
+    card.scrollIntoView({ block, behavior: 'instant' });
+    if (sound) sfx.uiHover();
+  }
+
+  /** Mueve el foco a la tarjeta más cercana en la dirección de la flecha. */
+  _moveMapFocus(key) {
+    const cards = [...$('maps-grid').querySelectorAll('.map-card')];
+    if (!cards.length) return;
+    const cur = document.activeElement?.closest?.('#maps-grid .map-card');
+    if (!cur) { this._focusMapCard(cards.find((c) => c.classList.contains('selected')) ?? cards[0]); return; }
+    const r = cur.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+    let best = null, bestScore = Infinity;
+    for (const c of cards) {
+      if (c === cur) continue;
+      const b = c.getBoundingClientRect();
+      const dx = b.left + b.width / 2 - cx, dy = b.top + b.height / 2 - cy;
+      const ok = key === 'ArrowDown' ? dy > 8 : key === 'ArrowUp' ? dy < -8
+        : (key === 'ArrowRight' ? dx > 8 : dx < -8) && Math.abs(dy) < r.height / 2;
+      if (!ok) continue;
+      const score = vertical ? Math.abs(dy) + Math.abs(dx) * 0.3 : Math.abs(dx);
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    // Izquierda/derecha al final de una fila: pasa a la tarjeta anterior/siguiente
+    if (!best && !vertical) best = cards[cards.indexOf(cur) + (key === 'ArrowRight' ? 1 : -1)];
+    if (best) this._focusMapCard(best);
   }
 
   _drawMapThumb(canvas, map) {

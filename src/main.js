@@ -25,6 +25,7 @@ import { createRewards } from './rewards.js';
 import { CoinManager } from './coins.js';
 import { Effects } from './effects.js';
 import { Buffs } from './buffs.js';
+import { PlayerShield, shieldAmount } from './shield.js';
 import { SlotSystem, RARITY_COLORS } from './slots.js';
 import { RouletteSystem } from './roulette.js';
 import { initAudio, sfx, music, toggleMute, changeVolume, setMasterVolume, setMusicVolume, setSfxVolume, setAudioSuspended } from './audio.js';
@@ -148,6 +149,7 @@ const grenades = new Grenades(scene);
 const enemyGrenades = new EnemyGrenades(scene);
 const coins = new CoinManager(scene);
 const buffs = new Buffs();
+const shield = new PlayerShield(); // escudo por puntos (sin tiempo)
 const waves = new WaveManager(enemies, world, player);
 const slots = new SlotSystem({ scene, world, effects, ui });
 const roulette = new RouletteSystem({ effects, ui });
@@ -338,6 +340,7 @@ function selectedStartMapId() {
 function applyMap(mapId, { teleport = false } = {}) {
   game.mapEpoch++;
   const map = world.rebuild(mapId);
+  game.currentMapId = map.id; // para el récord de oleada por mapa
   slots.rebuild(world);
   chests.rebuild(world);
   if (teleport) player.placeAt(world.getPlayerSpawn());
@@ -488,6 +491,31 @@ function healPlayer(amount) {
   const h = player.heal(amount);
   ui.setHealth(player.health, player.maxHealth);
   return h;
+}
+
+/**
+ * Da escudo al jugador desde cualquier fuente (tragaperras, ruleta, cofres...).
+ * @param src número, 'small'|'medium'|'large' o { amount, size, rarity } (ver shieldAmount)
+ * @returns texto del premio: "Escudo +X"
+ */
+function grantShield(src) {
+  const gained = Math.round(shield.add(shieldAmount(src)));
+  ui.setShield(shield.value, shield.capacity);
+  ui.shieldGain();
+  sfx.shieldHit();
+  return gained > 0 ? `🛡️ Escudo +${gained}` : `🛡️ Escudo al máximo (${CONFIG.shield.maxAmount})`;
+}
+
+/** El escudo se ha vaciado: animación, sonido y partículas. */
+const _shieldPos = new THREE.Vector3();
+function breakShield() {
+  camera.getWorldDirection(_shieldPos);
+  _shieldPos.multiplyScalar(0.9).add(camera.position);
+  effects.confetti(_shieldPos, 0x5ac8ff, 45);
+  effects.flashLight(_shieldPos, 0x5ac8ff, 40, 0.25);
+  effects.addTrauma(0.35);
+  sfx.shieldBreak();
+  ui.shieldBreak();
 }
 
 /** Vida máxima permanente durante la partida (premios de la enfermería). */
@@ -862,26 +890,32 @@ enemies.onStatusFx = (e, kind) => {
   else effects.confetti(_healB, 0x60a0ff, 2);
 };
 
-/** Daño al jugador desde cualquier fuente (respeta invulnerabilidad y escudo). */
+/**
+ * Daño al jugador desde cualquier fuente: balas, cuerpo a cuerpo y explosiones
+ * (también las de jefes, kamikazes y ataques aéreos). Respeta la invulnerabilidad
+ * (dash incluido: no consume escudo) y gasta el escudo antes que la vida.
+ */
 function hurtPlayer(amount, knockX = 0, knockZ = 0, knockForce = 0) {
   if (!fsm.is(STATES.PLAYING) || player.isDead) return;
   // No recibes daño mientras juegas a la tragaperras o eliges mejora (el juego está "pausado")
   if (slots.busy || perkPicker.isOpen) return;
   if (game.godMode || buffs.has('invuln') || player.invulnerable > 0) return;
   amount *= perks.stats.damageTakenMul;
-  const shield = buffs.get('shield');
-  if (shield) {
-    const absorbed = Math.min(shield.value, amount);
-    shield.value -= absorbed;
-    amount -= absorbed;
-    if (shield.value <= 0) buffs.remove('shield');
+  if (shield.active) {
+    const { absorbed, overflow, broke } = shield.absorb(amount);
+    amount = overflow;
+    if (absorbed > 0) {
+      ui.shieldFlash();
+      ui.setShield(shield.value, shield.capacity);
+    }
+    if (broke) breakShield();
+    else sfx.shieldHit();
     if (amount <= 0) {
       player.invulnerable = CONFIG.player.invulnerabilityTime;
-      ui.shieldFlash();
-      sfx.shieldHit();
       effects.addTrauma(0.2);
       return;
     }
+    // Lo que sobra tras romperse pasa a la vida
   }
   if (!player.takeDamage(amount)) return;
   sfx.hurt();
@@ -1032,7 +1066,7 @@ function ambush(machine, n) {
 
 const rewards = createRewards({
   player, weapons, buffs, ui, addCoins, chipShower, ambush,
-  queuePerkPick, grantRelic, grantCurse, healPlayer, addMaxHealth,
+  queuePerkPick, grantRelic, grantCurse, healPlayer, addMaxHealth, grantShield,
 });
 
 /** Aplica el premio de una tirada (según su `effect`). Devuelve el detalle para la vista de la máquina. */
@@ -1061,10 +1095,7 @@ chests.onReward = (reward, rarity, chest) => {
       const h = player.heal(reward.full ? player.maxHealth : reward.amount);
       ui.setHealth(player.health, player.maxHealth);
       const parts = [reward.full ? 'Salud al máximo' : `+${Math.round(h)} salud`];
-      if (reward.shield) {
-        buffs.add('shield', reward.shield);
-        parts.push(`Escudo +${reward.shield}`);
-      }
+      if (reward.shield) parts.push(grantShield(reward.shield));
       return parts.join(' · ');
     }
     case 'ammo': {
@@ -1076,8 +1107,11 @@ chests.onReward = (reward, rarity, chest) => {
       }
       return 'Munición al máximo';
     }
+    case 'shield':
+      // Tamaño: amount → size → rareza del cofre (CONFIG.shield.byRarity)
+      return grantShield({ amount: reward.amount, size: reward.size, rarity });
     case 'buff': {
-      buffs.add(reward.buff, reward.buff === 'shield' ? CONFIG.buffs.shield.amount : 0);
+      buffs.add(reward.buff);
       const parts = [`${CONFIG.buffs[reward.buff].icon} ${CONFIG.buffs[reward.buff].name}`];
       if (reward.extra) {
         buffs.add(reward.extra);
@@ -1089,10 +1123,7 @@ chests.onReward = (reward, rarity, chest) => {
       const list = [];
       const count = reward.count ?? 1;
       for (let i = 0; i < count; i++) list.push(weapons.upgradeCurrent());
-      if (reward.shield) {
-        buffs.add('shield', reward.shield);
-        list.push(`Escudo +${reward.shield}`);
-      }
+      if (reward.shield) list.push(grantShield(reward.shield));
       return list.join(' · ');
     }
     case 'weapon': {
@@ -1148,8 +1179,7 @@ roulette.onPrize = (id, cfg) => {
       weapons.refillAll();
       return 'Munición al máximo';
     case 'shield':
-      buffs.add('shield', cfg.amount);
-      return `Escudo de ${cfg.amount} pts`;
+      return grantShield({ amount: cfg.amount, size: cfg.size });
     case 'buff': {
       const opts = CONFIG.randomBuffs;
       const b = opts[Math.floor(Math.random() * opts.length)];
@@ -1208,6 +1238,7 @@ waves.onWaveCleared = (n) => {
   music.setCombat(false);
   coins.attractAllCoins(); // todas las fichas del suelo vuelan hacia ti
   progression.recordWaveClear(n);
+  records.submitMapWave(game.currentMapId, n); // "mejor oleada" en la selección de mapa
   // Tras cada jefe: elige una mejora (y a veces un pacto maldito)
   if (CONFIG.perks.picker.afterBoss && CONFIG.waves.bossEvery > 0 && n % CONFIG.waves.bossEvery === 0) {
     queuePerkPick({
@@ -1265,6 +1296,8 @@ function cleanArena({ keepLoading = false } = {}) {
   coins.clear();
   effects.clear();
   buffs.clear();
+  shield.clear(); // partida nueva: sin escudo (entre oleadas y mapas se conserva)
+  ui.setShield(0, 0);
   director.reset();
   perkPicker.reset();
   game.pendingPicks.length = 0;
@@ -1808,6 +1841,7 @@ function updatePlaying(dt) {
   ui.setWeaponStatus(weapons.hudInfo);
   ui.setScope(weapons.aiming);
   ui.setBuffs(buffs.list());
+  ui.setShield(shield.value, shield.capacity);
   ui.setEvents(director.hudList());
 }
 
@@ -2022,6 +2056,7 @@ autotest = new AutoTest({
     finishRun('death');
   },
   debugNextMap,
+  shield, grantShield, hurtPlayer, // consola: warchipsTest.ctx.grantShield('large')
   snapshot: () => ({
     state: fsm.state, wave: waves.wave, waveState: waves.state, locked: waves.locked, timer: +waves.timer.toFixed(2),
     toSpawn: waves.toSpawn, enemies: enemies.count, bullets: bullets.active.length,
