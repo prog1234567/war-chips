@@ -42,6 +42,16 @@ const GEO = {
   gunOptic: box(0.04, 0.045, 0.12),
   hitBody: box(0.62, 1.5, 0.5, 0.75),
   hitHead: box(0.36, 0.36, 0.36),
+  // Equipo de los tipos nuevos
+  riotShield: box(0.78, 1.15, 0.06),
+  riotWindow: box(0.42, 0.12, 0.07),
+  crossV: box(0.06, 0.18, 0.02),
+  crossH: box(0.18, 0.06, 0.02),
+  bomb: box(0.09, 0.13, 0.06),
+  wire: box(0.42, 0.015, 0.015),
+  tank: new THREE.CylinderGeometry(0.085, 0.085, 0.42, 8),
+  beret: new THREE.CylinderGeometry(0.15, 0.165, 0.07, 10).rotateZ(0.18),
+  star: box(0.06, 0.06, 0.02),
 };
 
 // ---------- Materiales ----------
@@ -59,6 +69,16 @@ const SHARED = {
   muzzle: new THREE.SpriteMaterial({
     map: getGlowTexture(), color: 0xffb050, blending: THREE.AdditiveBlending,
     depthWrite: false, transparent: true,
+  }),
+  riot: std(0x2b3440, { metalness: 0.55, roughness: 0.5 }),
+  redCross: new THREE.MeshBasicMaterial({ color: 0xd01818 }),
+  bomb: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.25, 0.15), toneMapped: false }),
+  tank: std(0x6a7a3a, { metalness: 0.4, roughness: 0.5 }),
+  gold: std(0xd4a017, { metalness: 0.9, roughness: 0.3 }),
+  // Icono dorado sobre la cabeza de los enemigos reforzados por un comandante
+  buff: new THREE.SpriteMaterial({
+    map: getGlowTexture(), color: 0xffc23a, blending: THREE.AdditiveBlending,
+    depthWrite: false, transparent: true, opacity: 0.85,
   }),
 };
 
@@ -146,24 +166,44 @@ export class Soldier {
     add(this.upper, GEO.vest, m.vest);
     for (const px of [-0.14, 0, 0.14]) add(this.upper, GEO.pouch, m.vest, px, 0.22, 0.2);
     add(this.upper, GEO.pack, m.vest, 0, 0.35, -0.24);
-    if (typeKey === 'rifleman' || typeKey === 'elite' || typeKey === 'boss') {
-      add(this.upper, GEO.antenna, SHARED.metal, -0.14, 0.68, -0.28);
-    }
-    if (typeKey === 'heavy' || typeKey === 'boss') {
+    // Equipo según CONFIG.enemies.types[tipo].gear
+    const gear = cfg.gear ?? {};
+    if (gear.antenna) add(this.upper, GEO.antenna, SHARED.metal, -0.14, 0.68, -0.28);
+    if (gear.pads) {
       for (const sx of [-1, 1]) add(this.upper, GEO.pad, m.vest, 0.33 * sx, 0.62, 0);
+    }
+    if (gear.medic) {
+      add(this.upper, GEO.crossV, SHARED.redCross, 0, 0.36, 0.18);
+      add(this.upper, GEO.crossH, SHARED.redCross, 0, 0.36, 0.18);
+      add(this.upper, GEO.crossV, SHARED.redCross, 0, 0.38, -0.33);
+      add(this.upper, GEO.crossH, SHARED.redCross, 0, 0.38, -0.33);
+    }
+    if (gear.bomb) {
+      for (const bx of [-0.17, -0.06, 0.06, 0.17]) add(this.upper, GEO.bomb, SHARED.bomb, bx, 0.3, 0.2);
+      add(this.upper, GEO.wire, SHARED.metal, 0, 0.4, 0.21);
+    }
+    if (gear.tank) {
+      for (const tx of [-0.1, 0.1]) add(this.upper, GEO.tank, SHARED.tank, tx, 0.38, -0.3);
+    }
+    if (gear.shield) {
+      add(this.upper, GEO.riotShield, SHARED.riot, -0.05, 0.28, 0.5);
+      add(this.upper, GEO.riotWindow, SHARED.visor, -0.05, 0.62, 0.5);
     }
 
     // --- Cabeza y casco (distinto por tipo) ---
     this.neck = pivot(this.upper, 0, 0.62, 0);
     add(this.neck, GEO.head, SHARED.skin);
-    if (typeKey === 'heavy' || typeKey === 'boss') {
+    if (gear.heavyHelmet) {
       add(this.neck, GEO.heavyHelmet, m.helmet);
       add(this.neck, GEO.visor, SHARED.visor, 0, 0.16, 0.165);
+    } else if (gear.beret) {
+      add(this.neck, GEO.beret, m.helmet, 0.02, 0.28, 0);
+      add(this.neck, GEO.star, SHARED.gold, 0.06, 0.29, 0.15);
     } else {
       add(this.neck, GEO.helmet, m.helmet, 0, 0.17, 0);
       add(this.neck, GEO.helmetRim, SHARED.boots, 0, 0.17, 0);
-      if (typeKey === 'elite') add(this.neck, GEO.goggles, SHARED.visor, 0, 0.2, 0.15);
     }
+    if (gear.goggles) add(this.neck, GEO.goggles, SHARED.visor, 0, 0.2, 0.15);
 
     // --- Brazos (hombro → codo), en pose de sujetar el fusil ---
     this.arms = [-1, 1].map((side) => {
@@ -177,18 +217,52 @@ export class Soldier {
 
     // --- Fusil ---
     this.gun = pivot(this.upper, 0.06, 0.34, 0.32);
-    if (typeKey === 'heavy' || typeKey === 'boss') this.gun.scale.setScalar(1.3);
+    if (gear.bigGun) this.gun.scale.setScalar(1.3);
+    if (gear.longGun) this.gun.scale.set(1, 1, 1.55);
     add(this.gun, GEO.gunBody, SHARED.metal);
     add(this.gun, GEO.gunBarrel, SHARED.metal, 0, 0.01, 0.4);
     add(this.gun, GEO.gunMag, SHARED.metal, 0, -0.05, 0.08);
     add(this.gun, GEO.gunStock, m.vest, 0, -0.01, -0.3);
-    if (typeKey === 'rifleman' || typeKey === 'elite' || typeKey === 'boss') add(this.gun, GEO.gunOptic, SHARED.visor, 0, 0.07, 0.02);
+    if (gear.optic) add(this.gun, GEO.gunOptic, SHARED.visor, 0, 0.07, 0.02);
     this.muzzle = pivot(this.gun, 0, 0.01, 0.58);
     this.buildMerged(typeKey, parts, pivotIds);
     this.muzzleFlash = new THREE.Sprite(SHARED.muzzle);
     this.muzzleFlash.scale.setScalar(0.45);
     this.muzzleFlash.visible = false;
     this.muzzle.add(this.muzzleFlash);
+
+    // Infiltrado: materiales propios para poder hacerlo casi invisible
+    this.cloakable = Boolean(cfg.cloak);
+    this.opacity = 1;
+    if (this.cloakable) {
+      for (const mesh of this.meshes) {
+        const mat = mesh.userData.mat.clone();
+        mat.transparent = true;
+        mesh.material = mesh.userData.mat = mat;
+      }
+    }
+
+    // Icono de "reforzado por el comandante"
+    this.buffIcon = new THREE.Sprite(SHARED.buff);
+    this.buffIcon.scale.setScalar(0.45);
+    this.buffIcon.position.y = 2.25;
+    this.buffIcon.visible = false;
+    this.model.add(this.buffIcon);
+
+    // Aura del comandante (anillo en el suelo, no escala con el modelo)
+    if (cfg.aura) {
+      const r = cfg.aura.radius;
+      this.auraRing = new THREE.Mesh(
+        new THREE.RingGeometry(r - 0.18, r, 48).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(cfg.aura.color).multiplyScalar(1.6), toneMapped: false, transparent: true,
+          opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+        })
+      );
+      this.auraRing.position.y = 0.05;
+      this.auraRing.userData.noSSAO = true;
+      this.root.add(this.auraRing);
+    }
 
     // --- Hitboxes invisibles (cuerpo y cabeza) ---
     this.hitBody = new THREE.Mesh(GEO.hitBody, SHARED.hitbox);
@@ -252,7 +326,7 @@ export class Soldier {
     }
     if (shadow !== this.lodShadow) {
       this.lodShadow = shadow;
-      for (const mesh of this.coreMeshes) mesh.castShadow = shadow;
+      for (const mesh of this.coreMeshes) mesh.castShadow = shadow && this.opacity >= 0.99;
     }
   }
 
@@ -274,6 +348,27 @@ export class Soldier {
     if (!this.hitBody.parent) this.model.add(this.hitBody, this.hitHead);
     for (const a of this.arms) a.shoulder.rotation.set(0, 0, 0);
     this.setLod(false, true);
+    this.setOpacity(1);
+    this.setBuffed(false);
+    if (this.auraRing) this.auraRing.visible = true;
+  }
+
+  /** Opacidad del modelo (solo infiltrados: camuflaje óptico). */
+  setOpacity(o) {
+    if (!this.cloakable || Math.abs(o - this.opacity) < 0.01) return;
+    this.opacity = o;
+    const solid = o >= 0.99;
+    for (const mesh of this.meshes) {
+      const mat = mesh.userData.mat;
+      mat.opacity = o;
+      mat.depthWrite = solid;
+      mesh.castShadow = solid && this.coreMeshes.includes(mesh) && this.lodShadow;
+    }
+  }
+
+  /** Icono dorado de "reforzado" (aura del comandante). */
+  setBuffed(on) {
+    this.buffIcon.visible = on;
   }
 
   /** Activa/desactiva el flash blanco cambiando el material de todas las piezas. */
@@ -344,6 +439,9 @@ export class Soldier {
     this.dead = true;
     this.deathT = 0;
     this.setFlash(false);
+    this.setOpacity(1);
+    this.setBuffed(false);
+    if (this.auraRing) this.auraRing.visible = false;
     this.muzzleFlash.visible = false;
     this.model.remove(this.hitBody, this.hitHead);
     this.fallAngle = Math.PI / 2 * (0.9 + Math.random() * 0.1);

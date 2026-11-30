@@ -39,6 +39,7 @@ const BASE_SLOTS = [
   { kind: 'number',  color: 'black',   num: 12, label: '12', short: '12' },
   { kind: 'trap',    color: 'trap',    label: 'TRAMPA', short: '☣', icon: '☣' },
   { kind: 'prize',   color: 'prize',   prizeId: 'buff',    label: 'POT.',   short: '⚡' },
+  { kind: 'prize',   color: 'prize',   prizeId: 'perk',    label: 'PERK',   short: '🧬' },
   { kind: 'number',  color: 'red',     num: 13, label: '13', short: '13' },
   { kind: 'number',  color: 'black',   num: 14, label: '14', short: '14' },
   { kind: 'loss',    color: 'loss',    label: 'PIERDE', short: '💀', icon: '💀' },
@@ -80,9 +81,10 @@ function pickWeighted(items) {
   return items[0][0];
 }
 
-function slotWeight(slot) {
+function slotWeight(slot, ctx = {}) {
   const cfg = CONFIG.roulette;
   const W = cfg.weights;
+  const bad = ctx.badMul ?? 1;
   if (slot.kind === 'number') {
     const count = NUMBERS_BY_COLOR.filter((n) => n.color === slot.color).length || 7;
     return (slot.color === 'red' ? W.red : W.black) / count;
@@ -92,10 +94,24 @@ function slotWeight(slot) {
     const sumP = Object.values(prizes).reduce((s, p) => s + p.weight, 0) || 1;
     return W.prize * ((prizes[slot.prizeId]?.weight ?? 1) / sumP);
   }
-  if (slot.kind === 'loss') return W.loss / (WHEEL_SLOTS.filter((s) => s.kind === 'loss').length || 2);
-  if (slot.kind === 'trap') return W.trap / (WHEEL_SLOTS.filter((s) => s.kind === 'trap').length || 2);
-  if (slot.kind === 'jackpot') return W.jackpot;
+  if (slot.kind === 'loss') return bad * W.loss / (WHEEL_SLOTS.filter((s) => s.kind === 'loss').length || 2);
+  if (slot.kind === 'trap') return bad * W.trap / (WHEEL_SLOTS.filter((s) => s.kind === 'trap').length || 2);
+  if (slot.kind === 'jackpot') return W.jackpot * (ctx.jackpotMul ?? 1);
   return 1;
+}
+
+/** Texto pequeño bajo cada tipo de apuesta. */
+function betTypeSub(id) {
+  const P = CONFIG.roulette.payouts;
+  switch (id) {
+    case 'red': case 'black': return `Pago x${P.color}`;
+    case 'even': case 'odd': return `Pago x${P.parity}`;
+    case 'prize': return 'Botín + x1.8–x4';
+    case 'pleno': return `Pago x${P.pleno}`;
+    case 'chaos': return `💀/☣ x${P.chaos}`;
+    case 'jackpot': return `Solo 777 x${P.jackpotDirect}`;
+  }
+  return '';
 }
 
 // =============================================================
@@ -141,6 +157,10 @@ export class RouletteSystem {
     this.onClose = null;          // ({ skipped }) => void
     this.onSpinResolved = null;   // ({ outcome, stake, chipsWon, jackpot }) => void
     this.expanded = false;
+    this.playerLevel = 1;         // desbloquea modificadores
+    this.jackpotMul = 1;          // Hora del jackpot
+    this.mods = new Set();        // modificadores elegidos para la próxima tirada
+    this.spinMods = new Set();    // modificadores de la tirada en curso
 
     // Estado de sesión
     this.isOpen = false;
@@ -237,22 +257,11 @@ export class RouletteSystem {
 
               <div class="rl-section-label">1. TIPO DE APUESTA</div>
               <div class="rl-bet-types" id="rl-bet-types">
-                <button type="button" class="rl-type-btn active" data-type="red">
-                  <span class="rl-dot red"></span>
-                  <div><b>ROJO</b><small>Pago x${CONFIG.roulette.payouts.color}</small></div>
-                </button>
-                <button type="button" class="rl-type-btn" data-type="black">
-                  <span class="rl-dot black"></span>
-                  <div><b>NEGRO</b><small>Pago x${CONFIG.roulette.payouts.color}</small></div>
-                </button>
-                <button type="button" class="rl-type-btn" data-type="prize">
-                  <span class="rl-dot prize">★</span>
-                  <div><b>ZONA PREMIOS</b><small>Botín + x1.8–x4</small></div>
-                </button>
-                <button type="button" class="rl-type-btn" data-type="pleno">
-                  <span class="rl-dot pleno">#</span>
-                  <div><b>NÚMERO PLENO</b><small>Pago x${CONFIG.roulette.payouts.pleno}</small></div>
-                </button>
+                ${CONFIG.roulette.betTypes.map((b) => `
+                <button type="button" class="rl-type-btn" data-type="${b.id}">
+                  <span class="rl-dot ${b.dot}">${b.icon ?? ''}</span>
+                  <div><b>${b.label}</b><small>${betTypeSub(b.id)}</small></div>
+                </button>`).join('')}
               </div>
 
               <!-- Rejilla de números para Pleno -->
@@ -281,6 +290,18 @@ export class RouletteSystem {
                   <button type="button" class="rl-quick" data-pct="0.1">10 %</button>
                   <button type="button" class="rl-quick" data-pct="0.5">50 %</button>
                   <button type="button" class="rl-quick" data-pct="1">TODO</button>
+                </div>
+              </div>
+
+              <div id="rl-mods-section">
+                <div class="rl-section-label">3. MODIFICADORES (OPCIONAL)</div>
+                <div class="rl-mods" id="rl-mods">
+                  ${Object.entries(CONFIG.roulette.modifiers).map(([id, m]) => `
+                  <button type="button" class="rl-mod-btn" data-mod="${id}" title="${m.desc}">
+                    <span class="rl-mod-icon">${m.icon}</span>
+                    <div><b>${m.label}</b><small>${m.costPct ? `+${Math.round(m.costPct * 100)}% coste` : 'sin coste'}</small></div>
+                    <span class="rl-mod-lock">🔒 NV ${m.unlockLevel}</span>
+                  </button>`).join('')}
                 </div>
               </div>
 
@@ -334,6 +355,8 @@ export class RouletteSystem {
       wagerSection: root.querySelector('#rl-wager-section'),
       betAmount: root.querySelector('#rl-bet-amount'),
       payoutPreview: root.querySelector('#rl-payout-preview'),
+      mods: root.querySelector('#rl-mods'),
+      modsSection: root.querySelector('#rl-mods-section'),
       noChips: root.querySelector('#rl-no-chips'),
       btnSpin: root.querySelector('#rl-btn-spin'),
       resBadge: root.querySelector('#rl-res-badge'),
@@ -356,10 +379,43 @@ export class RouletteSystem {
     this.el.legend.innerHTML = `
       <div class="rl-legend-row">${prizesHtml}</div>
       <div class="rl-legend-row specials">
-        <span style="color:#ffd23a">★ JACKPOT x${CONFIG.roulette.payouts.jackpot}+Arma</span>
+        <span style="color:#ffd23a">★ JACKPOT x${CONFIG.roulette.payouts.jackpot}+Arma (x${CONFIG.roulette.payouts.jackpotDirect} directo)</span>
         <span style="color:#ff5555">💀 PIERDE</span>
-        <span style="color:#b8ff3a">☣ TRAMPA</span>
+        <span style="color:#b8ff3a">☣ TRAMPA (CAOS x${CONFIG.roulette.payouts.chaos})</span>
       </div>`;
+  }
+
+  /** Nivel del jugador: desbloquea modificadores de tirada. */
+  setPlayerLevel(level) {
+    this.playerLevel = level;
+    for (const id of [...this.mods]) if (!this.isModUnlocked(id)) this.mods.delete(id);
+    if (this.isOpen) this.syncUI();
+  }
+
+  isModUnlocked(id) {
+    return this.playerLevel >= (CONFIG.roulette.modifiers[id]?.unlockLevel ?? 99);
+  }
+
+  /** Hora del jackpot: multiplica el peso de las casillas 777. */
+  setJackpotMul(m) {
+    this.jackpotMul = m;
+  }
+
+  /** Fichas extra que cuestan los modificadores activos para una apuesta. */
+  modsCost(stake) {
+    let pct = 0;
+    for (const id of this.mods) pct += CONFIG.roulette.modifiers[id]?.costPct ?? 0;
+    return Math.ceil(stake * pct);
+  }
+
+  /** Multiplicador de pago de una apuesta ganadora según el tipo. */
+  basePayout(slot) {
+    const cfg = CONFIG.roulette;
+    if (slot.kind === 'jackpot') return this.betType === 'jackpot' ? cfg.payouts.jackpotDirect : cfg.payouts.jackpot;
+    if (this.betType === 'pleno') return this.expanded ? cfg.expanded.plenoPayout : cfg.payouts.pleno;
+    if (this.betType === 'even' || this.betType === 'odd') return cfg.payouts.parity;
+    if (this.betType === 'chaos') return cfg.payouts.chaos;
+    return cfg.payouts.color;
   }
 
   /** Activa o desactiva la ruleta expandida (28 casillas, desbloqueable en Arsenal). */
@@ -433,6 +489,17 @@ export class RouletteSystem {
       initAudio();
       sfx.uiClick();
       this.betType = btn.dataset.type;
+      this.syncUI();
+    });
+
+    // Modificadores
+    this.el.mods.addEventListener('click', (e) => {
+      const btn = e.target.closest('.rl-mod-btn');
+      if (!btn || btn.disabled || this.spinning || this.phase === 'double_bet') return;
+      initAudio();
+      const id = btn.dataset.mod;
+      if (this.mods.has(id)) this.mods.delete(id); else this.mods.add(id);
+      sfx.uiClick();
       this.syncUI();
     });
 
@@ -528,9 +595,8 @@ export class RouletteSystem {
 
     const coins = this.getCoins();
     this.betAmount = coins > 0 ? clamp(Math.max(1, Math.round(coins * 0.2)), CONFIG.roulette.minBet, coins) : 0;
-    if (this.betType !== 'red' && this.betType !== 'black' && this.betType !== 'prize' && this.betType !== 'pleno') {
-      this.betType = 'red';
-    }
+    if (!CONFIG.roulette.betTypes.some((b) => b.id === this.betType)) this.betType = 'red';
+    for (const id of [...this.mods]) if (!this.isModUnlocked(id)) this.mods.delete(id);
 
     this.root.className = 'roulette-overlay';
     this.el.readout.textContent = coins > 0 ? 'ELIGE TU APUESTA' : 'SIN FICHAS DISPONIBLES';
@@ -612,6 +678,14 @@ export class RouletteSystem {
       this.el.doubleInfo.textContent = `EN JUEGO: ${stake} FICHAS (${this.doublesUsed}/${cfg.maxDoubles})`;
     }
     this.el.wagerSection.classList.toggle('hidden', isDouble);
+    this.el.modsSection.classList.toggle('hidden', isDouble);
+    for (const btn of this.el.mods.querySelectorAll('.rl-mod-btn')) {
+      const id = btn.dataset.mod;
+      const unlocked = this.isModUnlocked(id);
+      btn.disabled = this.spinning || !unlocked;
+      btn.classList.toggle('locked', !unlocked);
+      btn.classList.toggle('active', this.mods.has(id));
+    }
 
     for (const btn of this.el.betTypes.querySelectorAll('.rl-type-btn')) {
       const t = btn.dataset.type;
@@ -628,17 +702,30 @@ export class RouletteSystem {
     this.el.betAmount.textContent = stake;
 
     const noChips = !isDouble && coins <= 0;
+    const extra = isDouble ? 0 : this.modsCost(stake);
+    const cantAfford = !isDouble && stake + extra > coins;
     this.el.noChips.classList.toggle('hidden', !noChips);
-    this.el.btnSpin.disabled = this.spinning || noChips || stake <= 0;
-    this.el.btnSpin.textContent = isDouble ? `🎲 GIRAR DOBLE O NADA (${stake})` : '🎰 GIRAR RULETA';
+    this.el.btnSpin.disabled = this.spinning || noChips || stake <= 0 || cantAfford;
+    this.el.btnSpin.textContent = isDouble
+      ? `🎲 GIRAR DOBLE O NADA (${stake})`
+      : extra > 0 ? `🎰 GIRAR (${stake} + ${extra} MODIF.)` : '🎰 GIRAR RULETA';
 
     // Vista previa de pago potencial
     if (noChips) {
       this.el.payoutPreview.textContent = '';
     } else {
-      const mul = this.streakMultiplier;
+      const mul = this.streakMultiplier * (this.mods.has('highStakes') && !isDouble ? cfg.modifiers.highStakes.payoutMul : 1);
       let text = '';
-      if (this.betType === 'red' || this.betType === 'black') {
+      if (this.betType === 'even' || this.betType === 'odd') {
+        const win = Math.round(stake * cfg.payouts.parity * mul);
+        text = `PREMIO ${this.betType === 'even' ? 'PAR' : 'IMPAR'}: +${win} FICHAS (x${cfg.payouts.parity})`;
+      } else if (this.betType === 'chaos') {
+        const win = Math.round(stake * cfg.payouts.chaos * mul);
+        text = `CAOS (💀 o ☣): +${win} FICHAS (x${cfg.payouts.chaos}) · sin modificador de trampa`;
+      } else if (this.betType === 'jackpot') {
+        const win = Math.round(stake * cfg.payouts.jackpotDirect * mul);
+        text = `777 DIRECTO: +${win} FICHAS (x${cfg.payouts.jackpotDirect}) + arma legendaria`;
+      } else if (this.betType === 'red' || this.betType === 'black') {
         const win = Math.round(stake * cfg.payouts.color * mul);
         text = `PREMIO ESTIMADO: +${win} FICHAS (x${cfg.payouts.color}${mul > 1 ? ` × ${mul.toFixed(2)} racha` : ''})`;
       } else if (this.betType === 'pleno') {
@@ -683,14 +770,20 @@ export class RouletteSystem {
   // =============================================================
   rollOutcome() {
     const cfg = CONFIG.roulette;
-    const weighted = WHEEL_SLOTS.map((s) => [s, slotWeight(s)]);
+    const M = cfg.modifiers;
+    const ctx = {
+      jackpotMul: this.jackpotMul,
+      badMul: this.spinMods.has('highStakes') ? M.highStakes.badWeightMul : 1,
+    };
+    const loadedMul = this.spinMods.has('loaded') ? M.loaded.winWeightMul : 1;
+    const weighted = WHEEL_SLOTS.map((s) => [s, slotWeight(s, ctx) * (this.doesSlotWin(s) ? loadedMul : 1)]);
     let target = pickWeighted(weighted);
 
     // Evaluar si la tirada resulta en fallo (para posible casi-gane dramático)
     const isWin = this.doesSlotWin(target);
     let nearMissDir = 0; // -1 o +1 indica hacia qué lado está la casilla que casi toca
 
-    if (!isWin && target.kind !== 'trap' && target.kind !== 'loss' && Math.random() < cfg.nearMissChance) {
+    if (!isWin && target.kind !== 'trap' && target.kind !== 'loss' && this.betType !== 'chaos' && Math.random() < cfg.nearMissChance) {
       // Buscar una casilla emocionante para hacer casi-gane (JACKPOT o el Pleno del jugador)
       const teaseIdx = this.betType === 'pleno'
         ? (NUMBERS_BY_COLOR.find((n) => n.num === this.betNumber)?.index ?? 0)
@@ -714,7 +807,11 @@ export class RouletteSystem {
 
   doesSlotWin(slot) {
     if (slot.kind === 'jackpot') return true;
+    if (this.betType === 'chaos') return slot.kind === 'loss' || slot.kind === 'trap';
     if (slot.kind === 'loss' || slot.kind === 'trap') return false;
+    if (this.betType === 'jackpot') return false;
+    if (this.betType === 'even') return slot.kind === 'number' && slot.num % 2 === 0;
+    if (this.betType === 'odd') return slot.kind === 'number' && slot.num % 2 === 1;
     if (this.betType === 'red') return slot.color === 'red';
     if (this.betType === 'black') return slot.color === 'black';
     if (this.betType === 'prize') return slot.kind === 'prize';
@@ -728,13 +825,16 @@ export class RouletteSystem {
     if (stake <= 0) { sfx.denied(); return; }
 
     if (!isDouble) {
-      if (!this.onSpend?.(stake)) { sfx.denied(); return; }
+      const extra = this.modsCost(stake);
+      if (!this.onSpend?.(stake + extra)) { sfx.denied(); return; }
+      this.spinMods = new Set(this.mods);
       this.initialStake = stake;
       this.activeStake = stake;
       this.doublesUsed = 0;
       this.pendingChips = 0;
     }
 
+    if (isDouble) this.spinMods = new Set(); // Doblar o nada: sin modificadores
     this.phase = 'spin';
     this.settledSlot = -1;
     const { target, nearMissDir } = this.rollOutcome();
@@ -890,7 +990,8 @@ export class RouletteSystem {
     const cfg = CONFIG.roulette;
     const stake = this.activeStake;
     const streakBefore = this.streak;
-    const mult = this.streakMultiplier;
+    const M = cfg.modifiers;
+    const mult = this.streakMultiplier * (this.spinMods.has('highStakes') ? M.highStakes.payoutMul : 1);
 
     let outcome = 'lose'; // 'win' | 'prize' | 'jackpot' | 'lose' | 'bust' | 'trap'
     let chipsWon = 0;
@@ -903,7 +1004,7 @@ export class RouletteSystem {
     if (slot.kind === 'jackpot') {
       outcome = 'jackpot';
       this.streak++;
-      const betWin = Math.round(stake * cfg.payouts.jackpot * mult);
+      const betWin = Math.round(stake * this.basePayout(slot) * mult);
       chipsWon = betWin + cfg.jackpot.chips;
       this.pendingChips = chipsWon;
       title = '★ ¡JACKPOT 777! ★';
@@ -920,6 +1021,20 @@ export class RouletteSystem {
       this.spawnParticles(110, '#ffd23a');
       this.spawnChipRain(cfg.animation.chipRainJackpot);
       this.shakeStage(true);
+    } else if ((slot.kind === 'loss' || slot.kind === 'trap') && this.betType === 'chaos') {
+      outcome = 'win';
+      this.streak++;
+      chipsWon = Math.round(stake * cfg.payouts.chaos * mult);
+      this.pendingChips = chipsWon;
+      title = '☣ ¡EL CAOS PAGA! ☣';
+      badge = `CAOS x${cfg.payouts.chaos}`;
+      sub = `Cayó en ${slot.label}: la banca pierde esta vez`;
+      detailLines.push({ k: 'EN JUEGO / GANADO', v: `+${chipsWon} fichas`, tone: 'gold' });
+      detailLines.push({ k: 'TRAMPA', v: 'Anulada por tu apuesta', tone: 'green' });
+      sfx.rouletteWin(3);
+      this.effects.addTrauma(0.5);
+      this.spawnParticles(60, '#b8ff3a');
+      this.spawnChipRain(cfg.animation.chipRainWin);
     } else if (slot.kind === 'loss') {
       outcome = 'bust';
       this.streak = 0;
@@ -938,12 +1053,15 @@ export class RouletteSystem {
       this.streak = 0;
       this.pendingChips = 0;
       trapInfo = cfg.traps[Math.floor(Math.random() * cfg.traps.length)];
-      this.onTrap?.(trapInfo);
+      const warded = this.spinMods.has('trapWard');
+      if (!warded) this.onTrap?.(trapInfo);
       title = '¡TRAMPA ACTIVADA!';
       badge = 'ALERTA TÁCTICA ☣';
       sub = 'Pierdes la apuesta y la siguiente oleada se complica';
       detailLines.push({ k: 'FICHAS PERDIDAS', v: `-${stake}`, tone: 'red' });
-      detailLines.push({ k: 'MODIFICADOR OLEADA', v: `${trapInfo.label}: ${trapInfo.desc}`, tone: 'trap' });
+      detailLines.push(warded
+        ? { k: 'ANTITRAMPA', v: `${trapInfo.label} bloqueada`, tone: 'green' }
+        : { k: 'MODIFICADOR OLEADA', v: `${trapInfo.label}: ${trapInfo.desc}`, tone: 'trap' });
       sfx.trap();
       this.effects.addTrauma(0.75);
       this.spawnParticles(36, '#b8ff3a');
@@ -970,12 +1088,14 @@ export class RouletteSystem {
     } else if (slot.kind === 'number' && this.doesSlotWin(slot)) {
       outcome = 'win';
       this.streak++;
-      const pPay = this.expanded ? cfg.expanded.plenoPayout : cfg.payouts.pleno;
-      const baseMul = this.betType === 'pleno' ? pPay : cfg.payouts.color;
+      const baseMul = this.basePayout(slot);
+      const parity = this.betType === 'even' || this.betType === 'odd';
       chipsWon = Math.round(stake * baseMul * mult);
       this.pendingChips = chipsWon;
-      title = this.betType === 'pleno' ? `★ ¡PLENO #${slot.num}! ★` : `¡ACIERTO ${slot.color === 'red' ? 'ROJO' : 'NEGRO'}!`;
-      badge = this.betType === 'pleno' ? `PLENO x${baseMul}` : `COLOR x${baseMul}`;
+      title = this.betType === 'pleno' ? `★ ¡PLENO #${slot.num}! ★`
+        : parity ? `¡ACIERTO ${this.betType === 'even' ? 'PAR' : 'IMPAR'}!`
+          : `¡ACIERTO ${slot.color === 'red' ? 'ROJO' : 'NEGRO'}!`;
+      badge = this.betType === 'pleno' ? `PLENO x${baseMul}` : parity ? `PARIDAD x${baseMul}` : `COLOR x${baseMul}`;
       sub = `La bolita cayó en el ${slot.num} (${slot.color === 'red' ? 'Rojo' : 'Negro'})`;
       detailLines.push({ k: 'EN JUEGO / GANADO', v: `+${chipsWon} fichas`, tone: 'gold' });
       if (mult > 1) detailLines.push({ k: 'RACHA APLICADA', v: `x${mult.toFixed(2)} (${streakBefore} seguidas)`, tone: 'amber' });
@@ -1001,6 +1121,15 @@ export class RouletteSystem {
       if (nearMiss) sfx.nearMiss();
       else sfx.lose();
       this.effects.addTrauma(0.2);
+    }
+
+    // Seguro: si se pierde, devuelve parte de la apuesta
+    if ((outcome === 'lose' || outcome === 'bust' || outcome === 'trap') && this.spinMods.has('insurance')) {
+      const refund = Math.floor(stake * M.insurance.refund);
+      if (refund > 0) {
+        this.onAddCoins?.(refund);
+        detailLines.push({ k: 'SEGURO', v: `+${refund} fichas devueltas`, tone: 'green' });
+      }
     }
 
     // Registrar en historial

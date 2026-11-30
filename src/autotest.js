@@ -16,6 +16,8 @@
 //  transición de mapa) y crecimiento de geometrías/texturas entre partidas.
 // =============================================================
 
+import { CONFIG } from './config.js';
+
 const DEFAULTS = {
   minutes: 5,        // duración total
   god: true,         // el bot no recibe daño (para llegar a oleadas altas)...
@@ -170,6 +172,12 @@ export class AutoTest {
     input.rightDown = false;
     input.mouseDX = input.mouseDY = 0;
 
+    // Elección de mejora: carta al azar tras una breve pausa (también encima de la ruleta)
+    if (c.perkPicker?.isOpen) {
+      this.bot.pickT = (this.bot.pickT ?? 0.6) - dt;
+      if (this.bot.pickT <= 0) { this.bot.pickT = 0.6; c.perkPicker.pickRandom(); }
+      return;
+    }
     if (c.roulette.isOpen) { this.playRoulette(dt); return; }
     if (c.slots.busy || c.game.transitioning) return;
 
@@ -178,6 +186,13 @@ export class AutoTest {
     const target = this.pickTarget();
     if (target) {
       this.fight(target, dt);
+      // Gadgets de vez en cuando (cubre granadas, desplegables y minas)
+      b.gadgetT = (b.gadgetT ?? 4) - dt;
+      if (b.gadgetT <= 0 && c.gadgets) {
+        b.gadgetT = 5 + Math.random() * 8;
+        const keys = Object.values(CONFIG.gadgets.types).map((g) => g.key);
+        input.pressed.add(keys[Math.floor(Math.random() * keys.length)]);
+      }
     } else {
       this.wander(dt);
     }

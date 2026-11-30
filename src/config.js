@@ -3,6 +3,13 @@
 //  Cambia números aquí para afinar la sensación sin tocar la lógica.
 // =============================================================
 
+import { WEAPONS } from './config/weapons.js';
+import { ENEMIES } from './config/enemies.js';
+import { SLOTS } from './config/slots.js';
+import { PERKS, RELICS, CURSES } from './config/perks.js';
+import { GADGETS } from './config/gadgets.js';
+import { EVENTS } from './config/events.js';
+
 export const CONFIG = {
   // --- Render y postprocesado ---
   render: {
@@ -187,63 +194,8 @@ export const CONFIG = {
     viewOffset: { x: 0.2, y: -0.22, z: -0.38 }, // posición del arma respecto a la cámara
   },
 
-  // --- Arsenal ---
-  // damage: por bala/perdigón · fireRate: disparos/s · pellets: perdigones por disparo
-  // spread: dispersión · magazine: cargador · reserve: munición de reserva (Infinity = infinita)
-  // reloadTime: s · recoilKick: retroceso del modelo · cameraKick: salto de cámara
-  // shootTrauma: screen shake por disparo · pierce: atraviesa enemigos
-  // zoomFov: apuntado con clic derecho · projectile: dispara granadas · splash: balas explosivas
-  weapons: {
-    maxSlots: 3,              // armas que puedes llevar a la vez
-    startWeapon: 'rifle',
-    switchTime: 0.3,          // segundos para cambiar de arma
-    prizePool: ['smg', 'shotgun', 'sniper', 'launcher'], // armas que puede dar una tragaperras
-    upgrades: {               // mejora de arma (premio 🔧🔧): una al azar
-      damage: 0.2,            // +20% daño
-      fireRate: 0.15,         // +15% cadencia
-      magazine: 0.3,          // +30% cargador
-    },
-    types: {
-      rifle: {
-        name: 'Fusil de asalto', short: 'FUSIL',
-        damage: 20, fireRate: 9, pellets: 1, spread: 0.008, range: 150,
-        magazine: 30, reserve: Infinity, reloadTime: 1.6, headshotMultiplier: 2.5,
-        recoilKick: 0.35, cameraKick: 0.012, shootTrauma: 0.1,
-      },
-      smg: {
-        name: 'Subfusil', short: 'SUBFUSIL',
-        damage: 13, fireRate: 15, pellets: 1, spread: 0.022, range: 80,
-        magazine: 40, reserve: 240, reloadTime: 1.3, headshotMultiplier: 2,
-        recoilKick: 0.22, cameraKick: 0.007, shootTrauma: 0.06,
-      },
-      shotgun: {
-        name: 'Escopeta táctica', short: 'ESCOPETA',
-        damage: 15, fireRate: 1.6, pellets: 9, spread: 0.075, range: 40,
-        magazine: 6, reserve: 36, reloadTime: 2.2, headshotMultiplier: 1.5,
-        recoilKick: 1, cameraKick: 0.05, shootTrauma: 0.4,
-      },
-      sniper: {
-        name: 'Rifle de precisión', short: 'PRECISIÓN',
-        damage: 170, fireRate: 1.2, pellets: 1, spread: 0.03, aimSpread: 0, range: 300,
-        magazine: 5, reserve: 25, reloadTime: 2.4, headshotMultiplier: 3, pierce: true, zoomFov: 28,
-        recoilKick: 1, cameraKick: 0.06, shootTrauma: 0.35,
-      },
-      launcher: {
-        name: 'Lanzagranadas', short: 'LANZAGR.',
-        damage: 160, fireRate: 1.1, pellets: 1, spread: 0.01, range: 0,
-        magazine: 4, reserve: 16, reloadTime: 2.6, headshotMultiplier: 1,
-        projectile: { speed: 28, gravity: 14, radius: 4.5 }, // radio de explosión
-        recoilKick: 1, cameraKick: 0.05, shootTrauma: 0.3,
-      },
-      legendary: {
-        name: 'AURUM-777', short: 'AURUM ★', legendary: true,
-        damage: 32, fireRate: 13, pellets: 1, spread: 0.01, range: 200,
-        magazine: 77, reserve: 777, reloadTime: 1.4, headshotMultiplier: 2.5,
-        splash: { radius: 1.8, factor: 0.5 }, // balas explosivas: 50% del daño en área
-        recoilKick: 0.3, cameraKick: 0.01, shootTrauma: 0.12,
-      },
-    },
-  },
+  // --- Arsenal: armas, munición por tipo, rarezas y modificadores (config/weapons.js) ---
+  weapons: WEAPONS,
 
   // --- Potenciadores temporales ---
   buffs: {
@@ -251,63 +203,23 @@ export const CONFIG = {
     speed: { name: 'VELOCIDAD', icon: '⚡', duration: 15, multiplier: 1.4 },
     invuln: { name: 'INVULNERABLE', icon: '✨', duration: 5 },
     shield: { name: 'ESCUDO', icon: '🛡️', duration: 20, amount: 60 }, // absorbe 60 de daño
+    regenBoost: { name: 'ESTIMULANTE', icon: '💉', duration: 15, regen: 6 }, // +6 de cura por segundo
   },
+  randomBuffs: ['doubleDamage', 'speed', 'invuln'], // los que salen en "POTENCIADOR"
 
-  // --- Tragaperras ---
-  slots: {
-    interactRange: 2.4,       // distancia para que aparezca "[E] Jugar"
-    spinSpeed: 24,            // símbolos por segundo mientras giran
-    reelStopTimes: [0.9, 1.5, 2.1], // cuándo empieza a frenar cada rodillo
-    nearMissExtra: 1.1,       // segundos extra de suspense en el tercer rodillo
-    nearMissChance: 0.35,     // en un "NADA", probabilidad de mostrar 7-7-✗
-    resultTime: 1.8,          // cuánto se muestra el resultado
-    machineLights: true,      // luz puntual de color en cada máquina (rendimiento)
-    // Máquinas: posición fija, coste, usos por oleada y perfil de probabilidades
-    machines: [
-      { name: 'CEREZA LOCA', x: -31.4, z: -20, ry: Math.PI / 2, cost: 5, usesPerWave: 4, color: 0xff2bd6, odds: 'cheap' },
-      { name: 'BALA DE ORO', x: 12, z: -31.4, ry: 0, cost: 12, usesPerWave: 3, color: 0xffc400, odds: 'standard' },
-      { name: 'NEÓN 777', x: 31.4, z: 4, ry: -Math.PI / 2, cost: 20, usesPerWave: 2, color: 0x00f0ff, odds: 'premium' },
-      { name: 'CALAVERA', x: -6, z: 31.4, ry: Math.PI, cost: 8, usesPerWave: 3, color: 0x7cff3a, odds: 'risky' },
-      { name: 'GRAN JACKPOT', x: 18.8, z: 8.6, ry: -Math.PI / 2, cost: 40, usesPerWave: 1, color: 0xff3a3a, odds: 'highroller' },
-    ],
-    // Máquinas adicionales desbloqueables por nivel (Arsenal)
-    extraMachines: [
-      { id: 'slot_vip', name: 'DIAMANTE NEGRO', x: -31.4, z: 16, ry: Math.PI / 2, cost: 28, usesPerWave: 2, color: 0x9b5cff, odds: 'vip' },
-      { id: 'slot_platinum', name: 'FORTUNA PLATINO', x: 31.4, z: -18, ry: -Math.PI / 2, cost: 50, usesPerWave: 2, color: 0x4df3ff, odds: 'platinum' },
-    ],
-    // Multiplicadores de peso por rareza según el perfil de la máquina
-    oddsProfiles: {
-      cheap:      { common: 1.3, uncommon: 0.9, rare: 0.6, legendary: 0.4, trap: 1.0 },
-      standard:   { common: 1.0, uncommon: 1.0, rare: 1.0, legendary: 1.0, trap: 1.0 },
-      premium:    { common: 0.7, uncommon: 1.2, rare: 1.6, legendary: 2.2, trap: 0.8 },
-      risky:      { common: 0.8, uncommon: 1.0, rare: 1.8, legendary: 1.5, trap: 2.2 },
-      highroller: { common: 0.5, uncommon: 1.0, rare: 2.2, legendary: 5.0, trap: 1.2 },
-      vip:        { common: 0.55, uncommon: 1.25, rare: 2.4, legendary: 3.4, trap: 0.6 },
-      platinum:   { common: 0.35, uncommon: 1.15, rare: 2.8, legendary: 6.2, trap: 0.5 },
-    },
-    symbols: {
-      cherry: '🍒', heart: '❤️', medkit: '🧰', ammo: '📦', shield: '🛡️',
-      bolt: '⚡', wrench: '🔧', gun: '🔫', skull: '💀', seven: '7️⃣',
-    },
-    // Tabla de premios: symbol + match (2 o 3 iguales) definen lo que sale en los rodillos.
-    // weight = probabilidad relativa (antes de aplicar el perfil de la máquina).
-    prizes: {
-      nothing:   { label: 'NADA', rarity: 'common', weight: 30, symbol: null, match: 0 },
-      refund:    { label: 'FICHAS DEVUELTAS', rarity: 'common', weight: 16, symbol: 'cherry', match: 2 },
-      chipRain:  { label: 'LLUVIA DE FICHAS', rarity: 'uncommon', weight: 5, symbol: 'cherry', match: 3, multiplier: 4 },
-      healSmall: { label: 'CURA PEQUEÑA', rarity: 'common', weight: 10, symbol: 'heart', match: 2, amount: 25 },
-      healBig:   { label: 'CURA GRANDE', rarity: 'uncommon', weight: 6, symbol: 'heart', match: 3, amount: 60 },
-      medkit:    { label: 'BOTIQUÍN COMPLETO', rarity: 'rare', weight: 2.5, symbol: 'medkit', match: 3 },
-      ammo:      { label: 'MUNICIÓN', rarity: 'common', weight: 9, symbol: 'ammo', match: 2 },
-      shield:    { label: 'ESCUDO', rarity: 'uncommon', weight: 6, symbol: 'shield', match: 2 },
-      powerup:   { label: 'POTENCIADOR', rarity: 'uncommon', weight: 7, symbol: 'bolt', match: 2 },
-      upgrade:   { label: 'MEJORA DE ARMA', rarity: 'rare', weight: 5, symbol: 'wrench', match: 2 },
-      weapon:    { label: 'ARMA NUEVA', rarity: 'rare', weight: 4, symbol: 'gun', match: 3 },
-      jam:       { label: '¡ATASCADA!', rarity: 'trap', weight: 4, symbol: 'skull', match: 2 },
-      ambush:    { label: '¡EMBOSCADA!', rarity: 'trap', weight: 3, symbol: 'skull', match: 3, count: [2, 4] },
-      jackpot:   { label: 'J A C K P O T', rarity: 'legendary', weight: 0.6, symbol: 'seven', match: 3, chips: 60 },
-    },
-  },
+  // --- Mejoras roguelike, reliquias y maldiciones (config/perks.js) ---
+  perks: PERKS,
+  relics: RELICS,
+  curses: CURSES,
+
+  // --- Gadgets con tecla propia y cooldown (config/gadgets.js) ---
+  gadgets: GADGETS,
+
+  // --- Eventos dinámicos del mapa (config/events.js) ---
+  events: EVENTS,
+
+  // --- Tragaperras: máquinas, temas, símbolos y premios (config/slots.js) ---
+  slots: SLOTS,
 
   // --- Audio (sintetizado con Web Audio, sin archivos) ---
   audio: {
@@ -390,8 +302,32 @@ export const CONFIG = {
     // Pagos base según tipo de apuesta
     payouts: {
       color: 2,               // Rojo / Negro: x2
+      parity: 2,              // Par / Impar: x2
       pleno: 12,              // Número concreto (1-14): x12
       jackpot: 10,            // Multiplicador extra sobre la apuesta al caer en JACKPOT
+      chaos: 5,               // Apuesta al CAOS: gana si cae en Pérdida o Trampa (sin modificador)
+      jackpotDirect: 25,      // Apuesta directa al 777
+    },
+
+    // Tipos de apuesta (orden de los botones). label/sub se muestran en el panel
+    betTypes: [
+      { id: 'red',     label: 'ROJO',         dot: 'red' },
+      { id: 'black',   label: 'NEGRO',        dot: 'black' },
+      { id: 'even',    label: 'PAR',          dot: 'even',  icon: '2' },
+      { id: 'odd',     label: 'IMPAR',        dot: 'odd',   icon: '1' },
+      { id: 'prize',   label: 'ZONA PREMIOS', dot: 'prize', icon: '★' },
+      { id: 'pleno',   label: 'NÚMERO PLENO', dot: 'pleno', icon: '#' },
+      { id: 'chaos',   label: 'CAOS',         dot: 'chaos', icon: '☣' },
+      { id: 'jackpot', label: '777 DIRECTO',  dot: 'jackpot', icon: '7' },
+    ],
+
+    // Modificadores de tirada: se activan antes de girar, cuestan un % extra de la apuesta
+    // y se desbloquean por nivel de jugador (unlockLevel)
+    modifiers: {
+      insurance:  { label: 'SEGURO',        icon: '☂', unlockLevel: 1, costPct: 0.25, refund: 0.5,    desc: 'Si pierdes, recuperas el 50% de la apuesta.' },
+      loaded:     { label: 'BOLA CARGADA',  icon: '🎱', unlockLevel: 3, costPct: 0.5, winWeightMul: 1.6, desc: 'Las casillas ganadoras pesan un 60% más.' },
+      highStakes: { label: 'ALTO VOLTAJE',  icon: '⚡', unlockLevel: 5, costPct: 0, payoutMul: 1.5, badWeightMul: 2, desc: 'Pagos x1.5, pero Pérdida y Trampa salen el doble.' },
+      trapWard:   { label: 'ANTITRAMPA',    icon: '🧿', unlockLevel: 7, costPct: 0.2, blocksTrap: true, desc: 'Una Trampa no modifica la siguiente oleada.' },
     },
 
     // Probabilidades relativas (pesos) por categoría de casilla en la ruleta
@@ -411,6 +347,7 @@ export const CONFIG = {
       shield:  { label: 'ESCUDO',         short: 'ESC.',   icon: '🛡️', color: '#5ac8ff', weight: 20, payout: 2.5, amount: 60 },
       buff:    { label: 'POTENCIADOR',    short: 'POT.',   icon: '⚡', color: '#c46bff', weight: 16, payout: 3.0 },
       upgrade: { label: 'MEJORA DE ARMA', short: 'MEJ.',   icon: '🔧', color: '#ff9a2a', weight: 11, payout: 4.0 },
+      perk:    { label: 'MEJORA ROGUELIKE', short: 'PERK', icon: '🧬', color: '#ff6bd6', weight: 9, payout: 3.0 },
     },
 
     // Premio enorme del JACKPOT
@@ -492,69 +429,12 @@ export const CONFIG = {
     showStats: true,          // arranca con el panel de rendimiento visible
     perfKey: 'F3',            // panel de rendimiento (funciona aunque `enabled` sea false)
     autotestKey: 'F8',        // inicia/detiene el test automático con bot
+    eventKey: 'KeyU',         // lanza el siguiente evento del mapa (los recorre en orden)
+    perkKey: 'KeyY',          // abre una elección de mejora de prueba
   },
 
-  // --- Enemigos (soldados) ---
-  // health: vida base · speed: m/s · meleeDamage: daño al contacto
-  // armor: % de daño que absorbe (0..1) · scale: tamaño del modelo
-  // coins: [min, max] fichas que suelta · ranged: null = solo cuerpo a cuerpo
-  enemies: {
-    types: {
-      grunt: {
-        name: 'Soldado raso',
-        health: 90, speed: 3.2, meleeDamage: 15, armor: 0, scale: 1.0,
-        uniform: 0x5b6b3a, vest: 0x4a5530, helmet: 0x4f5a34,
-        coins: [1, 2], ranged: null,
-      },
-      rifleman: {
-        name: 'Fusilero',
-        health: 120, speed: 4.6, meleeDamage: 12, armor: 0, scale: 1.0,
-        uniform: 0x6e6247, vest: 0x584e37, helmet: 0x5a5440,
-        coins: [2, 3],
-        ranged: {
-          range: 24,            // distancia máxima a la que dispara
-          preferredRange: 13,   // se detiene a esta distancia y hace strafe
-          fireInterval: 1.5,    // segundos entre disparos/ráfagas
-          burst: 1,             // balas por ráfaga
-          burstInterval: 0,
-          damage: 10,
-          bulletSpeed: 36,      // balas visibles y esquivables
-          spread: 0.07,         // imprecisión
-        },
-      },
-      elite: {
-        name: 'Élite',
-        health: 320, speed: 4.0, meleeDamage: 20, armor: 0.15, scale: 1.06,
-        uniform: 0x2f3236, vest: 0x1b1d20, helmet: 0x7a1e1a, // casco granate, chaleco negro
-        coins: [4, 6],
-        ranged: {
-          range: 28, preferredRange: 15, fireInterval: 2.4,
-          burst: 4, burstInterval: 0.09, damage: 9, bulletSpeed: 44, spread: 0.045,
-        },
-      },
-      heavy: {
-        name: 'Pesado',
-        health: 750, speed: 2.1, meleeDamage: 35, armor: 0.3, scale: 1.45,
-        uniform: 0x4a4a42, vest: 0x2d2e29, helmet: 0x3a3b35,
-        coins: [7, 10], ranged: null,
-      },
-      boss: {
-        name: 'Jefe Comandante',
-        health: 2200, speed: 2.6, meleeDamage: 45, armor: 0.35, scale: 1.72,
-        uniform: 0x2b1d24, vest: 0x18151a, helmet: 0xb8860b,
-        coins: [20, 30],
-        ranged: {
-          range: 34, preferredRange: 17, fireInterval: 2.1,
-          burst: 5, burstInterval: 0.08, damage: 11, bulletSpeed: 46, spread: 0.04,
-        },
-      },
-    },
-    hitFlashTime: 0.07,       // duración del flash al recibir un impacto
-    spawnDropHeight: 4.5,     // saltan desde lo alto del muro
-    corpseTime: 4,            // segundos que el cuerpo queda en el suelo
-    lineOfSightInterval: 0.25,// cada cuánto comprueban si te ven
-    minSpawnDistance: 14,     // distancia mínima al jugador al aparecer
-  },
+  // --- Enemigos: tipos, IA y estados (config/enemies.js) ---
+  enemies: ENEMIES,
 
   // --- Balas enemigas ---
   enemyBullets: {
@@ -579,10 +459,18 @@ export const CONFIG = {
     // Peso de cada tipo: weight + (oleada - fromWave) * perWave, limitado a max.
     // La proporción de élites/pesados crece con cada oleada.
     composition: {
-      grunt:    { fromWave: 1, weight: 1.0, perWave: 0, max: 1 },
-      rifleman: { fromWave: 1, weight: 0.3, perWave: 0.1, max: 1 },
-      elite:    { fromWave: 3, weight: 0.15, perWave: 0.07, max: 0.9 },
-      heavy:    { fromWave: 4, weight: 0.1, perWave: 0.05, max: 0.6 },
+      grunt:       { fromWave: 1, weight: 1.0, perWave: 0, max: 1 },
+      rifleman:    { fromWave: 1, weight: 0.3, perWave: 0.1, max: 1 },
+      kamikaze:    { fromWave: 2, weight: 0.12, perWave: 0.04, max: 0.5 },
+      elite:       { fromWave: 3, weight: 0.15, perWave: 0.07, max: 0.9 },
+      sniper:      { fromWave: 3, weight: 0.1, perWave: 0.03, max: 0.4 },
+      drone:       { fromWave: 3, weight: 0.12, perWave: 0.04, max: 0.5 },
+      heavy:       { fromWave: 4, weight: 0.1, perWave: 0.05, max: 0.6 },
+      grenadier:   { fromWave: 4, weight: 0.1, perWave: 0.04, max: 0.45 },
+      shield:      { fromWave: 4, weight: 0.1, perWave: 0.04, max: 0.45 },
+      medic:       { fromWave: 5, weight: 0.08, perWave: 0.03, max: 0.35 },
+      infiltrator: { fromWave: 6, weight: 0.08, perWave: 0.04, max: 0.4 },
+      commander:   { fromWave: 7, weight: 0.05, perWave: 0.02, max: 0.2 },
     },
   },
 
@@ -638,12 +526,18 @@ export const CONFIG = {
       elite: 0.25,
       heavy: 0.45,
       boss:  0.75,
+      shield: 0.25,
+      medic: 0.2,
+      grenadier: 0.15,
+      sniper: 0.2,
+      commander: 0.7,
     },
     // Pesos de rareza según quién suelte la caja
     dropRarityWeights: {
       elite: { common: 56, rare: 30, epic: 11, legendary: 3 },
       heavy: { common: 36, rare: 38, epic: 19, legendary: 7 },
       boss:  { common: 8,  rare: 34, epic: 36, legendary: 22 },
+      commander: { common: 20, rare: 40, epic: 28, legendary: 12 },
     },
     // Cofres especiales de pago en puntos fijos del mapa (mejores probabilidades)
     paidRarityWeights: {
@@ -670,10 +564,12 @@ export const CONFIG = {
         { type: 'buff',    weight: 20, buff: 'shield',   label: 'PLACA BALÍSTICA',   icon: '🛡️' },
         { type: 'upgrade', weight: 20, count: 1,         label: 'MEJORA DE ARMA',    icon: '🔧' },
         { type: 'weapon',  weight: 16,                   label: 'ARMA DE CAMPAÑA',   icon: '🔫' },
+        { type: 'gadgets', weight: 10, chips: 6,         label: 'KIT DE GADGETS',    icon: '💣' },
       ],
       epic: [
         { type: 'chips',   weight: 22, min: 36, max: 56, label: 'ALijo DE FICHAS',   icon: '💰' },
-        { type: 'weapon',  weight: 24, upgrade: true,    label: 'ARMA MEJORADA',     icon: '🔫' },
+        { type: 'weapon',  weight: 24, upgrade: true, minRarity: 'rare', label: 'ARMA MEJORADA', icon: '🔫' },
+        { type: 'perkPick', weight: 14,                  label: 'PROTOCOLO DE MEJORA', icon: '🧬' },
         { type: 'upgrade', weight: 24, count: 1, shield: 40, label: 'KIT DE ARMERÍA', icon: '🔧' },
         { type: 'buff',    weight: 18, buff: 'doubleDamage', label: 'MUNICIÓN CALIBRADA', icon: '🔥' },
         { type: 'heal',    weight: 12, full: true, shield: 40, label: 'TRAJE MÉDICO', icon: '✚' },
@@ -683,6 +579,8 @@ export const CONFIG = {
         { type: 'chips',   weight: 22, min: 75, max: 115, label: 'BOTÍN MILLONARIO',  icon: '💎' },
         { type: 'upgrade', weight: 26, count: 2,          label: 'DOBLE MEJORA',      icon: '⚒️' },
         { type: 'buff',    weight: 24, buff: 'invuln', extra: 'doubleDamage', label: 'SOBRECARGA TOTAL', icon: '✨' },
+        { type: 'relic',   weight: 16,                    label: 'RELIQUIA ANTIGUA',  icon: '🏺' },
+        { type: 'weapon',  weight: 14, minRarity: 'epic', experimental: true, label: 'PROTOTIPO EXPERIMENTAL', icon: '⚗️' },
       ],
     },
   },
@@ -690,7 +588,10 @@ export const CONFIG = {
   // --- Progresión entre partidas, desbloqueables, misiones y logros ---
   progression: {
     xp: {
-      kills: { grunt: 10, rifleman: 15, elite: 35, heavy: 55, boss: 160 },
+      kills: {
+        grunt: 10, rifleman: 15, elite: 35, heavy: 55, boss: 160,
+        sniper: 25, grenadier: 25, kamikaze: 15, shield: 40, medic: 30, infiltrator: 30, drone: 20, commander: 90,
+      },
       waveBase: 70,           // XP base al superar una oleada
       waveStep: 15,           // XP adicional por número de oleada
       chest: { common: 15, rare: 30, epic: 60, legendary: 120 },

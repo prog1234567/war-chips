@@ -20,13 +20,22 @@ export class EnemyBullets {
     this.geometry = new THREE.BoxGeometry(0.035, 0.035, 0.7).translate(0, 0, -0.35);
     // Color HDR (>1) sin tone mapping: es de lo poco que activa el bloom
     this.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.2, 0.8), toneMapped: false });
+    // Estilos por tipo de tirador (francotirador: rojo y más largo; dron: cian)
+    this.styles = {
+      normal: { material: this.material, scale: 1 },
+      sniper: { material: new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.6, 0.4), toneMapped: false }), scale: 2.2 },
+      drone: { material: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 2.6, 4), toneMapped: false }), scale: 0.8 },
+    };
     this._look = new THREE.Vector3();
   }
 
-  fire(origin, dir, speed, damage) {
+  fire(origin, dir, speed, damage, style = 'normal') {
     // Tope de seguridad: si hay demasiadas en vuelo se descarta la más antigua
     if (this.active.length >= MAX_BULLETS) this.remove(0);
     const b = this.pool.pop() || { mesh: new THREE.Mesh(this.geometry, this.material), vel: new THREE.Vector3() };
+    const st = this.styles[style] ?? this.styles.normal;
+    b.mesh.material = st.material;
+    b.mesh.scale.set(st.scale, st.scale, st.scale);
     b.mesh.position.copy(origin);
     b.mesh.lookAt(this._look.copy(origin).add(dir));
     this.scene.add(b.mesh);
@@ -119,7 +128,8 @@ export class Grenades {
         if (pos.y < 0.07 || world.pointBlocked(pos)) boom = true;
         for (const e of enemies.list) {
           const dx = pos.x - e.position.x, dz = pos.z - e.position.z;
-          if (dx * dx + dz * dz < (e.radius + 0.25) ** 2 && pos.y < e.height + 0.2) { boom = true; break; }
+          if (dx * dx + dz * dz < (e.radius + 0.25) ** 2 &&
+              pos.y > e.position.y - 0.2 && pos.y < e.position.y + e.height + 0.2) { boom = true; break; }
         }
       }
       g.mesh.rotation.x += dt * 12;
@@ -135,5 +145,78 @@ export class Grenades {
   clear() {
     for (const g of this.active) { this.scene.remove(g.mesh); this.pool.push(g.mesh); }
     this.active.length = 0;
+  }
+}
+
+// =============================================================
+//  Granadas enemigas (granadero): vuelan en arco hasta un punto,
+//  muestran un anillo rojo de aviso en el suelo y explotan.
+// =============================================================
+export class EnemyGrenades {
+  constructor(scene) {
+    this.scene = scene;
+    this.active = [];
+    this.onExplode = null; // (position, cfg) => void
+    this.geometry = new THREE.SphereGeometry(0.09, 10, 8);
+    this.material = new THREE.MeshStandardMaterial({ color: 0x2c3220, roughness: 0.6, metalness: 0.4, emissive: 0x401000 });
+    this.ringGeo = new THREE.RingGeometry(0.85, 1, 40).rotateX(-Math.PI / 2);
+    this._pos = new THREE.Vector3();
+  }
+
+  /** Lanza una granada desde `from` hasta (tx, tz) en cfg.flightTime segundos. */
+  throw(from, tx, tz, cfg, world) {
+    const lim = world.half - 1;
+    tx = Math.max(-lim, Math.min(lim, tx));
+    tz = Math.max(-lim, Math.min(lim, tz));
+    const T = cfg.flightTime;
+    const g = 18;
+    const mesh = new THREE.Mesh(this.geometry, this.material);
+    mesh.position.copy(from);
+    const ring = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({
+      color: new THREE.Color(4, 0.3, 0.2), toneMapped: false, transparent: true, opacity: 0.6,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    ring.position.set(tx, 0.06, tz);
+    ring.scale.setScalar(cfg.radius);
+    ring.userData.noSSAO = true;
+    this.scene.add(mesh, ring);
+    const vel = new THREE.Vector3((tx - from.x) / T, (0 - from.y + 0.5 * g * T * T) / T, (tz - from.z) / T);
+    this.active.push({ mesh, ring, vel, g, cfg, t: 0, landed: false, fuse: cfg.fuse + T });
+  }
+
+  update(dt, world) {
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const n = this.active[i];
+      n.t += dt;
+      n.fuse -= dt;
+      if (!n.landed) {
+        n.vel.y -= n.g * dt;
+        n.mesh.position.addScaledVector(n.vel, dt);
+        n.mesh.rotation.x += dt * 10;
+        if (n.mesh.position.y <= 0.09 || world.pointBlocked(n.mesh.position)) {
+          n.landed = true;
+          n.mesh.position.y = Math.max(0.09, n.mesh.position.y);
+        }
+      }
+      // El aviso parpadea cada vez más rápido
+      const k = 1 - Math.max(0, n.fuse) / (n.cfg.fuse + n.cfg.flightTime);
+      n.ring.material.opacity = 0.25 + 0.55 * (Math.sin(n.t * (8 + k * 30)) * 0.5 + 0.5);
+      if (n.fuse <= 0) {
+        this._pos.copy(n.landed ? n.mesh.position : n.ring.position);
+        this.onExplode?.(this._pos, n.cfg);
+        this.remove(i);
+      }
+    }
+  }
+
+  remove(i) {
+    const n = this.active[i];
+    this.scene.remove(n.mesh, n.ring);
+    n.ring.material.dispose();
+    this.active.splice(i, 1);
+  }
+
+  clear() {
+    for (let i = this.active.length - 1; i >= 0; i--) this.remove(i);
   }
 }

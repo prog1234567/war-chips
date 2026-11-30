@@ -1,16 +1,22 @@
 // =============================================================
-//  Enemies: soldados con IA (persecución, disparo a distancia,
-//  ráfagas, esquiva de obstáculos), cadáveres y oleadas.
+//  Enemies: gestor de enemigos (soldados y drones), estados alterados
+//  (quemadura, aturdimiento), auras de comandante, láser de
+//  francotirador, cadáveres y oleadas.
+//  La IA de cada tipo está en enemyAI.js; el balance en
+//  src/config/enemies.js.
 // =============================================================
 
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { Soldier } from './soldier.js';
+import { Drone } from './drone.js';
+import { AI, steer } from './enemyAI.js';
 
 const _origin = new THREE.Vector3();
 const _target = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _eye = new THREE.Vector3();
+const _laserEnd = new THREE.Vector3();
 
 /** Diferencia angular en [-PI, PI]. */
 function angleDiff(a, b) {
@@ -18,6 +24,19 @@ function angleDiff(a, b) {
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
+}
+
+/** ¿Cruza el segmento a-b alguna esfera de humo? */
+function segmentHitsSmoke(a, b, zones) {
+  for (const z of zones) {
+    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+    const len2 = abx * abx + aby * aby + abz * abz || 1;
+    let t = ((z.pos.x - a.x) * abx + (z.pos.y - a.y) * aby + (z.pos.z - a.z) * abz) / len2;
+    t = Math.max(0, Math.min(1, t));
+    const dx = a.x + abx * t - z.pos.x, dy = a.y + aby * t - z.pos.y, dz = a.z + abz * t - z.pos.z;
+    if (dx * dx + dy * dy + dz * dz < z.radius * z.radius) return true;
+  }
+  return false;
 }
 
 // =============================================================
@@ -33,16 +52,17 @@ class Enemy {
     const damageMul = modifiers?.damageMul ?? 1;
     this.type = typeKey;
     this.cfg = t;
+    this.flying = t.model === 'drone';
     this.maxHealth = Math.round(t.health * (1 + k * w.healthScalePerWave) * healthMul);
     this.health = this.maxHealth;
     this.speed = t.speed * (1 + k * w.speedScalePerWave) * speedMul;
     this.damageScale = (1 + k * w.damageScalePerWave) * damageMul;
     this.meleeDamage = Math.round(t.meleeDamage * this.damageScale);
-    this.radius = 0.4 * t.scale;
-    this.height = 1.85 * t.scale;
+    this.radius = (this.flying ? 0.6 : 0.4) * t.scale;
+    this.height = this.flying ? 0.5 : 1.85 * t.scale;
     this.alive = true;
 
-    this.soldier = soldier ?? new Soldier(typeKey, t);
+    this.soldier = soldier ?? createModel(typeKey);
     this.root = this.soldier.root;
     this.position = this.root.position;
     this.soldier.hitBody.userData = { enemy: this, part: 'body' };
@@ -56,8 +76,11 @@ class Enemy {
     this.moveSpeed = 0;
     this.lastX = 0;
     this.lastZ = 0;
+    this.mx = 0; this.mz = 0; this.speedMul = 1;
+    this.faceX = null; this.faceZ = null;
 
-    // IA
+    // IA general
+    const ai = CONFIG.enemies.ai;
     this.losTimer = Math.random() * CONFIG.enemies.lineOfSightInterval;
     this.hasLOS = false;
     this.fireTimer = t.ranged ? t.ranged.fireInterval * (0.5 + Math.random()) : 0;
@@ -65,9 +88,30 @@ class Enemy {
     this.burstTimer = 0;
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     this.strafeTimer = 1 + Math.random() * 2;
-    this.avoidTimer = 0;
     this.avoidSign = Math.random() < 0.5 ? -1 : 1;
+    this.role = Math.random() < (t.ranged ? ai.flankChance : 0.5) ? 'flank' : 'hold';
+    this.flankSide = Math.random() < 0.5 ? -1 : 1;
+    this.cover = null; this.coverT = 0; this.coverCd = 2 + Math.random() * 3;
+
+    // IA específica
+    this.aimT = 0; this.sniperCd = 1 + Math.random();
+    this.throwT = 1.5 + Math.random() * 2;
+    this.fuseT = -1; this.detonated = false;
+    this.healT = 0; this.searchT = 0; this.healTarget = null;
+    this.opacity = 1; this.revealT = 0;
+    this.orbitA = Math.random() * Math.PI * 2;
+    this.laser = null;
+
+    // Estados alterados y auras
+    this.burnT = 0; this.burnDps = 0; this.burnTick = 0;
+    this.stunT = 0;
+    this.aura = null;
   }
+}
+
+function createModel(typeKey) {
+  const cfg = CONFIG.enemies.types[typeKey];
+  return cfg.model === 'drone' ? new Drone(typeKey, cfg) : new Soldier(typeKey, cfg);
 }
 
 // =============================================================
@@ -79,19 +123,36 @@ export class EnemyManager {
     this.list = [];
     this.corpses = [];
     // Callbacks que conecta main.js
-    this.onKill = null;           // (enemy) => void
+    this.onKill = null;           // (enemy, rewarded) => void
     this.onPlayerContact = null;  // (enemy, dirX, dirZ) => void
     this.onSpawn = null;          // (enemy) => void
     this.onLand = null;           // (enemy) => void
-    this.onShoot = null;          // (origin, dir, speed, damage) => void
-    this.pool = new Map();        // tipo -> Soldier[] reutilizables (evita crear mallas en combate)
+    this.onShoot = null;          // (origin, dir, speed, damage, style) => void
+    this.onThrowGrenade = null;   // (enemy, targetX, targetZ, cfg) => void
+    this.onDetonate = null;       // (enemy) => void   (kamikaze)
+    this.onFuse = null;           // (enemy) => void   (kamikaze empieza la cuenta atrás)
+    this.onSniperAim = null;      // (enemy) => void
+    this.onHealAlly = null;       // (medic, target, amount) => void
+    this.onStatusDamage = null;   // (enemy, amount, kind) => void
+    this.onStatusFx = null;       // (enemy, kind) => void
+    this.pool = new Map();        // tipo -> modelos reutilizables (evita crear mallas en combate)
     this.maxPoolPerType = 16;
     this.lodDistance = 26;        // más lejos: se ocultan las piezas pequeñas
     this.shadowDistance = 30;     // más lejos: no proyectan sombra
+    this.sightMul = 1;            // la niebla y la tormenta reducen la visión
+    this.smokeZones = [];         // granadas de humo activas: { pos, radius }
     this._bodies = [];
+    this.buildLasers();
   }
 
   get count() { return this.list.length; }
+
+  /** Enemigos vivos de un tipo (para los topes maxAlive). */
+  countOf(type) {
+    let n = 0;
+    for (const e of this.list) if (e.type === type) n++;
+    return n;
+  }
 
   /** Hitboxes para el raycast del arma (cuerpo y cabeza). Reutiliza el mismo array. */
   get bodies() {
@@ -107,26 +168,81 @@ export class EnemyManager {
     this.shadowDistance = preset.enemyShadowDistance ?? 30;
   }
 
+  // ---------- Láseres de francotirador ----------
+  buildLasers() {
+    const geo = new THREE.BoxGeometry(0.018, 0.018, 1).translate(0, 0, 0.5);
+    this.laserPool = [];
+    for (let i = 0; i < 6; i++) {
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: new THREE.Color(4, 0.25, 0.2), toneMapped: false, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.userData.noSSAO = true;
+      this.scene.add(mesh);
+      this.laserPool.push({ mesh, owner: null });
+    }
+  }
+
+  /** Muestra el láser de aviso de un francotirador (intensidad 0..1). */
+  setLaser(e, k) {
+    if (k <= 0.001) {
+      if (e.laser) { e.laser.mesh.visible = false; e.laser.owner = null; e.laser = null; }
+      return;
+    }
+    if (!e.laser) {
+      e.laser = this.laserPool.find((l) => !l.owner) ?? null;
+      if (!e.laser) return;
+      e.laser.owner = e;
+      const c = e.cfg.sniper?.laserColor;
+      if (c) e.laser.mesh.material.color.setRGB(c[0], c[1], c[2]);
+    }
+    const mesh = e.laser.mesh;
+    e.soldier.muzzle.getWorldPosition(_origin);
+    // El láser sigue al jugador con un pequeño retraso: si te mueves en el último momento, fallará
+    _laserEnd.copy(_target);
+    if (!e.laserPoint) e.laserPoint = _laserEnd.clone();
+    e.laserPoint.lerp(_laserEnd, 0.12);
+    mesh.position.copy(_origin);
+    mesh.lookAt(e.laserPoint);
+    mesh.scale.set(1 + k * 1.5, 1 + k * 1.5, _origin.distanceTo(e.laserPoint) + 2);
+    mesh.material.opacity = 0.15 + k * 0.85;
+    mesh.visible = true;
+  }
+
+  releaseLaser(e) {
+    if (!e.laser) return;
+    e.laser.mesh.visible = false;
+    e.laser.owner = null;
+    e.laser = null;
+    e.laserPoint = null;
+  }
+
   /**
-   * Crea un soldado de cada tipo y lo deja en la escena (lejos) para que el renderer
+   * Crea un modelo de cada tipo y lo deja en la escena (lejos) para que el renderer
    * compile sus shaders y suba sus geometrías antes de jugar. Devuelve una función
    * que los retira y los guarda en el pool.
    */
   prewarm() {
     const made = [];
     for (const type of Object.keys(CONFIG.enemies.types)) {
-      const s = new Soldier(type, CONFIG.enemies.types[type]);
+      const s = createModel(type);
       s.root.position.set(0, -60, 0);
       if (made.length === 0) { s.setFlash(true); s.muzzleFlash.visible = true; }
+      s.setBuffed?.(true);
       this.scene.add(s.root);
       made.push(s);
     }
+    for (const l of this.laserPool) { l.mesh.visible = true; l.mesh.position.set(0, -60, 0); }
     return () => {
       for (const s of made) {
         s.setFlash(false);
         s.muzzleFlash.visible = false;
+        s.setBuffed?.(false);
         this.releaseSoldier(s);
       }
+      for (const l of this.laserPool) l.mesh.visible = false;
     };
   }
 
@@ -137,7 +253,7 @@ export class EnemyManager {
       s.resetForReuse();
       return s;
     }
-    return new Soldier(typeKey, CONFIG.enemies.types[typeKey]);
+    return createModel(typeKey);
   }
 
   releaseSoldier(soldier) {
@@ -147,14 +263,18 @@ export class EnemyManager {
     if (list.length < this.maxPoolPerType) list.push(soldier);
   }
 
-  /** Aparece en lo alto del muro y salta hacia dentro. */
+  /** Aparece en lo alto del muro y salta hacia dentro (los drones entran volando). */
   spawn(typeKey, x, z, wave, inX, inZ, modifiers = null) {
     if (!CONFIG.enemies.types[typeKey]) typeKey = 'grunt';
     const e = new Enemy(typeKey, wave, modifiers, this.acquireSoldier(typeKey));
-    e.position.set(x, CONFIG.enemies.spawnDropHeight, z);
+    e.position.set(x, e.flying ? e.cfg.hover.height : CONFIG.enemies.spawnDropHeight, z);
     e.vel.set(inX * 2.5, 1.5, inZ * 2.5);
     e.yaw = Math.atan2(inX, inZ);
     e.root.rotation.y = e.yaw;
+    if (e.flying) {
+      e.state = 'active';
+      e.lastX = x; e.lastZ = z;
+    }
     this.scene.add(e.root);
     this.list.push(e);
     this.onSpawn?.(e);
@@ -191,30 +311,112 @@ export class EnemyManager {
   }
 
   /**
-   * Aplica daño (reducido por el blindaje).
-   * @returns {{killed: boolean, dealt: number}}
+   * Aplica daño (reducido por el blindaje, el aura y el escudo frontal).
+   * @param {number} dirX dirección del disparo (para el escudo y la caída)
+   * @param {{ignoreShield?: boolean}} opts
+   * @returns {{killed: boolean, dealt: number, blocked: boolean}}
    */
-  damage(enemy, amount, dirX = 0, dirZ = 0) {
-    if (!enemy.alive) return { killed: false, dealt: 0 };
-    const dealt = Math.max(1, Math.round(amount * (1 - enemy.cfg.armor)));
+  damage(enemy, amount, dirX = 0, dirZ = 0, opts = {}) {
+    if (!enemy.alive) return { killed: false, dealt: 0, blocked: false };
+    let amt = amount;
+    let blocked = false;
+    const sh = enemy.cfg.shield;
+    const dl = Math.hypot(dirX, dirZ);
+    if (sh && !opts.ignoreShield && dl > 1e-4 && enemy.stunT <= 0) {
+      // Frente del modelo = (sin yaw, cos yaw). El disparo llega desde -dir.
+      const dot = (Math.sin(enemy.yaw) * -dirX + Math.cos(enemy.yaw) * -dirZ) / dl;
+      if (dot > Math.cos((sh.arc * Math.PI) / 180)) {
+        amt *= 1 - sh.block;
+        blocked = true;
+      }
+    }
+    const armor = Math.min(0.9, enemy.cfg.armor + (enemy.aura?.armorAdd ?? 0));
+    const dealt = Math.max(1, Math.round(amt * (1 - armor)));
     enemy.health -= dealt;
     enemy.flash = CONFIG.enemies.hitFlashTime;
-    enemy.soldier.hit(0.6 / enemy.cfg.scale);
+    enemy.soldier.hit((blocked ? 0.2 : 0.6) / enemy.cfg.scale);
+    if (enemy.cfg.cloak) enemy.revealT = enemy.cfg.cloak.revealTime;
     if (enemy.health <= 0) {
       this.kill(enemy, dirX, dirZ);
-      return { killed: true, dealt };
+      return { killed: true, dealt, blocked };
     }
-    return { killed: false, dealt };
+    return { killed: false, dealt, blocked };
   }
 
-  kill(enemy, dirX, dirZ) {
+  /** Estado alterado: 'burn' { dps, duration } · 'stun' { duration }. */
+  applyStatus(enemy, kind, p) {
+    if (!enemy.alive) return;
+    if (kind === 'burn') {
+      enemy.burnT = Math.max(enemy.burnT, p.duration);
+      enemy.burnDps = Math.max(enemy.burnDps, p.dps);
+    } else if (kind === 'stun') {
+      enemy.stunT = Math.max(enemy.stunT, p.duration);
+      enemy.burstLeft = 0;
+      enemy.aimT = 0;
+    }
+  }
+
+  /**
+   * @param {boolean} rewarded false si no lo ha matado el jugador (kamikaze que se inmola)
+   */
+  kill(enemy, dirX, dirZ, rewarded = true) {
+    if (!enemy.alive) return;
     enemy.alive = false;
     const i = this.list.indexOf(enemy);
     if (i >= 0) this.list.splice(i, 1);
+    this.releaseLaser(enemy);
+    if (enemy.healTarget) enemy.healTarget = null;
     enemy.soldier.die();
     enemy.vel.set(dirX * 3, 0, dirZ * 3); // sale despedido en la dirección del disparo
     this.corpses.push(enemy);
-    this.onKill?.(enemy);
+    this.onKill?.(enemy, rewarded);
+  }
+
+  /** El kamikaze explota por sí mismo (no da recompensa al jugador). */
+  detonate(enemy) {
+    if (!enemy.alive) return;
+    enemy.detonated = true;
+    this.onDetonate?.(enemy);
+    this.kill(enemy, 0, 0, false);
+  }
+
+  /** Aura de los comandantes: marca a los aliados cercanos. */
+  updateAuras() {
+    for (const e of this.list) e.aura = null;
+    for (const c of this.list) {
+      const a = c.cfg.aura;
+      if (!a || c.state !== 'active') continue;
+      const r2 = a.radius * a.radius;
+      for (const e of this.list) {
+        if (e === c) continue;
+        const dx = e.position.x - c.position.x, dz = e.position.z - c.position.z;
+        if (dx * dx + dz * dz < r2) e.aura = a;
+      }
+      if (c.soldier.auraRing) c.soldier.auraRing.material.opacity = 0.25 + Math.sin(performance.now() * 0.004) * 0.12;
+    }
+    for (const e of this.list) e.soldier.setBuffed(Boolean(e.aura));
+  }
+
+  /** Quemaduras y aturdimientos (en una copia: el daño puede matar y sacar de la lista). */
+  updateStatus(dt) {
+    const tick = CONFIG.enemies.status.burnTick;
+    for (const e of [...this.list]) {
+      if (e.stunT > 0) {
+        e.stunT -= dt;
+        if (Math.random() < dt * 8) this.onStatusFx?.(e, 'stun');
+      }
+      if (e.revealT > 0) e.revealT -= dt;
+      if (e.burnT > 0) {
+        e.burnT -= dt;
+        e.burnTick -= dt;
+        if (e.burnTick <= 0) {
+          e.burnTick = tick;
+          this.onStatusFx?.(e, 'burn');
+          this.onStatusDamage?.(e, e.burnDps * tick, 'burn');
+        }
+        if (e.burnT <= 0) e.burnDps = 0;
+      }
+    }
   }
 
   update(dt, player, world) {
@@ -222,10 +424,17 @@ export class EnemyManager {
     const list = this.list;
     // Apuntan a la altura actual del jugador: agachado tras los sacos estás a cubierto
     _target.set(p.x, p.y + player.eyeHeight * 0.9, p.z);
+    const sight = CONFIG.enemies.ai.sightRange * this.sightMul;
+
+    this.updateStatus(dt);
+    this.updateAuras();
+
+    const ctx = { m: this, player, world, dt, px: p.x, pz: p.z, dist: 0, nx: 0, nz: 0 };
 
     // --- IA y movimiento deseado ---
     for (const e of list) {
       if (e.state === 'dropping') {
+        if (e.flying) { e.state = 'active'; continue; }
         e.vel.y -= 20 * dt;
         e.position.addScaledVector(e.vel, dt);
         e.soldier.animate(dt, 0, false);
@@ -242,57 +451,54 @@ export class EnemyManager {
       const dx = p.x - e.position.x;
       const dz = p.z - e.position.z;
       const dist = Math.hypot(dx, dz) || 0.001;
-      const nx = dx / dist, nz = dz / dist;
+      ctx.dist = dist; ctx.nx = dx / dist; ctx.nz = dz / dist;
 
-      // Girar suavemente hacia el jugador
-      e.yaw += angleDiff(e.yaw, Math.atan2(dx, dz)) * Math.min(1, 8 * dt);
-      e.root.rotation.y = e.yaw;
-
-      // Línea de visión (no cada frame, por rendimiento)
+      // Línea de visión (no cada frame, por rendimiento): obstáculos, humo y visibilidad
       e.losTimer -= dt;
       if (e.losTimer <= 0) {
         e.losTimer = CONFIG.enemies.lineOfSightInterval;
-        _eye.set(e.position.x, 1.5 * e.cfg.scale, e.position.z);
-        e.hasLOS = !world.segmentBlocked(_eye, _target);
+        _eye.set(e.position.x, e.position.y + e.height * 0.8, e.position.z);
+        e.hasLOS = dist <= sight && !world.segmentBlocked(_eye, _target) &&
+          !(this.smokeZones.length && segmentHitsSmoke(_eye, _target, this.smokeZones));
       }
 
-      let mx = nx, mz = nz, speedMul = 1;
-      const r = e.cfg.ranged;
-      if (r) {
-        // A distancia preferida y viendo al jugador: se detiene y hace strafe
-        if (dist <= r.preferredRange && e.hasLOS) {
-          e.strafeTimer -= dt;
-          if (e.strafeTimer <= 0) {
-            e.strafeDir *= -1;
-            e.strafeTimer = 1 + Math.random() * 2;
-          }
-          mx = -nz * e.strafeDir;
-          mz = nx * e.strafeDir;
-          speedMul = 0.45;
-          if (dist < r.preferredRange * 0.5) { mx -= nx; mz -= nz; } // retrocede si estás muy cerca
-        }
-        this.updateShooting(e, dt, dist);
+      e.faceX = null; e.faceZ = null;
+      if (e.stunT > 0) {
+        e.mx = 0; e.mz = 0; e.speedMul = 0;
+        e.burstLeft = 0;
+        if (e.cfg.ai === 'sniper') this.setLaser(e, 0);
+      } else {
+        (AI[e.cfg.ai] ?? AI.assault)(e, ctx);
       }
+      if (!e.alive) continue; // un kamikaze puede haber detonado
 
-      // Esquiva de obstáculos: gira la dirección mientras dure avoidTimer
-      if (e.avoidTimer > 0) {
-        e.avoidTimer -= dt;
-        const a = e.avoidSign * 1.2;
-        const ca = Math.cos(a), sa = Math.sin(a);
-        [mx, mz] = [mx * ca - mz * sa, mx * sa + mz * ca];
+      // Girar hacia el jugador (o hacia su objetivo); el escudero gira despacio
+      const fx = (e.faceX ?? p.x) - e.position.x, fz = (e.faceZ ?? p.z) - e.position.z;
+      const turn = e.stunT > 0 ? 0 : (e.cfg.turnRate ?? 8);
+      e.yaw += angleDiff(e.yaw, Math.atan2(fx, fz)) * Math.min(1, turn * dt);
+      e.root.rotation.y = e.yaw;
+
+      // Movimiento con esquiva de obstáculos (los drones vuelan por encima)
+      const speed = e.speed * e.speedMul * (e.aura?.speedMul ?? 1);
+      if (speed > 0) {
+        const [mx, mz] = e.flying ? normalize(e.mx, e.mz) : steer(e, e.mx, e.mz, world, dt);
+        e.position.x += mx * speed * dt;
+        e.position.z += mz * speed * dt;
       }
-      const ml = Math.hypot(mx, mz) || 1;
-      const step = e.speed * speedMul * dt;
-      e.position.x += (mx / ml) * step;
-      e.position.z += (mz / ml) * step;
+      if (e.flying) {
+        const h = e.cfg.hover;
+        const targetY = h.height + Math.sin(performance.now() * 0.002 + e.orbitA) * h.bob;
+        e.position.y += (targetY - e.position.y) * Math.min(1, 3 * dt);
+      }
       e.dist = dist;
     }
 
-    // --- Separación entre enemigos ---
+    // --- Separación entre enemigos (los drones solo entre sí) ---
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
+        if (a.flying !== b.flying) continue;
         const dx = b.position.x - a.position.x;
         const dz = b.position.z - a.position.z;
         const min = a.radius + b.radius;
@@ -309,14 +515,12 @@ export class EnemyManager {
     // --- Colisiones con el escenario, animación y contacto ---
     for (const e of list) {
       if (e.state !== 'active') continue;
-      const ix = e.position.x, iz = e.position.z;
-      world.resolveCircle(e.position, e.radius, 0, e.height);
-
-      // Si el escenario nos ha frenado mucho, empezamos a rodear el obstáculo
-      const corrected = Math.hypot(e.position.x - ix, e.position.z - iz);
-      if (corrected > e.speed * dt * 0.4 && e.avoidTimer <= 0 && e.dist > 2) {
-        e.avoidTimer = 0.8;
-        if (Math.random() < 0.3) e.avoidSign *= -1;
+      if (e.flying) {
+        const lim = world.half - 1.5;
+        e.position.x = Math.max(-lim, Math.min(lim, e.position.x));
+        e.position.z = Math.max(-lim, Math.min(lim, e.position.z));
+      } else {
+        world.resolveCircle(e.position, e.radius, 0, e.height);
       }
 
       // Velocidad real (para que la animación de caminar encaje)
@@ -327,8 +531,8 @@ export class EnemyManager {
 
       // Anti-atasco: si lleva mucho rato sin avanzar y lejos de su objetivo, reaparece en
       // el borde (un enemigo encajado en el escenario impedía terminar la oleada)
-      const wantsToMove = e.dist > (e.cfg.ranged ? e.cfg.ranged.range : 2.5);
-      e.stuckT = (wantsToMove && e.moveSpeed < 0.25) ? (e.stuckT ?? 0) + dt : 0;
+      const wantsToMove = e.speedMul > 0.2 && e.dist > (e.cfg.ranged ? e.cfg.ranged.range : 2.5);
+      e.stuckT = (wantsToMove && e.moveSpeed < 0.25 && !e.flying) ? (e.stuckT ?? 0) + dt : 0;
       if (e.stuckT > 10) {
         e.stuckT = 0;
         const s = this.randomEdgePosition(world, player, e.type === 'boss');
@@ -342,11 +546,13 @@ export class EnemyManager {
       e.soldier.setFlash(e.flash > 0);
       e.soldier.animate(dt, e.moveSpeed, !e.cfg.ranged);
 
-      // Contacto cuerpo a cuerpo
+      // Contacto cuerpo a cuerpo (los drones no)
+      if (e.flying || e.meleeDamage <= 0 || e.stunT > 0) continue;
       const dx = p.x - e.position.x;
       const dz = p.z - e.position.z;
       const d = Math.hypot(dx, dz);
       if (d < e.radius + player.radius + 0.15 && p.y < e.height && d > 0.001) {
+        if (e.cfg.cloak) e.revealT = e.cfg.cloak.revealTime;
         this.onPlayerContact?.(e, dx / d, dz / d);
       }
     }
@@ -358,7 +564,7 @@ export class EnemyManager {
       c.vel.z *= Math.exp(-5 * dt);
       c.position.x += c.vel.x * dt;
       c.position.z += c.vel.z * dt;
-      // Si murió en el aire (saltando el muro), cae al suelo
+      // Si murió en el aire (saltando el muro o un dron), cae al suelo
       if (c.soldier.deathT < CONFIG.enemies.corpseTime && c.position.y > 0) {
         c.vel.y -= 20 * dt;
         c.position.y = Math.max(0, c.position.y + c.vel.y * dt);
@@ -384,6 +590,7 @@ export class EnemyManager {
   /** Disparo a distancia: disparos sueltos o ráfagas. */
   updateShooting(e, dt, dist) {
     const r = e.cfg.ranged;
+    if (!r) return;
     e.fireTimer -= dt;
 
     // Ráfaga en curso
@@ -414,21 +621,31 @@ export class EnemyManager {
     _dir.z += (Math.random() - 0.5) * 2 * r.spread;
     _dir.normalize();
     e.soldier.fire();
-    this.onShoot?.(_origin, _dir, r.bulletSpeed, Math.round(r.damage * e.damageScale));
+    if (e.cfg.cloak) e.revealT = e.cfg.cloak.revealTime;
+    const dmg = Math.round(r.damage * e.damageScale * (e.aura?.damageMul ?? 1));
+    this.onShoot?.(_origin, _dir, r.bulletSpeed, dmg, r.style ?? 'normal');
   }
 
   clear() {
-    for (const e of this.list) { e.alive = false; this.releaseSoldier(e.soldier); }
+    for (const e of this.list) { e.alive = false; this.releaseLaser(e); this.releaseSoldier(e.soldier); }
     for (const c of this.corpses) this.releaseSoldier(c.soldier);
     this.list.length = 0;
     this.corpses.length = 0;
+    this.smokeZones.length = 0;
   }
+}
+
+function normalize(x, z) {
+  const l = Math.hypot(x, z);
+  return l > 1e-4 ? [x / l, z / l] : [0, 0];
 }
 
 // =============================================================
 //  Gestor de oleadas
 //  Estados: 'intermission' → 'spawning' → 'fighting' → 'intermission'...
 // =============================================================
+const emptyMods = () => ({ extraEnemies: 0, countMul: 1, speedMul: 1, damageMul: 1, healthMul: 1, labels: [] });
+
 export class WaveManager {
   constructor(enemies, world, player) {
     this.enemies = enemies;
@@ -436,6 +653,8 @@ export class WaveManager {
     this.player = player;
     this.onWaveStart = null;    // (wave) => void
     this.onWaveCleared = null;  // (wave) => void
+    // Modificadores permanentes de la partida (maldiciones): () => { healthMul, damageMul, speedMul, countMul }
+    this.getPersistentModifiers = null;
     this.reset();
   }
 
@@ -448,8 +667,8 @@ export class WaveManager {
     this.spawnTimer = 0;
     // Si `locked` es true, la intermisión no avanza (ruleta de campaña activa).
     this.locked = false;
-    this.nextModifiers = { extraEnemies: 0, countMul: 1, speedMul: 1, damageMul: 1, healthMul: 1, labels: [] };
-    this.activeModifiers = { extraEnemies: 0, countMul: 1, speedMul: 1, damageMul: 1, healthMul: 1, labels: [] };
+    this.nextModifiers = emptyMods();
+    this.activeModifiers = emptyMods();
   }
 
   /** Añade un modificador (ej. trampa de la ruleta) para la siguiente oleada. */
@@ -473,7 +692,15 @@ export class WaveManager {
     const w = CONFIG.waves;
     this.wave++;
     this.activeModifiers = this.nextModifiers;
-    this.nextModifiers = { extraEnemies: 0, countMul: 1, speedMul: 1, damageMul: 1, healthMul: 1, labels: [] };
+    this.nextModifiers = emptyMods();
+    const pm = this.getPersistentModifiers?.();
+    if (pm) {
+      const a = this.activeModifiers;
+      a.healthMul *= pm.healthMul ?? 1;
+      a.damageMul *= pm.damageMul ?? 1;
+      a.speedMul *= pm.speedMul ?? 1;
+      a.countMul *= pm.countMul ?? 1;
+    }
     const base = w.baseCount + (this.wave - 1) * w.countPerWave;
     this.toSpawn = Math.max(1, Math.round(base * this.activeModifiers.countMul) + this.activeModifiers.extraEnemies);
     this.bossPending = w.bossEvery > 0 && this.wave % w.bossEvery === 0;
@@ -494,7 +721,7 @@ export class WaveManager {
     this.onWaveCleared?.(this.wave);
   }
 
-  /** Elige un tipo por sorteo ponderado; los pesos dependen de la oleada y del mapa. */
+  /** Elige un tipo por sorteo ponderado; los pesos dependen de la oleada, del mapa y de los topes. */
   pickType(wave = this.wave) {
     wave = Math.max(1, wave);
     const mix = this.world?.currentMap?.enemyMix ?? null;
@@ -502,6 +729,8 @@ export class WaveManager {
     let total = 0;
     for (const [key, c] of Object.entries(CONFIG.waves.composition)) {
       if (wave < c.fromWave) continue;
+      const cap = CONFIG.enemies.types[key]?.maxAlive;
+      if (cap && this.enemies.countOf(key) >= cap) continue;
       let weight = Math.min(c.max, c.weight + (wave - c.fromWave) * c.perWave);
       if (mix) weight *= mix[key] ?? 1;
       if (weight <= 0) continue;

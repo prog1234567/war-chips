@@ -357,6 +357,23 @@ export class Effects {
       this.fireballs.push({ sprite, life: 0, maxLife: 1, size: 1 });
     }
 
+    // Arcos eléctricos / rayos de curación (líneas en zigzag reutilizables)
+    this.arcs = [];
+    for (let i = 0; i < 16; i++) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ARC_POINTS * 3), 3));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+        depthWrite: false, toneMapped: false,
+      }));
+      line.visible = false;
+      line.frustumCulled = false;
+      line.userData.noSSAO = true;
+      scene.add(line);
+      this.arcs.push({ line, life: 0, maxLife: 1 });
+    }
+    this.nextArc = 0;
+
     this._c = new THREE.Color();
     this._dustColor = new THREE.Color(0x9c8a6c);
     this._darkDust = new THREE.Color(0x5a5246);
@@ -520,6 +537,35 @@ export class Effects {
     this.sparks.burst(pos, this._c.set(color), 1, n, 2, 7, 0.5, 1.2, 1.2);
   }
 
+  /**
+   * Arco eléctrico en zigzag entre dos puntos (Tesla, balas eléctricas, curación del médico).
+   * @param {number} jag amplitud del zigzag (0 = línea recta)
+   */
+  arc(from, to, color = 0x80d0ff, life = 0.12, jag = 0.35) {
+    const a = this.arcs[this.nextArc];
+    this.nextArc = (this.nextArc + 1) % this.arcs.length;
+    const pos = a.line.geometry.attributes.position;
+    for (let i = 0; i < ARC_POINTS; i++) {
+      const t = i / (ARC_POINTS - 1);
+      const k = i === 0 || i === ARC_POINTS - 1 ? 0 : jag;
+      pos.setXYZ(i,
+        from.x + (to.x - from.x) * t + (Math.random() - 0.5) * k,
+        from.y + (to.y - from.y) * t + (Math.random() - 0.5) * k,
+        from.z + (to.z - from.z) * t + (Math.random() - 0.5) * k);
+    }
+    pos.needsUpdate = true;
+    a.line.material.color.set(color).multiplyScalar(3);
+    a.line.material.opacity = 1;
+    a.line.visible = true;
+    a.life = a.maxLife = life;
+    if (jag > 0) this.sparks.burst(to, this._c.set(color), 1, Math.max(1, Math.round(4 * this.particleScale)), 1, 4, 0.1, 0.25, 0.2);
+  }
+
+  /** Llamas de una quemadura en un enemigo. */
+  burn(pos) {
+    this.sparks.burst(pos, this._c.set(0xff7a2a), 1, Math.max(1, Math.round(5 * this.particleScale)), 0.5, 2.2, 0.25, 0.5, 1.4);
+  }
+
   flashLight(pos, color, intensity, duration) {
     const f = this.flashLights[this.nextLight];
     this.nextLight = (this.nextLight + 1) % this.flashLights.length;
@@ -551,6 +597,12 @@ export class Effects {
       f.life -= dt;
       f.light.intensity = f.peak * Math.max(0, f.life / f.maxLife);
     }
+    for (const a of this.arcs) {
+      if (a.life <= 0) continue;
+      a.life -= dt;
+      a.line.material.opacity = Math.max(0, a.life / a.maxLife);
+      if (a.life <= 0) a.line.visible = false;
+    }
   }
 
   clear() {
@@ -563,8 +615,11 @@ export class Effects {
     this.scorchDecals.clear();
     for (const fb of this.fireballs) { fb.life = 0; fb.sprite.visible = false; }
     for (const f of this.flashLights) { f.life = 0; f.light.intensity = 0; }
+    for (const a of this.arcs) { a.life = 0; a.line.visible = false; }
   }
 }
+
+const ARC_POINTS = 9;
 
 /** Ruido suave barato (suma de senos) en [-1, 1]. */
 function noise(t, seed) {

@@ -2085,3 +2085,274 @@ html, body {
 }
 #autotest-panel.hidden { display: none; }
 #autotest-panel .at-title { color: var(--amber); letter-spacing: 3px; font-size: 11px; }
+
+/* =============================================================
+   CONTENIDO AMPLIADO: rarezas, calor, gadgets, mejoras, eventos,
+   clima, temas de tragaperras y modificadores de ruleta
+   ============================================================= */
+
+/* ---------- Armas: rareza, modificadores, calor y carga ---------- */
+.wslot[style*="--wr"] .wname { color: var(--wr); }
+.wslot.active[style*="--wr"] .wname { text-shadow: 0 0 8px var(--wr); }
+.wslot .wmods { font-size: 11px; letter-spacing: 0; }
+#weapon-mods {
+  margin-top: 4px;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #d8d4c4;
+  max-width: 300px;
+  margin-left: auto;
+}
+#weapon-mods .ammo-type { color: var(--green-dim); }
+#heat { height: 5px; margin-top: 4px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 120, 40, 0.4); }
+#heat-bar { height: 100%; width: 0; background: linear-gradient(90deg, #ffb43a, #ff4a1a); transition: width 0.05s linear; }
+#heat.hot #heat-bar { box-shadow: 0 0 10px #ff4a1a; }
+#heat.hidden, #heat-label.hidden { display: none; }
+#heat-label { font-size: 11px; letter-spacing: 3px; color: #ff6a3a; animation: blink 0.4s steps(2, start) infinite; }
+
+#charge-ring {
+  --p: 0;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: conic-gradient(rgba(96, 224, 255, 0.9) calc(var(--p) * 360deg), rgba(0, 0, 0, 0.25) 0);
+  -webkit-mask: radial-gradient(circle, transparent 0 60%, #000 62%);
+  mask: radial-gradient(circle, transparent 0 60%, #000 62%);
+  pointer-events: none;
+}
+#charge-ring.full { filter: drop-shadow(0 0 8px #60e0ff); animation: blink 0.25s steps(2, start) infinite; }
+#charge-ring.hidden { display: none; }
+
+/* Números de daño especiales */
+.dmg.heal { color: #7dff6a; }
+.dmg.burn { color: #ff8a2a; font-size: 16px; }
+.dmg.shock { color: #7ad8ff; font-size: 16px; }
+.dmg.blocked { color: #8a96a6; font-size: 16px; }
+
+/* ---------- Gadgets ---------- */
+#gadgets {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+}
+.gadget {
+  --p: 1;
+  position: relative;
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    linear-gradient(rgba(18, 20, 14, 0.85), rgba(18, 20, 14, 0.85)) padding-box,
+    conic-gradient(var(--green-dim) calc(var(--p) * 360deg), rgba(0, 0, 0, 0.5) 0) border-box;
+  border: 2px solid transparent;
+  opacity: 0.75;
+}
+.gadget.ready {
+  opacity: 1;
+  background:
+    linear-gradient(rgba(18, 20, 14, 0.85), rgba(18, 20, 14, 0.85)) padding-box,
+    linear-gradient(var(--amber), var(--amber)) border-box;
+  box-shadow: 0 0 10px rgba(255, 180, 58, 0.45);
+}
+.g-icon { font-size: 22px; filter: grayscale(0.6); }
+.gadget.ready .g-icon { filter: none; }
+.g-key {
+  position: absolute;
+  bottom: -7px;
+  right: -7px;
+  font-size: 10px;
+  padding: 0 4px;
+  background: #000;
+  border: 1px solid var(--green-dim);
+  color: var(--green);
+}
+.g-cd { position: absolute; font-size: 15px; color: #f0ecdc; text-shadow: 0 0 4px #000, 0 0 4px #000; }
+.g-count { position: absolute; top: -8px; left: -6px; font-size: 10px; color: var(--chip); }
+
+/* ---------- Mejoras de la partida ---------- */
+#perks-hud {
+  position: absolute;
+  left: 20px;
+  top: 92px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 230px;
+}
+.perk-pill {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  background: var(--panel);
+  border: 1px solid var(--pc);
+}
+.perk-pill i {
+  position: absolute;
+  right: -4px;
+  bottom: -5px;
+  font-style: normal;
+  font-size: 10px;
+  color: #000;
+  background: var(--pc);
+  padding: 0 3px;
+}
+.perk-pill.k-relic { border-width: 2px; }
+.perk-pill.k-curse { background: rgba(60, 8, 8, 0.75); }
+.perk-pill.k-synergy { border-style: dashed; }
+
+/* ---------- Pantalla de elección de mejora ---------- */
+.perk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 28;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(20, 16, 30, 0.82), rgba(5, 4, 8, 0.94));
+  font-family: var(--mono);
+  color: #f0ecdc;
+}
+.perk-overlay.hidden { display: none; }
+.perk-stage { text-align: center; padding: 16px; max-width: 1100px; width: 100%; }
+.perk-kicker { font-size: 12px; letter-spacing: 4px; color: #ff6bd6; }
+.perk-title { font-family: var(--stencil); font-size: 40px; letter-spacing: 4px; margin: 6px 0 2px; color: var(--chip); text-shadow: 0 0 18px rgba(242, 193, 78, 0.5); }
+.perk-sub { margin: 0 0 18px; color: var(--green); letter-spacing: 1px; }
+.perk-cards { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; perspective: 900px; }
+.perk-card {
+  --pc: #ccc;
+  position: relative;
+  width: 220px;
+  min-height: 260px;
+  padding: 18px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  background: linear-gradient(170deg, rgba(36, 34, 30, 0.95), rgba(14, 13, 11, 0.96));
+  border: 2px solid var(--pc);
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.6), inset 0 0 30px rgba(0, 0, 0, 0.6);
+  color: #f0ecdc;
+  font-family: var(--mono);
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+.perk-card:hover { transform: translateY(-6px) scale(1.03); box-shadow: 0 0 26px var(--pc); }
+.perk-card.k-curse { background: linear-gradient(170deg, rgba(60, 10, 10, 0.95), rgba(18, 4, 4, 0.96)); }
+.perk-card.k-relic { background: linear-gradient(170deg, rgba(56, 44, 12, 0.95), rgba(20, 15, 4, 0.96)); }
+.pc-key { position: absolute; top: 6px; left: 8px; font-size: 12px; padding: 0 5px; border: 1px solid var(--pc); color: var(--pc); }
+.pc-tag { font-size: 11px; letter-spacing: 3px; color: var(--pc); }
+.pc-icon { font-size: 52px; line-height: 1.1; filter: drop-shadow(0 0 10px var(--pc)); }
+.pc-name { font-family: var(--stencil); font-size: 20px; letter-spacing: 1px; color: #fff; }
+.pc-desc { font-size: 13px; line-height: 1.35; color: #d8d4c4; flex: 1; }
+.pc-stacks { font-size: 11px; color: var(--chip); letter-spacing: 2px; }
+.pc-warn { font-size: 10px; letter-spacing: 2px; color: #ff6a5a; }
+.perk-actions { margin-top: 18px; display: flex; gap: 16px; align-items: center; justify-content: center; flex-wrap: wrap; }
+.perk-reroll {
+  font-family: var(--mono);
+  font-size: 14px;
+  letter-spacing: 2px;
+  padding: 8px 16px;
+  background: rgba(24, 26, 22, 0.9);
+  border: 1px solid var(--chip);
+  color: var(--chip);
+  cursor: pointer;
+}
+.perk-reroll:hover { box-shadow: 0 0 12px rgba(242, 193, 78, 0.5); }
+.perk-reroll.hidden { display: none; }
+.perk-hint { font-size: 12px; color: var(--green-dim); letter-spacing: 1px; }
+
+/* ---------- Eventos del mapa ---------- */
+#events-hud {
+  position: absolute;
+  left: 50%;
+  top: 112px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+.event-pill {
+  --ec: #fff;
+  font-size: 13px;
+  letter-spacing: 2px;
+  padding: 3px 12px;
+  background: rgba(10, 10, 8, 0.6);
+  border: 1px solid var(--ec);
+  color: var(--ec);
+  text-shadow: 0 0 6px var(--ec);
+  animation: event-pulse 1.4s ease-in-out infinite;
+}
+@keyframes event-pulse { 50% { box-shadow: 0 0 12px var(--ec); } }
+
+/* ---------- Clima ---------- */
+.weather-layer { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+#weather-storm {
+  background:
+    repeating-linear-gradient(105deg, transparent 0 14px, rgba(170, 190, 230, 0.12) 14px 15px),
+    radial-gradient(ellipse at center, transparent 30%, rgba(10, 16, 30, 0.6));
+  background-size: 200px 200px, 100% 100%;
+  animation: rain 0.35s linear infinite;
+}
+@keyframes rain { to { background-position: -60px 200px, 0 0; } }
+#weather-fog { background: radial-gradient(ellipse at center, rgba(200, 196, 186, 0.08) 20%, rgba(200, 196, 186, 0.55)); }
+#lightning-flash { position: absolute; inset: 0; background: #e8f0ff; opacity: 0; pointer-events: none; }
+
+/* ---------- Tragaperras: tema ---------- */
+.slot-theme {
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 3px;
+  color: var(--neon);
+  margin: -4px 0 8px;
+  text-shadow: 0 0 6px var(--neon);
+}
+
+/* ---------- Ruleta: nuevos tipos y modificadores ---------- */
+.rl-bet-types { grid-template-columns: repeat(4, 1fr); }
+.rl-type-btn { padding: 7px 8px; gap: 7px; font-size: 12px; }
+.rl-dot.even { background: #1b3a26; border: 1px solid #7dff6a; color: #7dff6a; }
+.rl-dot.odd { background: #3a2c12; border: 1px solid #ffb43a; color: #ffb43a; }
+.rl-dot.chaos { background: #26380f; border: 1px solid #b8ff3a; color: #b8ff3a; }
+.rl-dot.jackpot { background: #3a2a06; border: 1px solid #ffd23a; color: #ffd23a; box-shadow: 0 0 8px #ffd23a; }
+.rl-mods { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+.rl-mod-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 4px;
+  background: rgba(24, 26, 22, 0.85);
+  border: 1px dashed rgba(169, 189, 122, 0.35);
+  color: #f0ecdc;
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+.rl-mod-btn small { display: block; font-size: 10px; color: var(--green-dim); }
+.rl-mod-btn.active { border-style: solid; border-color: #ff6bd6; box-shadow: 0 0 12px rgba(255, 107, 214, 0.35); }
+.rl-mod-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.rl-mod-icon { font-size: 16px; line-height: 1; }
+.rl-mod-btn b { font-size: 11px; }
+.rl-mod-lock { display: none; position: absolute; right: 6px; top: 6px; font-size: 10px; color: var(--red); }
+.rl-mod-btn.locked .rl-mod-lock { display: block; }
+#rl-mods-section.hidden { display: none; }
+
+/* Controles de gadgets en la pausa */
+.ctl-gadgets { margin-top: 6px; }

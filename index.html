@@ -83,6 +83,10 @@
 
     <!-- ===== HUD ===== -->
     <div id="hud">
+      <!-- Clima (tormenta / niebla) y relámpagos -->
+      <div id="weather-storm" class="weather-layer"></div>
+      <div id="weather-fog" class="weather-layer"></div>
+      <div id="lightning-flash"></div>
       <div id="vignette"></div>
       <div id="damage-flash"></div>
       <div id="damage-numbers"></div>
@@ -96,7 +100,18 @@
           <span class="hm t"></span><span class="hm b"></span>
           <span class="hm l"></span><span class="hm r"></span>
         </div>
+        <!-- Carga del cañón de riel -->
+        <div id="charge-ring" class="hidden"></div>
       </div>
+
+      <!-- Eventos activos del mapa (arriba centro, bajo la oleada) -->
+      <div id="events-hud"></div>
+
+      <!-- Mejoras, sinergias, reliquias y maldiciones de la partida -->
+      <div id="perks-hud"></div>
+
+      <!-- Gadgets (abajo centro) -->
+      <div id="gadgets"></div>
 
       <!-- Oleada (arriba centro) -->
       <div id="wave-info" class="panel">
@@ -153,6 +168,10 @@
         </div>
         <div class="reload"><div id="reload-bar"></div></div>
         <div class="reload-label">RECARGANDO</div>
+        <!-- Calor (ametralladora / tesla) -->
+        <div id="heat" class="hidden"><div id="heat-bar"></div></div>
+        <div id="heat-label" class="hidden">SOBRECALENTADA</div>
+        <div id="weapon-mods"></div>
       </div>
 
       <!-- Combo (derecha) + flash de nivel + mensajes de racha -->
@@ -410,12 +429,15 @@
         <div><b>CORRER + AGACHARSE</b> deslizarse</div>
         <div><b id="ctl-dash">Q</b> dash</div>
         <div><b>ESC</b> pausa</div>
-        <div><b>1-3 / RUEDA</b> cambiar arma</div>
+        <div><b>1-4 / RUEDA</b> cambiar arma</div>
+        <div><b id="ctl-quick">F</b> cambio rápido</div>
         <div><b>R</b> recargar</div>
+        <div><b>CLIC DCHO.</b> apuntar con zoom</div>
         <div><b>E</b> tragaperras / cofres</div>
         <div><b>M</b> silenciar</div>
         <div><b>+ / -</b> volumen</div>
       </div>
+      <div id="ctl-gadgets" class="controls ctl-gadgets"></div>
     </div>
 
     <!-- ===== Game over ===== -->

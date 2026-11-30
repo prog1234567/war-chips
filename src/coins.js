@@ -104,7 +104,7 @@ export class CoinManager {
       const dist = this._to.length();
 
       // Activar el imán
-      if (!c.magnet && c.age > cfg.magnetDelay && (dist < cfg.magnetRadius || this.attractAll)) {
+      if (!c.magnet && c.age > cfg.magnetDelay && (dist < cfg.magnetRadius * (this.magnetMul ?? 1) || this.attractAll)) {
         c.magnet = true;
       }
 

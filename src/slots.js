@@ -13,8 +13,13 @@ import { getGlowTexture } from './effects.js';
 import { sfx } from './audio.js';
 import { mergeStatic } from './staticBatch.js';
 
-const SYM_KEYS = Object.keys(CONFIG.slots.symbols);
-const N_SYM = SYM_KEYS.length;
+/** Tema de una máquina (símbolos + tabla de premios). */
+export function themeIdOf(cfg) {
+  return cfg.theme ?? CONFIG.slots.themeByOdds?.[cfg.odds] ?? 'classic';
+}
+function themeOf(cfg) {
+  return CONFIG.slots.themes[themeIdOf(cfg)] ?? CONFIG.slots.themes.classic;
+}
 const EMOJI_FONT = '"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
 export const RARITY_COLORS = {
   common: '#d8d4c4', uncommon: '#7dff6a', rare: '#4fb4ff', legendary: '#ffd23a', trap: '#ff4a3a',
@@ -23,24 +28,25 @@ export const RARITY_COLORS = {
 const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
 const easeOutBack = (t) => { const c = 1.9; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 
-/** Hash entero → índice de símbolo (rodillos "infinitos" deterministas). */
-function symbolHash(idx, seed) {
+/** Hash entero → símbolo del tema (rodillos "infinitos" deterministas). */
+function symbolHash(idx, seed, keys) {
   let h = Math.imul(idx ^ seed, 2654435761) ^ (idx >>> 3);
   h = Math.imul(h ^ (h >>> 15), 2246822519);
-  return SYM_KEYS[((h >>> 0) % N_SYM)];
+  return keys[((h >>> 0) % keys.length)];
 }
 
 // =============================================================
 //  Texturas (canvas)
 // =============================================================
-let stripTexture = null;
-/** Tira vertical con todos los símbolos (para los rodillos 3D). */
-function getStripTexture() {
-  if (stripTexture) return stripTexture;
+const stripTextures = new Map();
+/** Tira vertical con los símbolos de un tema (para los rodillos 3D). */
+function getStripTexture(keys) {
+  const cacheKey = keys.join(',');
+  if (stripTextures.has(cacheKey)) return stripTextures.get(cacheKey);
   const cell = 128;
   const c = document.createElement('canvas');
   c.width = cell;
-  c.height = cell * N_SYM;
+  c.height = cell * keys.length;
   const g = c.getContext('2d');
   const grad = g.createLinearGradient(0, 0, cell, 0);
   grad.addColorStop(0, '#bdb6a3'); grad.addColorStop(0.5, '#fffaf0'); grad.addColorStop(1, '#bdb6a3');
@@ -49,15 +55,16 @@ function getStripTexture() {
   g.font = `86px ${EMOJI_FONT}`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  SYM_KEYS.forEach((k, i) => g.fillText(CONFIG.slots.symbols[k], cell / 2, cell * i + cell / 2 + 6));
-  stripTexture = new THREE.CanvasTexture(c);
-  stripTexture.colorSpace = THREE.SRGBColorSpace;
-  stripTexture.wrapT = THREE.RepeatWrapping;
-  return stripTexture;
+  keys.forEach((k, i) => g.fillText(CONFIG.slots.symbols[k], cell / 2, cell * i + cell / 2 + 6));
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapT = THREE.RepeatWrapping;
+  stripTextures.set(cacheKey, tex);
+  return tex;
 }
 
 /** Cartel de neón con el nombre de la máquina. */
-function signTexture(text, color) {
+function signTexture(text, color, sub = '') {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 160;
   const g = c.getContext('2d');
@@ -72,12 +79,19 @@ function signTexture(text, color) {
   g.font = 'bold 64px "Black Ops One", Impact, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
+  const y = sub ? 72 : 84;
   g.fillStyle = '#ffffff';
-  g.fillText(text, 256, 84);
+  g.fillText(text, 256, y);
   g.shadowBlur = 0;
   g.fillStyle = css;
   g.globalAlpha = 0.5;
-  g.fillText(text, 256, 84);
+  g.fillText(text, 256, y);
+  if (sub) {
+    g.globalAlpha = 1;
+    g.font = 'bold 26px "Share Tech Mono", monospace';
+    g.fillStyle = css;
+    g.fillText(`· ${sub} ·`, 256, 126);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -89,6 +103,9 @@ function signTexture(text, color) {
 class SlotMachine {
   constructor(cfg, scene, world) {
     this.cfg = cfg;
+    this.themeId = themeIdOf(cfg);
+    this.theme = themeOf(cfg);
+    this.symKeys = this.theme.symbols;
     this.usesLeft = cfg.usesPerWave;
     this.jammed = false;
     this.spinning = [false, false, false];
@@ -130,10 +147,10 @@ class SlotMachine {
     // Rodillos 3D (texturas con desplazamiento animado)
     this.reelTex = [];
     for (let i = 0; i < 3; i++) {
-      const tex = getStripTexture().clone();
+      const tex = getStripTexture(this.symKeys).clone();
       tex.needsUpdate = true;
-      tex.repeat.set(1, 1 / N_SYM);
-      this.setReelSymbol(tex, SYM_KEYS[Math.floor(Math.random() * N_SYM)]);
+      tex.repeat.set(1, 1 / this.symKeys.length);
+      this.setReelSymbol(tex, this.symKeys[Math.floor(Math.random() * this.symKeys.length)]);
       const reel = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.38), new THREE.MeshBasicMaterial({ map: tex }));
       reel.position.set(-0.26 + i * 0.26, 1.62, 0.262);
       g.add(reel);
@@ -142,7 +159,7 @@ class SlotMachine {
     box(0.82, 0.012, 0.005, new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.3, 0.2), toneMapped: false }), 0, 1.62, 0.266);
 
     // Cartel de neón (cara frontal con textura)
-    this.signMat = new THREE.MeshBasicMaterial({ map: signTexture(cfg.name, cfg.color), toneMapped: false });
+    this.signMat = new THREE.MeshBasicMaterial({ map: signTexture(cfg.name, cfg.color, this.theme.label), toneMapped: false });
     this.signMat.color.setScalar(2);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.42, 0.16), [dark, dark, dark, dark, this.signMat, dark]);
     sign.position.set(0, 2.28, -0.05);
@@ -254,8 +271,9 @@ class SlotMachine {
   }
 
   setReelSymbol(tex, key) {
-    const k = SYM_KEYS.indexOf(key);
-    tex.offset.y = 1 - (k + 1) / N_SYM;
+    const n = this.symKeys.length;
+    const k = Math.max(0, this.symKeys.indexOf(key));
+    tex.offset.y = 1 - (k + 1) / n;
   }
 
   startSpin() {
@@ -276,7 +294,7 @@ class SlotMachine {
   update(dt, time) {
     // Rodillos 3D
     for (let i = 0; i < 3; i++) {
-      if (this.spinning[i]) this.reelTex[i].offset.y += (CONFIG.slots.spinSpeed * dt) / N_SYM;
+      if (this.spinning[i]) this.reelTex[i].offset.y += (CONFIG.slots.spinSpeed * dt) / this.symKeys.length;
     }
 
     // Palanca: baja rápido y vuelve despacio
@@ -298,7 +316,7 @@ class SlotMachine {
       this.signMat.color.setRGB(2 * signK, 0.3 * signK, 0.3 * signK);
     } else {
       const celebrating = this.celebrateT > 0;
-      const speed = celebrating ? 30 : busy ? 14 : 5;
+      const speed = celebrating ? 30 : busy ? 14 : SlotMachine.hot ? 22 : 5;
       const step = Math.floor(time * speed);
       for (let j = 0; j < nb; j++) {
         if (celebrating && this.celebrateLevel >= 3) {
@@ -320,6 +338,7 @@ class SlotMachine {
     if (this.light) this.light.intensity = 4 * lightK;
   }
 }
+SlotMachine.hot = false; // Hora del jackpot: luces frenéticas en todas las máquinas
 const WHITE = new THREE.Color(1, 0.9, 0.7);
 
 // =============================================================
@@ -337,6 +356,7 @@ class SlotOverlay {
       <div class="slot-cabinet">
         <div class="slot-bulbs">${'<i></i>'.repeat(22)}</div>
         <div class="slot-name"></div>
+        <div class="slot-theme"></div>
         <div class="slot-window">
           ${'<div class="slot-reel"><div class="slot-cell"></div><div class="slot-cell"></div><div class="slot-cell"></div><div class="slot-cell"></div></div>'.repeat(3)}
           <div class="slot-payline"></div>
@@ -348,6 +368,7 @@ class SlotOverlay {
     document.body.appendChild(root);
     this.cabinet = root.querySelector('.slot-cabinet');
     this.name = root.querySelector('.slot-name');
+    this.themeEl = root.querySelector('.slot-theme');
     this.reels = [...root.querySelectorAll('.slot-reel')];
     this.cells = this.reels.map((r) => [...r.querySelectorAll('.slot-cell')]);
     this.cellIdx = this.reels.map(() => [null, null, null, null]);
@@ -362,9 +383,10 @@ class SlotOverlay {
     this.root.style.setProperty('--neon', css);
     this.root.className = 'slot-overlay';
     this.name.textContent = machine.cfg.name;
+    this.themeEl.textContent = `${machine.theme.label} — ${machine.theme.desc ?? ''}${SlotMachine.hot ? ' · 🎰 HORA DEL JACKPOT' : ''}`;
     this.resultTitle.textContent = '';
     this.resultDetail.textContent = '';
-    this.info.textContent = `${machine.cfg.cost} FICHAS · TIRADAS ${machine.usesLeft}/${machine.cfg.usesPerWave}`;
+    this.info.textContent = `${machine.lastCost ?? machine.cfg.cost} FICHAS · TIRADAS ${machine.usesLeft}/${machine.cfg.usesPerWave}`;
     this.reels.forEach((r) => r.classList.remove('win', 'stopped', 'suspense'));
     this.cellIdx = this.reels.map(() => [null, null, null, null]);
   }
@@ -454,6 +476,9 @@ export class SlotSystem {
     this.time = 0;
     this.forcedPrize = null; // depuración: premio de la siguiente tirada
     this.lightsEnabled = true;
+    this.costMul = 1;        // reliquias (Palanca del caos: 0.5)
+    this.chaosMode = false;  // reliquia: el premio es totalmente aleatorio
+    this.oddsBoost = null;   // Hora del jackpot: { rare, legendary, trap } multiplicadores
     this._confettiColor = new THREE.Color();
     this.rebuild(world);
 
@@ -538,19 +563,30 @@ export class SlotSystem {
     return best;
   }
 
+  /** Coste efectivo de una tirada (reliquias). */
+  costOf(machine) {
+    return Math.max(1, Math.round(machine.cfg.cost * this.costMul));
+  }
+
+  /** Activa o desactiva la Hora del jackpot (probabilidades y luces). */
+  setOddsBoost(boost) {
+    this.oddsBoost = boost;
+    SlotMachine.hot = Boolean(boost);
+  }
+
   /** Devuelve el aviso y datos de interacción si hay una máquina cerca. */
   nearestInteractable(player) {
     if (this.spin) return null;
     const m = this.nearestMachine(player);
     if (!m) return null;
     const dist = Math.hypot(player.position.x - m.front.x, player.position.z - m.front.z);
-    const cost = m.cfg.cost;
+    const cost = this.costOf(m);
     let text, bad = false, canPlay = false;
     if (m.jammed) { text = `${m.cfg.name} — ATASCADA hasta la próxima oleada`; bad = true; }
     else if (m.usesLeft <= 0) { text = `${m.cfg.name} — sin tiradas en esta oleada`; bad = true; }
     else {
       const enough = this.getCoins() >= cost;
-      text = `[E] Jugar ${m.cfg.name} · coste: ${cost} fichas · tiradas ${m.usesLeft}/${m.cfg.usesPerWave}`;
+      text = `[E] Jugar ${m.cfg.name} (${m.theme.label}) · coste: ${cost} fichas · tiradas ${m.usesLeft}/${m.cfg.usesPerWave}${SlotMachine.hot ? ' · 🎰 JACKPOT x' : ''}`;
       if (!enough) { text += ' · FICHAS INSUFICIENTES'; bad = true; }
       canPlay = enough;
     }
@@ -558,7 +594,9 @@ export class SlotSystem {
   }
 
   interact(info) {
-    if (info.canPlay && this.onSpend?.(info.machine.cfg.cost)) {
+    const cost = this.costOf(info.machine);
+    if (info.canPlay && this.onSpend?.(cost)) {
+      info.machine.lastCost = cost;
       this.start(info.machine);
       return true;
     }
@@ -608,13 +646,20 @@ export class SlotSystem {
   //  Sorteo
   // =============================================================
   rollPrize(machine) {
+    const prizes = machine.theme.prizes;
     if (this.forcedPrize) {
       const id = this.forcedPrize;
       this.forcedPrize = null;
-      return id;
+      if (prizes[id]) return id;
     }
-    const prof = CONFIG.slots.oddsProfiles[machine.cfg.odds];
-    const entries = Object.entries(CONFIG.slots.prizes).map(([id, p]) => [id, p.weight * (prof[p.rarity] ?? 1)]);
+    // Palanca del caos: cualquier premio del tema con la misma probabilidad
+    if (this.chaosMode) {
+      const ids = Object.keys(prizes);
+      return ids[Math.floor(Math.random() * ids.length)];
+    }
+    const prof = CONFIG.slots.oddsProfiles[machine.cfg.odds] ?? CONFIG.slots.oddsProfiles.standard;
+    const boost = this.oddsBoost ?? {};
+    const entries = Object.entries(prizes).map(([id, p]) => [id, p.weight * (prof[p.rarity] ?? 1) * (boost[p.rarity] ?? 1)]);
     const total = entries.reduce((s, [, w]) => s + w, 0);
     let r = Math.random() * total;
     for (const [id, w] of entries) {
@@ -625,12 +670,16 @@ export class SlotSystem {
   }
 
   /** Traduce el premio a símbolos (3 iguales, 2 iguales o ninguno) y decide si hay casi-gane. */
-  buildSymbols(prize) {
+  buildSymbols(prize, machine) {
+    const keys = machine.symKeys;
     const pick = (exclude) => {
-      const list = SYM_KEYS.filter((k) => !exclude.includes(k));
+      const list = keys.filter((k) => !exclude.includes(k));
       return list[Math.floor(Math.random() * list.length)];
     };
-    const hasTriple = (s) => Object.values(CONFIG.slots.prizes).some((p) => p.symbol === s && p.match === 3);
+    const hasTriple = (s) => Object.values(machine.theme.prizes).some((p) => p.symbol === s && p.match === 3);
+    // Símbolo de casi-gane: el del premio legendario del tema (o el 7)
+    const teaseSym = Object.values(machine.theme.prizes).find((p) => p.rarity === 'legendary' && p.match === 3)?.symbol
+      ?? (keys.includes('seven') ? 'seven' : keys[0]);
     const s = prize.symbol;
 
     if (prize.match === 3) return { symbols: [s, s, s], tease: null, win: [0, 1, 2] };
@@ -643,7 +692,7 @@ export class SlotSystem {
     }
     // Nada: a veces casi-gane 7-7-✗ para dar emoción
     if (Math.random() < CONFIG.slots.nearMissChance) {
-      return { symbols: ['seven', 'seven', pick(['seven'])], tease: 'seven', win: [] };
+      return { symbols: [teaseSym, teaseSym, pick([teaseSym])], tease: teaseSym, win: [] };
     }
     const a = pick([]);
     const b = pick([a]);
@@ -656,8 +705,9 @@ export class SlotSystem {
   start(machine) {
     machine.usesLeft--;
     const prizeId = this.rollPrize(machine);
-    const prize = CONFIG.slots.prizes[prizeId];
-    const { symbols, tease, win } = this.buildSymbols(prize);
+    const prize = machine.theme.prizes[prizeId];
+    const { symbols, tease, win } = this.buildSymbols(prize, machine);
+    const keys = machine.symKeys;
 
     const makeReel = (i) => {
       const seed = (Math.random() * 1e9) | 0;
@@ -665,7 +715,7 @@ export class SlotSystem {
         p: Math.random() * 20, phase: 'spin', forced: new Map(), seed,
         from: 0, to: 0, dur: 0, k: 0, f: 0, teasing: false, holdT: 0, lastIdx: 0,
       };
-      reel.symbolAt = (idx) => reel.forced.get(idx) ?? symbolHash(idx, seed);
+      reel.symbolAt = (idx) => reel.forced.get(idx) ?? symbolHash(idx, seed, keys);
       return reel;
     };
 
@@ -744,7 +794,8 @@ export class SlotSystem {
     if (tease) {
       // El símbolo que completaría el trío pasa justo antes del definitivo
       r.forced.set(r.f - 1, s.tease);
-      r.forced.set(r.f + 1, s.symbols[i] === s.tease ? SYM_KEYS[0] : s.symbols[i]);
+      const keys = s.machine.symKeys;
+      r.forced.set(r.f + 1, s.symbols[i] === s.tease ? keys.find((k) => k !== s.tease) : s.symbols[i]);
       r.teasing = true;
       this.overlay.suspense(true);
       sfx.suspense();

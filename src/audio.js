@@ -185,6 +185,42 @@ const SHOTS = {
     SHOTS.rifle(p * 1.05);
     osc(1800 * p, 0.06, { type: 'square', vol: 0.05, slideTo: 2600 });   // brillo dorado
   },
+  pistol(p) {
+    noise(0.06, { vol: 0.38, freq: 4200 * p, freqTo: 1200, rate: p * 1.1 });
+    osc(240 * p, 0.06, { type: 'sine', vol: 0.32, slideTo: 90 });
+  },
+  revolver(p) {
+    noise(0.22, { vol: 0.65, freq: 2600 * p, freqTo: 380, rate: p * 0.85 });
+    osc(110 * p, 0.2, { type: 'sine', vol: 0.65, slideTo: 38 });
+    noise(0.025, { vol: 0.2, filter: 'highpass', freq: 3500, delay: 0.24 }); // martillo
+  },
+  burstRifle(p) {
+    noise(0.07, { vol: 0.4, freq: 4200 * p, freqTo: 1100, rate: p * 1.05 });
+    osc(190 * p, 0.07, { type: 'sine', vol: 0.4, slideTo: 60 });
+  },
+  autoShotgun(p) {
+    noise(0.2, { vol: 0.6, freq: 2400 * p, freqTo: 350, rate: p * 0.9 });
+    osc(110 * p, 0.16, { type: 'sine', vol: 0.55, slideTo: 40 });
+  },
+  dmr(p) {
+    noise(0.025, { vol: 0.35, filter: 'highpass', freq: 4200 });
+    noise(0.22, { vol: 0.55, freq: 3000 * p, freqTo: 400, rate: p * 0.8 });
+    osc(95 * p, 0.2, { type: 'sine', vol: 0.55, slideTo: 34 });
+  },
+  lmg(p) {
+    noise(0.09, { vol: 0.42, freq: 3000 * p, freqTo: 700, rate: p * 0.9 });
+    osc(140 * p, 0.09, { type: 'sine', vol: 0.45, slideTo: 45 });
+  },
+  railgun(p) {
+    osc(2400 * p, 0.25, { type: 'sawtooth', vol: 0.12, slideTo: 200 });   // descarga
+    osc(60, 0.5, { type: 'sine', vol: 0.8, slideTo: 25 });
+    noise(0.45, { vol: 0.5, filter: 'bandpass', freq: 5000, freqTo: 300, q: 1.2 });
+  },
+  tesla(p) {
+    if (!throttle('teslaShot', 0.05)) return;
+    noise(0.06, { vol: 0.28, filter: 'bandpass', freq: 3600 * p, q: 3 });
+    osc(180 * p + Math.random() * 120, 0.05, { type: 'sawtooth', vol: 0.08 });
+  },
 };
 
 // =============================================================
@@ -483,6 +519,145 @@ export const sfx = {
     const notes = chords[Math.min(tier, chords.length - 1)];
     notes.forEach((f, i) => osc(f, 0.18, { type: tier >= 2 ? 'square' : 'triangle', vol: 0.1, delay: i * 0.055 }));
     noise(0.18, { vol: 0.18, filter: 'highpass', freq: 2800 });
+  },
+
+  // ---------- Armas: recarga por cartucho, calor, carga y electricidad ----------
+  shellInsert() {
+    if (!ctx) return;
+    noise(0.04, { vol: 0.3, filter: 'bandpass', freq: 1700, q: 2 });
+    osc(500, 0.03, { type: 'square', vol: 0.06 });
+  },
+  overheat() {
+    if (!ctx) return;
+    noise(0.8, { vol: 0.3, filter: 'highpass', freq: 2500, freqTo: 6000 }); // vapor
+    osc(900, 0.3, { type: 'square', vol: 0.08, slideTo: 300 });
+  },
+  charge(frac) {
+    if (!ctx || !throttle('charge', 0.09)) return;
+    osc(300 + frac * 1500, 0.1, { type: 'sawtooth', vol: 0.04 + frac * 0.04 });
+  },
+  zap() {
+    if (!ctx || !throttle('zap', 0.06)) return;
+    noise(0.08, { vol: 0.25, filter: 'bandpass', freq: 4200, q: 4 });
+    osc(90 + Math.random() * 60, 0.08, { type: 'sawtooth', vol: 0.1 });
+  },
+  burn() {
+    if (!ctx || !throttle('burn', 0.3)) return;
+    noise(0.2, { vol: 0.12, filter: 'bandpass', freq: 900, q: 0.7 });
+  },
+
+  // ---------- Gadgets ----------
+  throwGrenade() {
+    noise(0.15, { vol: 0.2, filter: 'bandpass', freq: 1400, freqTo: 500, q: 1 });
+    osc(700, 0.04, { type: 'square', vol: 0.05, delay: 0.02 }); // anilla
+  },
+  bounce() {
+    if (!ctx || !throttle('bounce', 0.08)) return;
+    osc(380 + Math.random() * 120, 0.05, { type: 'triangle', vol: 0.12, slideTo: 200 });
+  },
+  deploy() {
+    noise(0.12, { vol: 0.3, filter: 'lowpass', freq: 900 });
+    [440, 660, 880].forEach((f, i) => osc(f, 0.08, { type: 'square', vol: 0.06, delay: 0.05 + i * 0.06 }));
+  },
+  turretShot() {
+    if (!ctx || !throttle('turret', 0.05)) return;
+    noise(0.05, { vol: 0.22, filter: 'bandpass', freq: 2600, q: 1 });
+    osc(260, 0.04, { type: 'square', vol: 0.05, slideTo: 120 });
+  },
+  smoke() {
+    noise(1.6, { vol: 0.3, filter: 'highpass', freq: 1800, freqTo: 600 });
+  },
+  stun() {
+    osc(3200, 0.9, { type: 'sine', vol: 0.12, slideTo: 3000 }); // pitido de oídos
+    noise(0.4, { vol: 0.6, freq: 6000, freqTo: 400 });
+    osc(80, 0.3, { type: 'sine', vol: 0.5, slideTo: 30 });
+  },
+  beep(fast = false) {
+    if (!ctx || !throttle('beep', fast ? 0.07 : 0.18)) return;
+    osc(fast ? 1800 : 1300, 0.05, { type: 'square', vol: 0.09 });
+  },
+  healTick() {
+    if (!ctx || !throttle('healTick', 0.45)) return;
+    osc(1046, 0.08, { type: 'sine', vol: 0.05 });
+    osc(1568, 0.1, { type: 'sine', vol: 0.04, delay: 0.05 });
+  },
+  airJump() {
+    noise(0.12, { vol: 0.25, filter: 'bandpass', freq: 3000, freqTo: 800, q: 1.2 });
+    osc(300, 0.1, { type: 'triangle', vol: 0.1, slideTo: 600 });
+  },
+
+  // ---------- Enemigos ----------
+  sniperAim() {
+    if (!ctx || !throttle('sniperAim', 0.8)) return;
+    osc(2200, 0.12, { type: 'sine', vol: 0.07 });
+    osc(2200, 0.12, { type: 'sine', vol: 0.07, delay: 0.18 });
+  },
+  enemyHeal() {
+    if (!ctx || !throttle('enemyHeal', 0.5)) return;
+    osc(660, 0.15, { type: 'triangle', vol: 0.06, slideTo: 990 });
+  },
+  commanderShout() {
+    if (!ctx || !throttle('shout', 4)) return;
+    noise(0.35, { vol: 0.2, filter: 'bandpass', freq: 600, q: 2 });
+    osc(160, 0.35, { type: 'sawtooth', vol: 0.08, slideTo: 120 });
+  },
+
+  // ---------- Eventos del mapa ----------
+  siren() {
+    if (!ctx) return;
+    for (let i = 0; i < 3; i++) {
+      osc(520, 0.5, { type: 'sawtooth', vol: 0.08, slideTo: 880, delay: i * 0.7 });
+      osc(880, 0.2, { type: 'sawtooth', vol: 0.08, slideTo: 520, delay: i * 0.7 + 0.5 });
+    }
+  },
+  whistle() {
+    if (!ctx || !throttle('whistle', 0.12)) return;
+    osc(2400, 0.45, { type: 'sine', vol: 0.06, slideTo: 700 });
+  },
+  thunder() {
+    if (!ctx) return;
+    noise(2.2, { vol: 0.55, freq: 800, freqTo: 60, rate: 0.4 });
+    osc(45, 1.4, { type: 'sine', vol: 0.4, slideTo: 25, delay: 0.05 });
+  },
+  eventStart() {
+    if (!ctx) return;
+    [392, 523, 659].forEach((f, i) => osc(f, 0.16, { type: 'triangle', vol: 0.1, delay: i * 0.08 }));
+  },
+  supplyLand() {
+    noise(0.3, { vol: 0.5, freq: 600, freqTo: 120 });
+    osc(90, 0.25, { type: 'sine', vol: 0.4, slideTo: 40 });
+  },
+  jackpotHour() {
+    if (!ctx) return;
+    sfx.bigWin();
+    for (let i = 0; i < 6; i++) osc(1200 + i * 200, 0.1, { type: 'square', vol: 0.05, delay: 0.5 + i * 0.06 });
+  },
+
+  // ---------- Mejoras roguelike ----------
+  perkOpen() {
+    if (!ctx) return;
+    [262, 330, 392, 523].forEach((f, i) => osc(f, 0.22, { type: 'triangle', vol: 0.1, delay: i * 0.06 }));
+    noise(0.4, { vol: 0.12, filter: 'highpass', freq: 2500, freqTo: 7000 });
+  },
+  perkPick(kind = 'perk') {
+    if (!ctx) return;
+    if (kind === 'curse') {
+      osc(110, 0.8, { type: 'sawtooth', vol: 0.14, slideTo: 70 });
+      osc(117, 0.8, { type: 'sawtooth', vol: 0.14, slideTo: 74 });
+      return;
+    }
+    if (kind === 'relic') return sfx.bigWin();
+    [523, 784, 1047].forEach((f, i) => osc(f, 0.14, { type: 'square', vol: 0.09, delay: i * 0.06 }));
+  },
+  synergy() {
+    if (!ctx) return;
+    [659, 831, 988, 1319].forEach((f, i) => osc(f, 0.16, { type: 'square', vol: 0.08, delay: i * 0.05 }));
+    osc(1976, 0.4, { type: 'sine', vol: 0.06, delay: 0.25 });
+  },
+  revive() {
+    if (!ctx) return;
+    [262, 392, 523, 784, 1047].forEach((f, i) => osc(f, 0.3, { type: 'triangle', vol: 0.12, delay: i * 0.09 }));
+    noise(1, { vol: 0.2, filter: 'highpass', freq: 1500, freqTo: 8000 });
   },
 
   // ---------- Progresión (logros, misiones, subida de nivel) ----------
