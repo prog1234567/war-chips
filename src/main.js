@@ -18,7 +18,6 @@ import { Player } from './player.js';
 import { WeaponSystem } from './weapon.js';
 import { EnemyManager, WaveManager } from './enemies.js';
 import { EnemyBullets, Grenades, EnemyGrenades } from './projectiles.js';
-import { GadgetSystem } from './gadgets.js';
 import { EventDirector } from './mapEvents.js';
 import { PerkSystem } from './perks.js';
 import { PerkPicker } from './perkPicker.js';
@@ -156,10 +155,8 @@ const chests = new ChestSystem({ scene, world, effects });
 const combo = new Combo();
 const perks = new PerkSystem();
 const perkPicker = new PerkPicker();
-const gadgets = new GadgetSystem({ scene, world, effects, enemies });
 const director = new EventDirector({ scene, effects });
 weapons.stats = perks.stats; // las mejoras afectan a cadencia, cargador, recarga, crítico...
-gadgets.stats = perks.stats;
 const comboColor = (level) => {
   const c = CONFIG.combo.levelColors;
   return c[Math.min(level, c.length - 1)];
@@ -447,7 +444,6 @@ function rebuildArena(mapId) {
   bullets.clear();
   grenades.clear();
   enemyGrenades.clear();
-  gadgets.clear();
   director.clear(); // antes de reconstruir: restaura la niebla y termina los eventos
   chests.reset();
   applyMap(mapId, { teleport: true });
@@ -919,56 +915,6 @@ bullets.onHitPlayer = (damage) => hurtPlayer(damage);
 bullets.onImpact = (pos) => effects.impact(pos, 'world');
 
 // =============================================================
-//  Gadgets
-// =============================================================
-gadgets.onExplode = (pos, radius, damage, selfDamage) => {
-  explode(pos, radius, damage * perks.stats.damageMul, true, null, damage * selfDamage);
-};
-gadgets.onStun = (pos, cfg) => {
-  effects.flashLight(pos, 0xcfe0ff, 90, 0.3);
-  effects.confetti(pos, 0x80b0ff, 40);
-  sfx.stun();
-  for (const e of [...enemies.list]) {
-    const d = Math.hypot(e.position.x - pos.x, e.position.z - pos.z);
-    if (d > cfg.radius) continue;
-    enemies.applyStatus(e, 'stun', { duration: cfg.stunTime * (1 - 0.4 * d / cfg.radius) });
-    if (cfg.damage) {
-      const { dealt, killed } = enemies.damage(e, cfg.damage, 0, 0, { ignoreShield: true });
-      _healB.set(e.position.x, e.position.y + e.height * 0.7, e.position.z);
-      ui.damageNumber(_healB, dealt, 'shock');
-      if (killed) ui.hitMarker(true);
-    }
-  }
-  const dP = Math.hypot(player.position.x - pos.x, player.position.z - pos.z);
-  if (dP < cfg.radius) ui.screenFlash('#ffffff', 0.75 * (1 - dP / cfg.radius), 900);
-};
-gadgets.onSmoke = () => sfx.smoke();
-gadgets.onHeal = (amount) => {
-  if (player.health >= player.maxHealth) return;
-  healPlayer(amount);
-  sfx.healTick();
-};
-gadgets.onTurretShot = (from, enemy, damage) => {
-  _gFrom.set(enemy.position.x, enemy.position.y + enemy.height * 0.6, enemy.position.z);
-  weapons.spawnTracer(from, _gFrom, [2.4, 2, 0.8]);
-  const dx = _gFrom.x - from.x, dz = _gFrom.z - from.z, len = Math.hypot(dx, dz) || 1;
-  const { killed, dealt, blocked } = enemies.damage(enemy, damage * perks.stats.damageMul, dx / len, dz / len);
-  ui.damageNumber(_gFrom, dealt, blocked ? 'blocked' : 'normal');
-  effects.impact(_gFrom, blocked ? 'armor' : 'soldier', enemy.cfg.uniform);
-  if (killed) ui.hitMarker(true);
-  sfx.turretShot();
-};
-gadgets.onUse = (_id, cfg) => {
-  if (cfg.kind === 'grenade') sfx.throwGrenade();
-  else sfx.deploy();
-};
-gadgets.onDeny = (_id, reason) => {
-  sfx.denied();
-  ui.gadgetDenied(reason);
-};
-gadgets.onBounce = () => sfx.bounce();
-
-// =============================================================
 //  Eventos del mapa
 // =============================================================
 director.onStart = (id, cfg) => {
@@ -1085,7 +1031,7 @@ function ambush(machine, n) {
 }
 
 const rewards = createRewards({
-  player, weapons, buffs, gadgets, ui, addCoins, chipShower, ambush,
+  player, weapons, buffs, ui, addCoins, chipShower, ambush,
   queuePerkPick, grantRelic, grantCurse, healPlayer, addMaxHealth,
 });
 
@@ -1159,11 +1105,6 @@ chests.onReward = (reward, rarity, chest) => {
     case 'perkPick':
       queuePerkPick({ title: 'PROTOCOLO DE MEJORA', subtitle: 'Encontrado en una caja de suministros' });
       return 'Elige una mejora';
-    case 'gadgets': {
-      gadgets.refillAll();
-      if (reward.chips) addCoins(reward.chips);
-      return `Gadgets recargados${reward.chips ? ` + ${reward.chips} fichas` : ''}`;
-    }
     case 'legendaryWeapon': {
       const txt = weapons.give('legendary', { rarity: 'legendary' });
       if (reward.chips) {
@@ -1324,7 +1265,6 @@ function cleanArena({ keepLoading = false } = {}) {
   coins.clear();
   effects.clear();
   buffs.clear();
-  gadgets.reset();
   director.reset();
   perkPicker.reset();
   game.pendingPicks.length = 0;
@@ -1768,7 +1708,7 @@ function updatePlaying(dt) {
 
   // Mientras juegas a la tragaperras, la ruleta, eliges mejora o cambias de mapa: no te mueves ni disparas
   const busy = slots.busy || roulette.isOpen || game.transitioning || perkPicker.isOpen;
-  // Mundo congelado (enemigos, balas y gadgets quietos)
+  // Mundo congelado (enemigos y balas quietos)
   const frozen = slots.busy || perkPicker.isOpen;
   player.inputEnabled = !busy;
   player.regenBlocked = busy;
@@ -1798,8 +1738,7 @@ function updatePlaying(dt) {
   for (let i = 0; i < enemies.bodies.length; i++) _rayTargets.push(enemies.bodies[i]);
   for (let i = 0; i < world.solidMeshes.length; i++) _rayTargets.push(world.solidMeshes[i]);
   weapons.update(gameDt, input, _rayTargets, player, !busy);
-  gadgets.update(gameDt, input, player, !busy, frozen || roulette.isOpen || game.transitioning);
-  if (!fsm.is(STATES.PLAYING)) return; // una granada propia puede haber matado al jugador
+  if (!fsm.is(STATES.PLAYING)) return; // una explosión propia puede haber matado al jugador
   enemies.sightMul = director.sightMul;
   if (!frozen) enemies.update(gameDt, player, world);
   if (!fsm.is(STATES.PLAYING)) return; // el contacto puede haber matado al jugador
@@ -1869,7 +1808,6 @@ function updatePlaying(dt) {
   ui.setWeaponStatus(weapons.hudInfo);
   ui.setScope(weapons.aiming);
   ui.setBuffs(buffs.list());
-  ui.setGadgets(gadgets.hudList());
   ui.setEvents(director.hudList());
 }
 
@@ -2058,7 +1996,6 @@ perf = new PerfPanel(renderer, () => ({
   OLEADA: `${waves.wave} ${waves.state}${waves.locked ? ' (bloqueada)' : ''}`,
   ENEMIGOS: `${enemies.count} vivos · ${enemies.corpses.length} cuerpos · pool ${[...enemies.pool.values()].reduce((s, l) => s + l.length, 0)}`,
   BALAS: `${bullets.active.length} enemigas · ${grenades.active.length} granadas · ${enemyGrenades.active.length} gr. enemigas`,
-  GADGETS: `${gadgets.thrown.length} lanzados · ${gadgets.deployed.length} desplegados · ${gadgets.smokes.length} humos`,
   EVENTOS: director.active.map((e) => e.id).join(', ') || '—',
   MEJORAS: `${perks.owned.size} mejoras · ${perks.relics.size} reliquias · ${perks.curses.size} maldiciones`,
   FICHAS: `${coins.count} en el suelo`,
@@ -2069,7 +2006,7 @@ perf = new PerfPanel(renderer, () => ({
 }));
 
 autotest = new AutoTest({
-  fsm, STATES, input, player, weapons, enemies, waves, roulette, slots, chests, coins, bullets, perkPicker, gadgets,
+  fsm, STATES, input, player, weapons, enemies, waves, roulette, slots, chests, coins, bullets, perkPicker,
   director, perks, grantOffer,
   effects, world, ui, game, settings, renderer, errors, perf,
   setGod: (on) => { game.godMode = Boolean(on); },

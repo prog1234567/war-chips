@@ -39,7 +39,6 @@ export const PERKS = {
     vampire:      { name: 'Vampirismo',         icon: '🩸', rarity: 'rare',   maxStacks: 3, effects: { lifesteal: 0.04 },        desc: 'Recuperas el 4% del daño que haces.' },
     doubleJump:   { name: 'Doble salto',        icon: '🦘', rarity: 'rare',   maxStacks: 2, effects: { extraJumps: 1 },          desc: 'Un salto extra en el aire.' },
     trigger:      { name: 'Gatillo fácil',      icon: '⚡', rarity: 'rare',   maxStacks: 3, effects: { fireRateMul: 1.12 },      desc: '+12% de cadencia.' },
-    engineer:     { name: 'Ingeniero',          icon: '🔧', rarity: 'rare',   maxStacks: 3, effects: { gadgetCooldownMul: 0.75 },desc: 'Los gadgets se recargan un 25% antes.' },
     magnet:       { name: 'Imán de fichas',     icon: '🧲', rarity: 'rare',   maxStacks: 2, effects: { magnetMul: 1.6 },         desc: '+60% de radio del imán de fichas.' },
     explosive:    { name: 'Munición explosiva', icon: '💣', rarity: 'epic',   maxStacks: 2, effects: { explosiveChance: 0.15 },  desc: 'Un 15% de los impactos explotan.' },
     executioner:  { name: 'Verdugo',            icon: '🪓', rarity: 'epic',   maxStacks: 2, effects: { executeBonus: 0.4 },      desc: '+40% de daño a enemigos con menos del 30% de vida.' },
@@ -53,7 +52,7 @@ export const PERKS = {
     hawkeye:   { name: 'Ojo de halcón',  icon: '🦅', requires: ['deadeye', 'lethal'],       effects: { critChance: 0.05, critMul: 0.3 },        desc: 'Ojo certero + Golpe letal: +5% crítico y +30% daño crítico.' },
     coldBlood: { name: 'Sangre fría',    icon: '🧊', requires: ['vampire', 'regen'],        effects: { lifesteal: 0.03, regenDelayMul: 0.5 },   desc: 'Vampirismo + Regeneración: +3% robo de vida y la cura empieza antes.' },
     acrobat:   { name: 'Acróbata',       icon: '🤸', requires: ['doubleJump', 'thrusters'], effects: { extraJumps: 1, dashCooldownMul: 0.85 },  desc: 'Doble salto + Propulsores: otro salto aéreo y dash más rápido.' },
-    demolition:{ name: 'Demolición',     icon: '🧨', requires: ['explosive', 'engineer'],   effects: { explosiveChance: 0.1, explosiveRadiusMul: 1.4 }, desc: 'Munición explosiva + Ingeniero: más explosiones y más grandes.' },
+    demolition:{ name: 'Demolición',     icon: '🧨', requires: ['explosive', 'quartermaster'], effects: { explosiveChance: 0.1, explosiveRadiusMul: 1.4 }, desc: 'Munición explosiva + Intendente: más explosiones y más grandes.' },
     fortune:   { name: 'Buscafortunas',  icon: '💰', requires: ['scavenger', 'magnet'],     effects: { chipsPerKill: 1, doubleCoinChance: 0.12 }, desc: 'Carroñero + Imán: +1 ficha por baja y 12% de fichas dobles.' },
   },
 };

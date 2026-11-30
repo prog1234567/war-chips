@@ -7,7 +7,6 @@ import { WEAPONS } from './config/weapons.js';
 import { ENEMIES } from './config/enemies.js';
 import { SLOTS } from './config/slots.js';
 import { PERKS, RELICS, CURSES } from './config/perks.js';
-import { GADGETS } from './config/gadgets.js';
 import { EVENTS } from './config/events.js';
 
 export const CONFIG = {
@@ -211,9 +210,6 @@ export const CONFIG = {
   perks: PERKS,
   relics: RELICS,
   curses: CURSES,
-
-  // --- Gadgets con tecla propia y cooldown (config/gadgets.js) ---
-  gadgets: GADGETS,
 
   // --- Eventos dinámicos del mapa (config/events.js) ---
   events: EVENTS,
@@ -564,7 +560,6 @@ export const CONFIG = {
         { type: 'buff',    weight: 20, buff: 'shield',   label: 'PLACA BALÍSTICA',   icon: '🛡️' },
         { type: 'upgrade', weight: 20, count: 1,         label: 'MEJORA DE ARMA',    icon: '🔧' },
         { type: 'weapon',  weight: 16,                   label: 'ARMA DE CAMPAÑA',   icon: '🔫' },
-        { type: 'gadgets', weight: 10, chips: 6,         label: 'KIT DE GADGETS',    icon: '💣' },
       ],
       epic: [
         { type: 'chips',   weight: 22, min: 36, max: 56, label: 'ALijo DE FICHAS',   icon: '💰' },

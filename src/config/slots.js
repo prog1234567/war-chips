@@ -11,7 +11,7 @@
 //     none · refund · chips{multiplier} · heal{amount|full} · ammo · shield{amount}
 //     buff{buff|random} · upgrade{count} · weapon{minRarity, rarityBoost}
 //     jam · ambush{count:[a,b]} · jackpot{chips} · perkPick · relic
-//     curse{multiplier} · gadgets · maxHealth{amount}
+//     curse{multiplier} · maxHealth{amount}
 // =============================================================
 
 const CLASSIC_PRIZES = {
@@ -81,11 +81,10 @@ export const SLOTS = {
     },
     weapons: {
       label: 'ARSENAL', desc: 'Armas con rareza y munición',
-      symbols: ['gun', 'ammo', 'wrench', 'grenade', 'crown', 'skull', 'star'],
+      symbols: ['gun', 'ammo', 'wrench', 'crown', 'skull', 'star'],
       prizes: {
         nothing:   { label: 'NADA', rarity: 'common', weight: 28, symbol: null, match: 0, effect: 'none' },
         ammo:      { label: 'MUNICIÓN', rarity: 'common', weight: 18, symbol: 'ammo', match: 2, effect: 'ammo' },
-        gadgets:   { label: 'GADGETS RECARGADOS', rarity: 'common', weight: 10, symbol: 'grenade', match: 2, effect: 'gadgets' },
         upgrade:   { label: 'MEJORA DE ARMA', rarity: 'uncommon', weight: 10, symbol: 'wrench', match: 2, effect: 'upgrade', count: 1 },
         weapon:    { label: 'ARMA NUEVA', rarity: 'uncommon', weight: 10, symbol: 'gun', match: 3, effect: 'weapon', rarityBoost: 1.5 },
         weaponEpic:{ label: 'ARMA ÉPICA', rarity: 'rare', weight: 3.5, symbol: 'star', match: 3, effect: 'weapon', minRarity: 'epic' },

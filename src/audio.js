@@ -546,40 +546,14 @@ export const sfx = {
     noise(0.2, { vol: 0.12, filter: 'bandpass', freq: 900, q: 0.7 });
   },
 
-  // ---------- Gadgets ----------
+  // ---------- Granadas enemigas y movimiento ----------
   throwGrenade() {
     noise(0.15, { vol: 0.2, filter: 'bandpass', freq: 1400, freqTo: 500, q: 1 });
     osc(700, 0.04, { type: 'square', vol: 0.05, delay: 0.02 }); // anilla
   },
-  bounce() {
-    if (!ctx || !throttle('bounce', 0.08)) return;
-    osc(380 + Math.random() * 120, 0.05, { type: 'triangle', vol: 0.12, slideTo: 200 });
-  },
-  deploy() {
-    noise(0.12, { vol: 0.3, filter: 'lowpass', freq: 900 });
-    [440, 660, 880].forEach((f, i) => osc(f, 0.08, { type: 'square', vol: 0.06, delay: 0.05 + i * 0.06 }));
-  },
-  turretShot() {
-    if (!ctx || !throttle('turret', 0.05)) return;
-    noise(0.05, { vol: 0.22, filter: 'bandpass', freq: 2600, q: 1 });
-    osc(260, 0.04, { type: 'square', vol: 0.05, slideTo: 120 });
-  },
-  smoke() {
-    noise(1.6, { vol: 0.3, filter: 'highpass', freq: 1800, freqTo: 600 });
-  },
-  stun() {
-    osc(3200, 0.9, { type: 'sine', vol: 0.12, slideTo: 3000 }); // pitido de oídos
-    noise(0.4, { vol: 0.6, freq: 6000, freqTo: 400 });
-    osc(80, 0.3, { type: 'sine', vol: 0.5, slideTo: 30 });
-  },
   beep(fast = false) {
     if (!ctx || !throttle('beep', fast ? 0.07 : 0.18)) return;
     osc(fast ? 1800 : 1300, 0.05, { type: 'square', vol: 0.09 });
-  },
-  healTick() {
-    if (!ctx || !throttle('healTick', 0.45)) return;
-    osc(1046, 0.08, { type: 'sine', vol: 0.05 });
-    osc(1568, 0.1, { type: 'sine', vol: 0.04, delay: 0.05 });
   },
   airJump() {
     noise(0.12, { vol: 0.25, filter: 'bandpass', freq: 3000, freqTo: 800, q: 1.2 });

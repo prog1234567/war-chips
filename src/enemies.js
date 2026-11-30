@@ -26,19 +26,6 @@ function angleDiff(a, b) {
   return d;
 }
 
-/** ¿Cruza el segmento a-b alguna esfera de humo? */
-function segmentHitsSmoke(a, b, zones) {
-  for (const z of zones) {
-    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
-    const len2 = abx * abx + aby * aby + abz * abz || 1;
-    let t = ((z.pos.x - a.x) * abx + (z.pos.y - a.y) * aby + (z.pos.z - a.z) * abz) / len2;
-    t = Math.max(0, Math.min(1, t));
-    const dx = a.x + abx * t - z.pos.x, dy = a.y + aby * t - z.pos.y, dz = a.z + abz * t - z.pos.z;
-    if (dx * dx + dy * dy + dz * dz < z.radius * z.radius) return true;
-  }
-  return false;
-}
-
 // =============================================================
 //  Un enemigo individual (estadísticas + estado de IA)
 // =============================================================
@@ -140,7 +127,6 @@ export class EnemyManager {
     this.lodDistance = 26;        // más lejos: se ocultan las piezas pequeñas
     this.shadowDistance = 30;     // más lejos: no proyectan sombra
     this.sightMul = 1;            // la niebla y la tormenta reducen la visión
-    this.smokeZones = [];         // granadas de humo activas: { pos, radius }
     this._bodies = [];
     this.buildLasers();
   }
@@ -453,13 +439,12 @@ export class EnemyManager {
       const dist = Math.hypot(dx, dz) || 0.001;
       ctx.dist = dist; ctx.nx = dx / dist; ctx.nz = dz / dist;
 
-      // Línea de visión (no cada frame, por rendimiento): obstáculos, humo y visibilidad
+      // Línea de visión (no cada frame, por rendimiento): obstáculos y visibilidad
       e.losTimer -= dt;
       if (e.losTimer <= 0) {
         e.losTimer = CONFIG.enemies.lineOfSightInterval;
         _eye.set(e.position.x, e.position.y + e.height * 0.8, e.position.z);
-        e.hasLOS = dist <= sight && !world.segmentBlocked(_eye, _target) &&
-          !(this.smokeZones.length && segmentHitsSmoke(_eye, _target, this.smokeZones));
+        e.hasLOS = dist <= sight && !world.segmentBlocked(_eye, _target);
       }
 
       e.faceX = null; e.faceZ = null;
@@ -631,7 +616,6 @@ export class EnemyManager {
     for (const c of this.corpses) this.releaseSoldier(c.soldier);
     this.list.length = 0;
     this.corpses.length = 0;
-    this.smokeZones.length = 0;
   }
 }
 

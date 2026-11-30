@@ -729,7 +729,7 @@ export class WeaponSystem {
   }
 
   /**
-   * Trazador de bala (también lo usan la torreta y los arcos eléctricos).
+   * Trazador de bala (también lo usan los arcos eléctricos).
    * @param {number[]} color color HDR [r, g, b]
    */
   spawnTracer(from, to, color = DEFAULT_TRACER, width = 1, life = undefined) {

@@ -114,11 +114,6 @@ export class UI {
     $('dash-key').textContent = keyLabel(mv.dash.keys[0] ?? mv.dash.doubleTapKey);
     const quick = $('ctl-quick');
     if (quick) quick.textContent = keyLabel(CONFIG.weapons.quickSwitchKey);
-    const gadgets = $('ctl-gadgets');
-    if (gadgets) {
-      gadgets.innerHTML = Object.values(CONFIG.gadgets.types)
-        .map((g) => `<div><b>${keyLabel(g.key)}</b> ${g.icon} ${g.name.toLowerCase()}</div>`).join('');
-    }
   }
 
   // ---------- Estado del arma (calor / carga) ----------
@@ -141,39 +136,6 @@ export class UI {
       ring.style.setProperty('--p', info.charge.toFixed(3));
       ring.classList.toggle('full', info.charge >= 1);
     }
-  }
-
-  // ---------- Gadgets ----------
-  setGadgets(list) {
-    const box = this.el.gadgets ??= $('gadgets');
-    if (!this.gadgetEls) {
-      this.gadgetEls = new Map();
-      box.innerHTML = '';
-      for (const g of list) {
-        const el = document.createElement('div');
-        el.className = 'gadget';
-        el.innerHTML = `<span class="g-icon">${g.icon}</span><span class="g-key">${g.key}</span><span class="g-cd"></span><span class="g-count"></span>`;
-        box.appendChild(el);
-        this.gadgetEls.set(g.id, { el, cd: el.querySelector('.g-cd'), count: el.querySelector('.g-count'), ready: true });
-      }
-    }
-    for (const g of list) {
-      const r = this.gadgetEls.get(g.id);
-      if (!r) continue;
-      r.el.style.setProperty('--p', g.ratio.toFixed(3));
-      const ready = g.ratio >= 1;
-      if (ready !== r.ready) {
-        r.ready = ready;
-        r.el.classList.toggle('ready', ready);
-        if (ready) r.el.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 250 });
-      }
-      r.cd.textContent = ready ? '' : Math.ceil(g.cd);
-      r.count.textContent = g.active > 0 ? `×${g.active}` : '';
-    }
-  }
-
-  gadgetDenied(text) {
-    this.toast(text, '#ff8a70');
   }
 
   // ---------- Mejoras roguelike ----------

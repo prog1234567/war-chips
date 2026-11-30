@@ -9,7 +9,7 @@ import { CONFIG } from './config.js';
 
 /**
  * @param {object} ctx sistemas y acciones de main.js:
- *   player, weapons, buffs, gadgets, ui, addCoins(n), chipShower(machine, n, bursts),
+ *   player, weapons, buffs, ui, addCoins(n), chipShower(machine, n, bursts),
  *   ambush(machine, n), queuePerkPick(opts), grantRelic(), grantCurse(),
  *   healPlayer(n), addMaxHealth(n)
  */
@@ -92,9 +92,6 @@ export function createRewards(ctx) {
         ctx.chipShower(machine, n, 8);
         return { detail: `${text} · +${n} fichas` };
       }
-      case 'gadgets':
-        ctx.gadgets.refillAll();
-        return { detail: 'Todos los gadgets listos' };
       case 'maxHealth': {
         ctx.addMaxHealth(prize.amount ?? 10);
         if (prize.full) ctx.healPlayer(ctx.player.maxHealth);

@@ -282,16 +282,6 @@ export class World {
     };
   }
 
-  /** Quita un obstáculo registrado con addCollider (desplegables temporales como el escudo). */
-  removeCollider(handle) {
-    if (!handle) return;
-    const i = this.colliders.indexOf(handle.box);
-    if (i >= 0) this.colliders.splice(i, 1);
-    const j = this.solidMeshes.indexOf(handle.mesh);
-    if (j >= 0) this.solidMeshes.splice(j, 1);
-    this.colliderGroup.remove(handle.mesh);
-  }
-
   /** Material wireframe para ver las colisiones. */
   _debugMat() {
     return this._dbgMat || (this._dbgMat = new THREE.MeshBasicMaterial({ color: 0x00ff88, wireframe: true }));

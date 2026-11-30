@@ -186,13 +186,6 @@ export class AutoTest {
     const target = this.pickTarget();
     if (target) {
       this.fight(target, dt);
-      // Gadgets de vez en cuando (cubre granadas, desplegables y minas)
-      b.gadgetT = (b.gadgetT ?? 4) - dt;
-      if (b.gadgetT <= 0 && c.gadgets) {
-        b.gadgetT = 5 + Math.random() * 8;
-        const keys = Object.values(CONFIG.gadgets.types).map((g) => g.key);
-        input.pressed.add(keys[Math.floor(Math.random() * keys.length)]);
-      }
     } else {
       this.wander(dt);
     }

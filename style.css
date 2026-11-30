@@ -2087,7 +2087,7 @@ html, body {
 #autotest-panel .at-title { color: var(--amber); letter-spacing: 3px; font-size: 11px; }
 
 /* =============================================================
-   CONTENIDO AMPLIADO: rarezas, calor, gadgets, mejoras, eventos,
+   CONTENIDO AMPLIADO: rarezas, calor, mejoras, eventos,
    clima, temas de tragaperras y modificadores de ruleta
    ============================================================= */
 
@@ -2133,50 +2133,6 @@ html, body {
 .dmg.shock { color: #7ad8ff; font-size: 16px; }
 .dmg.blocked { color: #8a96a6; font-size: 16px; }
 
-/* ---------- Gadgets ---------- */
-#gadgets {
-  position: absolute;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 8px;
-}
-.gadget {
-  --p: 1;
-  position: relative;
-  width: 46px;
-  height: 46px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background:
-    linear-gradient(rgba(18, 20, 14, 0.85), rgba(18, 20, 14, 0.85)) padding-box,
-    conic-gradient(var(--green-dim) calc(var(--p) * 360deg), rgba(0, 0, 0, 0.5) 0) border-box;
-  border: 2px solid transparent;
-  opacity: 0.75;
-}
-.gadget.ready {
-  opacity: 1;
-  background:
-    linear-gradient(rgba(18, 20, 14, 0.85), rgba(18, 20, 14, 0.85)) padding-box,
-    linear-gradient(var(--amber), var(--amber)) border-box;
-  box-shadow: 0 0 10px rgba(255, 180, 58, 0.45);
-}
-.g-icon { font-size: 22px; filter: grayscale(0.6); }
-.gadget.ready .g-icon { filter: none; }
-.g-key {
-  position: absolute;
-  bottom: -7px;
-  right: -7px;
-  font-size: 10px;
-  padding: 0 4px;
-  background: #000;
-  border: 1px solid var(--green-dim);
-  color: var(--green);
-}
-.g-cd { position: absolute; font-size: 15px; color: #f0ecdc; text-shadow: 0 0 4px #000, 0 0 4px #000; }
-.g-count { position: absolute; top: -8px; left: -6px; font-size: 10px; color: var(--chip); }
 
 /* ---------- Mejoras de la partida ---------- */
 #perks-hud {
@@ -2353,6 +2309,3 @@ html, body {
 .rl-mod-lock { display: none; position: absolute; right: 6px; top: 6px; font-size: 10px; color: var(--red); }
 .rl-mod-btn.locked .rl-mod-lock { display: block; }
 #rl-mods-section.hidden { display: none; }
-
-/* Controles de gadgets en la pausa */
-.ctl-gadgets { margin-top: 6px; }

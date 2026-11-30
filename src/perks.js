@@ -15,7 +15,7 @@ export const STAT_DEFAULTS = {
   maxHealth: 0, maxHealthMul: 1, regen: 0, regenMul: 1, regenDelayMul: 1,
   critChance: 0, critMul: 0, damageMul: 1, fireRateMul: 1, reloadMul: 1, magazineMul: 1,
   moveSpeedMul: 1, dashCooldownMul: 1, lifesteal: 0, chipsPerKill: 0, chipMul: 1, doubleCoinChance: 0,
-  extraJumps: 0, explosiveChance: 0, explosiveRadiusMul: 1, gadgetCooldownMul: 1, magnetMul: 1,
+  extraJumps: 0, explosiveChance: 0, explosiveRadiusMul: 1, magnetMul: 1,
   damageTakenMul: 1, executeBonus: 0, berserk: 0, pierce: 0, slotCostMul: 1,
   enemyHealthMul: 1, enemyDamageMul: 1, enemySpeedMul: 1, enemyCountMul: 1,
 };
