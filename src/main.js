@@ -42,6 +42,7 @@ import { getMap, nextMapId, unlockedMaps, pickStartMap } from './maps.js';
 import { ErrorReporter } from './errors.js';
 import { PerfPanel } from './perfPanel.js';
 import { AutoTest } from './autotest.js';
+import { OnlineUI } from './online/ui.js';
 
 // Ocultar pantalla de carga inicial tan pronto como el módulo principal empiece a ejecutarse
 const ls = document.getElementById('loading-screen');
@@ -170,6 +171,8 @@ const settings = new Settings(saveStore);
 const records = new Records(saveStore);
 const progression = new ProgressionSystem(saveStore);
 const menu = new Menu({ settings, records, progression });
+// Ranking online y cuentas (Supabase). Sin configurar o sin internet, el juego funciona igual.
+const online = new OnlineUI({ menu, ui });
 
 function applyLoadoutToSystems() {
   const mods = progression.getLoadoutModifiers();
@@ -1337,6 +1340,8 @@ function cleanArena({ keepLoading = false } = {}) {
   game.coinsSpent = 0;
   game.coinsLost = 0;
   game.kills = 0;
+  game.runTime = 0;   // segundos jugados (sin pausas): lo valida el ranking online
+  game.runId = null;
   game.hitStop = 0;
   game.wasCrouching = false;
   game.waitingRoulette = false;
@@ -1392,6 +1397,7 @@ function startRun(modeId) {
         const mode = getMode(modeId) ?? getMode(CONFIG.modes.defaultMode);
         game.mode = mode;
         game.modeId = mode.id;
+        game.runId = online.newRunId(); // identifica la partida en el ranking (reintentos sin duplicar)
         mode.start(modeCtx);
         initAudio();
         music.start();
@@ -1421,6 +1427,31 @@ function finishRun(reason = 'death') {
   const recordInfo = game.modeId ? records.submit(game.modeId, result) : { newBest: false };
   const progressionSummary = progression.finishRun();
   fsm.set(STATES.GAMEOVER, { result, recordInfo, progressionSummary });
+  submitOnlineResult(result);
+}
+
+/**
+ * Envía el resultado al ranking online (o lo deja en cola si no hay red).
+ * El récord local (records.submit) se guarda siempre, haya conexión o no.
+ */
+function submitOnlineResult(result) {
+  let motivo = '';
+  if (CONFIG.debug.enabled) motivo = 'Modo depuración activo: esta partida no cuenta para el ranking.';
+  else if (game.godMode || autotest?.active) motivo = 'Partida del test automático: no cuenta para el ranking.';
+  else if (!game.runId || !game.modeId) motivo = 'Esta partida no cuenta para el ranking.';
+  else if ((result?.wave ?? 0) < 1) motivo = 'Has caído antes de la primera oleada: no cuenta para el ranking.';
+  const payload = motivo ? null : {
+    run_id: game.runId,
+    modo: game.modeId,
+    mapa: game.mapMode === 'fixed' ? game.startMapId : 'rotation',
+    oleada: Math.round(result.wave),
+    kills: Math.round(result.kills),
+    puntuacion: Math.round(result.score),
+    mejor_combo: Math.round(result.bestCombo ?? 0),
+    fichas: Math.round(result.coins ?? 0),
+    duracion_s: Math.max(1, Math.floor(game.runTime)),
+  };
+  online.handleRunEnd(payload, motivo).catch((err) => console.warn('[online] envío:', err));
 }
 
 // ---------- Menú 3D de fondo (cámara + humo + motas) ----------
@@ -1694,6 +1725,7 @@ const clock = {
 };
 
 function updatePlaying(dt) {
+  game.runTime += dt; // tiempo real jugado (la pausa no llama a updatePlaying)
   // Hit-stop: al matar, el juego se ralentiza unos milisegundos
   let gameDt = dt;
   if (game.hitStop > 0) {

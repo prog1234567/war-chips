@@ -74,6 +74,14 @@ export class Menu {
     if (name === 'modes') this.renderModes();
     if (name === 'maps') this.renderMaps();
     if (name === 'options') this.syncOptionsUI();
+    this.screenHooks?.[name]?.();
+  }
+
+  /** Añade una pantalla externa (p. ej. las del modo online) con su función al mostrarse. */
+  registerScreen(name, el, onShow = null) {
+    if (!el) return;
+    this.screens[name] = el;
+    (this.screenHooks ??= {})[name] = onShow;
   }
 
   hideAll() {

@@ -1,2 +1,11 @@
 node_modules
 dist
+
+# Variables de entorno (claves de Supabase): nunca al repositorio
+.env
+.env.*
+!.env.example
+
+# Supabase CLI
+supabase/.temp
+supabase/.branches

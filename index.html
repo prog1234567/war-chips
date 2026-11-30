@@ -273,9 +273,12 @@
         <button id="btn-play" class="m-btn primary">JUGAR</button>
         <button id="btn-arsenal" class="m-btn">ARSENAL</button>
         <button id="btn-modes" class="m-btn">MODOS</button>
+        <button id="btn-ranking" class="m-btn hidden">RANKING</button>
         <button id="btn-options" class="m-btn">OPCIONES</button>
         <button id="btn-credits" class="m-btn">CRÉDITOS</button>
       </nav>
+      <!-- Cuenta online (lo rellena src/online/ui.js; oculto si no hay Supabase configurado) -->
+      <div id="online-chip" class="online-chip hidden"></div>
       <div class="menu-hint">ESC para pausar en partida · M silenciar</div>
     </div>
 
@@ -373,6 +376,129 @@
       <div class="maps-hint">← ↑ → ↓ NAVEGAR · ENTER SELECCIONAR / JUGAR · ESC VOLVER</div>
     </div>
 
+    <!-- ===== Cuenta online: registro / inicio de sesión ===== -->
+    <div id="screen-account" class="overlay screen" aria-hidden="true">
+      <div class="screen-header">
+        <div class="screen-kicker">IDENTIFICACIÓN DE OPERADOR</div>
+        <h2 class="screen-title">CUENTA</h2>
+      </div>
+      <div class="acc-box panel-box">
+        <div id="acc-tabs" class="opt-seg acc-tabs" role="tablist">
+          <button type="button" data-tab="login" role="tab">INICIAR SESIÓN</button>
+          <button type="button" data-tab="register" role="tab">REGISTRARSE</button>
+        </div>
+
+        <form id="acc-login" class="acc-form" data-view="login" novalidate>
+          <label>EMAIL<input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+          <label>CONTRASEÑA<input name="password" type="password" autocomplete="current-password" maxlength="72" required /></label>
+          <button type="submit" class="m-btn primary">ENTRAR</button>
+          <button type="button" class="acc-link" data-go="forgot">¿Has olvidado la contraseña?</button>
+        </form>
+
+        <form id="acc-register" class="acc-form" data-view="register" novalidate>
+          <label>EMAIL<input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+          <label>NOMBRE DE USUARIO
+            <input name="username" type="text" autocomplete="username" minlength="3" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" spellcheck="false" required />
+            <small class="acc-hint" data-hint="username">3-16 caracteres: letras, números y guion bajo. Será visible en el ranking.</small>
+          </label>
+          <label>CONTRASEÑA
+            <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required />
+            <small class="acc-hint">Mínimo 8 caracteres.</small>
+          </label>
+          <label class="acc-check">
+            <input name="privacidad" type="checkbox" />
+            <span>He leído y acepto la <button type="button" class="acc-link inline" data-go="privacy">política de privacidad</button>.</span>
+          </label>
+          <button type="submit" class="m-btn primary">CREAR CUENTA</button>
+        </form>
+
+        <form id="acc-forgot" class="acc-form" data-view="forgot" novalidate>
+          <p class="acc-text">Te enviaremos un enlace para elegir una contraseña nueva.</p>
+          <label>EMAIL<input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+          <button type="submit" class="m-btn primary">ENVIAR ENLACE</button>
+          <button type="button" class="acc-link" data-go="login">‹ Volver a iniciar sesión</button>
+        </form>
+
+        <form id="acc-recovery" class="acc-form" data-view="recovery" novalidate>
+          <p class="acc-text">Elige tu nueva contraseña.</p>
+          <label>NUEVA CONTRASEÑA<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required /></label>
+          <button type="submit" class="m-btn primary">GUARDAR CONTRASEÑA</button>
+        </form>
+
+        <div class="acc-signed" data-view="signed">
+          <div class="acc-badge">🎖</div>
+          <div class="acc-text">Conectado como</div>
+          <div id="acc-username" class="acc-username">—</div>
+          <div id="acc-email" class="acc-email"></div>
+          <div class="screen-actions">
+            <button id="btn-acc-ranking" type="button" class="m-btn">VER RANKING</button>
+            <button id="btn-acc-logout" type="button" class="m-btn ghost">CERRAR SESIÓN</button>
+          </div>
+        </div>
+
+        <div id="acc-msg" class="acc-msg hidden" role="alert"></div>
+      </div>
+      <div class="screen-actions">
+        <button id="btn-acc-guest" class="m-btn ghost">JUGAR COMO INVITADO</button>
+        <button id="btn-acc-back" class="m-btn primary">VOLVER</button>
+      </div>
+    </div>
+
+    <!-- ===== Política de privacidad ===== -->
+    <div id="screen-privacy" class="overlay screen" aria-hidden="true">
+      <div class="screen-header">
+        <div class="screen-kicker">DOCUMENTO DESCLASIFICADO</div>
+        <h2 class="screen-title">PRIVACIDAD</h2>
+      </div>
+      <div class="privacy-box panel-box">
+        <h3>Qué datos guardamos</h3>
+        <ul>
+          <li><b>Email</b>: para iniciar sesión y recuperar la contraseña. No se muestra a nadie.</li>
+          <li><b>Nombre de usuario</b>: aparece públicamente en el ranking.</li>
+          <li><b>Puntuaciones</b>: modo, mapa, oleada, bajas, puntuación, mejor combo, fichas, duración y fecha de cada partida enviada. Las mejores aparecen en el ranking junto a tu nombre.</li>
+        </ul>
+        <h3>Para qué</h3>
+        <p>Solo para tu cuenta y el ranking del juego. No se venden ni se ceden a terceros, y no hay publicidad ni seguimiento.</p>
+        <h3>Dónde</h3>
+        <p>En <b>Supabase</b>, el servicio de base de datos y cuentas del juego. Tu progreso del juego (nivel, arsenal, ajustes) sigue guardado solo en tu navegador.</p>
+        <h3>Tus derechos</h3>
+        <p>Puedes eliminar tu cuenta y todos sus datos (perfil y puntuaciones) cuando quieras desde <b>Opciones › Eliminar cuenta</b>. El borrado es inmediato y no se puede deshacer.</p>
+        <p class="privacy-note">Si juegas como invitado no se envía ningún dato.</p>
+      </div>
+      <div class="screen-actions">
+        <button id="btn-privacy-back" class="m-btn primary">VOLVER</button>
+      </div>
+    </div>
+
+    <!-- ===== Ranking online ===== -->
+    <div id="screen-leaderboard" class="overlay screen" aria-hidden="true">
+      <div class="screen-header">
+        <div class="screen-kicker">CUADRO DE HONOR</div>
+        <h2 class="screen-title">RANKING</h2>
+      </div>
+      <div class="lb-toolbar panel-box">
+        <div id="lb-tabs" class="opt-seg" role="tablist">
+          <button type="button" data-period="global" role="tab">GLOBAL</button>
+          <button type="button" data-period="semanal" role="tab">SEMANAL</button>
+          <button type="button" data-period="mensual" role="tab">MENSUAL</button>
+          <button type="button" data-period="amigos" role="tab" disabled title="Próximamente">AMIGOS <small>PRONTO</small></button>
+        </div>
+        <label class="lb-filter"><span class="mmp-label">MODO</span><select id="lb-mode"></select></label>
+        <label class="lb-filter"><span class="mmp-label">MAPA</span><select id="lb-map"></select></label>
+      </div>
+      <div id="lb-body" class="lb-body panel-box"></div>
+      <div id="lb-me" class="lb-me hidden"></div>
+      <div class="lb-pager">
+        <button id="lb-prev" type="button" class="m-btn ghost">‹ ANTERIOR</button>
+        <span id="lb-page" class="lb-page"></span>
+        <button id="lb-next" type="button" class="m-btn ghost">SIGUIENTE ›</button>
+      </div>
+      <div class="screen-actions">
+        <button id="btn-lb-account" class="m-btn ghost">CUENTA</button>
+        <button id="btn-lb-back" class="m-btn primary">VOLVER</button>
+      </div>
+    </div>
+
     <!-- ===== Opciones ===== -->
     <div id="screen-options" class="overlay screen" aria-hidden="true">
       <div class="screen-header">
@@ -431,6 +557,12 @@
         <button id="btn-wipe-progress" class="m-btn danger">BORRAR PROGRESO</button>
         <button id="btn-options-back" class="m-btn primary">VOLVER</button>
       </div>
+      <!-- Cuenta online (oculto si no hay Supabase configurado) -->
+      <div id="opt-online" class="opt-online hidden">
+        <span id="opt-online-user" class="opt-online-user"></span>
+        <button id="btn-opt-privacy" type="button" class="acc-link">POLÍTICA DE PRIVACIDAD</button>
+        <button id="btn-delete-account" type="button" class="m-btn danger hidden">ELIMINAR CUENTA</button>
+      </div>
     </div>
 
     <!-- Modal de confirmación para borrar progreso -->
@@ -442,6 +574,23 @@
         <div class="screen-actions">
           <button id="btn-wipe-cancel" class="m-btn ghost">CANCELAR</button>
           <button id="btn-wipe-confirm" class="m-btn danger">BORRAR DEFINITIVAMENTE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confirmación de borrado de la cuenta online -->
+    <div id="modal-delete-account" class="modal-backdrop hidden" aria-hidden="true">
+      <div class="modal-box panel-box">
+        <div class="screen-kicker">ALERTA DE SEGURIDAD</div>
+        <h3 class="modal-title">¿ELIMINAR TU CUENTA?</h3>
+        <p class="modal-desc">Se borrarán para siempre tu cuenta, tu nombre de usuario y todas tus puntuaciones del ranking. Tu progreso local (nivel, arsenal, ajustes) no se toca.</p>
+        <label class="acc-form modal-confirm-input">ESCRIBE <b>ELIMINAR</b> PARA CONFIRMAR
+          <input id="delete-account-confirm" type="text" autocomplete="off" spellcheck="false" />
+        </label>
+        <div id="delete-account-msg" class="acc-msg hidden" role="alert"></div>
+        <div class="screen-actions">
+          <button id="btn-delete-cancel" class="m-btn ghost">CANCELAR</button>
+          <button id="btn-delete-confirm" class="m-btn danger" disabled>ELIMINAR DEFINITIVAMENTE</button>
         </div>
       </div>
     </div>
@@ -498,6 +647,8 @@
       <h1 class="title danger">K.I.A.</h1>
       <p class="tagline">Caído en combate</p>
       <div id="go-new-best" class="new-best hidden">★ NUEVO RÉCORD ★</div>
+      <!-- Resultado en el ranking online (src/online/ui.js) -->
+      <div id="go-online" class="go-online hidden" aria-live="polite"></div>
       <div class="stats go-stats-grid">
         <div><span>PUNTUACIÓN</span><b id="go-score">0</b></div>
         <div><span>OLEADAS</span><b id="go-wave">0</b></div>
