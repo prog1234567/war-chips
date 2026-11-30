@@ -4,6 +4,8 @@
 //  Va fuera del HUD para verse también en menús y pausa.
 // =============================================================
 
+import { CONFIG } from './config.js';
+
 const HISTORY = 120; // frames para la gráfica y las medias
 
 export class PerfPanel {
@@ -32,6 +34,7 @@ export class PerfPanel {
   }
 
   toggle(on = !this.visible) {
+    if (!CONFIG.debug.enabled) return;
     this.visible = on;
     this.root.classList.toggle('hidden', !on);
   }

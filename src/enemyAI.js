@@ -1,13 +1,17 @@
 // =============================================================
 //  enemyAI: comportamientos de los enemigos (uno por CONFIG.enemies.types[x].ai)
-//  y utilidades comunes: esquiva de obstáculos con "antenas", navegación A*,
-//  búsqueda de cobertura y flanqueo.
+//  y utilidades comunes: esquiva de obstáculos con "antenas", navegación
+//  (flow field + A* de evento), percepción con memoria, búsqueda de cobertura
+//  y flanqueo.
 //
 //  Cada comportamiento recibe (e, c) y deja en el enemigo:
 //    e.mx, e.mz ... dirección deseada (no hace falta normalizar)
 //    e.speedMul ... fracción de su velocidad (0 = quieto)
-//    e.faceX/e.faceZ (opcional) ... punto al que mirar (por defecto, el jugador)
+//    e.faceX/e.faceZ (opcional) ... punto al que mirar (por defecto, donde CREE que está el jugador)
 //  c = { m: EnemyManager, player, world, nav, dt, px, pz, dist, nx, nz }
+//  IMPORTANTE: px, pz, dist, nx, nz son la posición CREÍDA del jugador (la real si
+//  el enemigo lo ve; si no, la última vista u oída). perceive() los ajusta
+//  enemigo a enemigo antes de llamar a la IA. La distancia real es e.dist.
 //  Roles de los tiradores (los asigna EnemyManager): 'rush' | 'flank' | 'hold'
 //  Para añadir una IA nueva: escribe una función aquí, regístrala en AI y
 //  úsala con `ai: 'nombre'` en src/config/enemies.js.
@@ -19,6 +23,48 @@ import { CONFIG } from './config.js';
 const _probe = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
+
+// =============================================================
+//  Parámetros nuevos (se pueden sobrescribir en CONFIG.enemies.ai)
+// =============================================================
+export const AI_DEFAULTS = {
+  // Percepción y memoria
+  initialError: 16,     // m de error del primer aviso aproximado al aparecer
+  roamError: 12,        // m de error del aviso aproximado tras agotar la búsqueda
+  arriveDist: 2,        // m a la última posición vista para empezar a buscar
+  huntTimeout: 14,      // s máx. yendo a una posición antes de pasar a buscar
+  searchTime: 5,        // s buscando alrededor de la última posición
+  searchRadius: 6,      // m de radio de la búsqueda
+  shareRadius: 28,      // m: un enemigo que te ve avisa a los cercanos (radio, × sightMul)
+  hearRadius: 35,       // m por defecto de un disparo tuyo (EnemyManager.hearNoise)
+  // Navegación
+  fieldTolerance: 4,    // m: meta ≈ raíz del flow field => usa el campo
+  flowLookAhead: 8,     // celdas de anticipación al suavizar el campo
+  pathsPerFrame: 2,     // A* máximos por frame (presupuesto)
+  // Roles
+  roleMinTime: 6,       // s mínimos antes de cambiar de rol (histéresis)
+  rushSlots: 3,         // tiradores que cargan a la vez
+  // Combate táctico
+  maxAttackers: 4,      // ráfagas simultáneas como máximo
+  peek: true,
+  peekExposeMin: 2.5, peekExposeMax: 5,   // s expuesto antes de replegarse
+  peekHideMin: 1.5, peekHideMax: 3,       // s a cubierto
+  peekCooldown: 3,
+  suppress: true,       // fuego de supresión hacia tu última posición
+  suppressTime: 4,      // s tras verte durante los que aún dispara hacia allí
+  suppressSpreadMul: 2.5,
+  // Puntería y aviso
+  reactionMin: 0.35, reactionMax: 0.8,    // s de reacción antes del primer disparo
+  focusTime: 3,         // s de visión continua hasta la máxima precisión
+  spreadStartMul: 2.2,  // multiplicador de spread al empezar a verte
+  leadStart: 0.3,       // fracción de `lead` en la oleada 1
+  leadPerWave: 0.12,    // + por oleada (hasta 1)
+  telegraphTime: 0.25,  // s de aviso antes de cada ráfaga (r.telegraph lo sobrescribe por tipo)
+};
+/** Lee un parámetro de IA: CONFIG.enemies.ai si existe, si no el valor por defecto. */
+export const aiv = (k) => CONFIG.enemies.ai?.[k] ?? AI_DEFAULTS[k];
+
+const rnd = (a, b) => a + Math.random() * (b - a);
 
 // =============================================================
 //  Utilidades
@@ -92,29 +138,64 @@ function flankPoint(e, c) {
 /** Dirección hacia (x, z) desde el enemigo. */
 const toward = (e, x, z) => [x - e.position.x, z - e.position.z];
 
+/** Punto aleatorio alrededor de src a hasta `err` metros (escribe en obj). */
+function fixNear(obj, src, err) {
+  const a = Math.random() * Math.PI * 2;
+  const d = Math.random() * err;
+  obj.x = src.x + Math.cos(a) * d;
+  obj.z = src.z + Math.sin(a) * d;
+}
+
+// =============================================================
+//  Navegación: flow field (si la meta es su raíz) o A* de evento
+// =============================================================
+/** Siguiente punto [x, z] hacia la meta, o null para ir en línea recta. */
+function navStep(e, c, tx, tz) {
+  const nav = c.nav, m = c.m;
+  if (nav.fieldNear(tx, tz, aiv('fieldTolerance'))) {
+    // Flow field: un solo cálculo compartido; aquí solo se lee (cada 0.2 s por enemigo)
+    e.path = null;
+    e.navT = (e.navT ?? Math.random() * 0.2) - c.dt;
+    if (e.navT <= 0 || !e.navPt) {
+      e.navT = 0.2;
+      e.navPt = nav.flowTarget(e.position.x, e.position.z, aiv('flowLookAhead'));
+    }
+    return e.navPt;
+  }
+  // A* solo cuando hace falta: meta movida >3 m o camino agotado, con enfriamiento y presupuesto por frame
+  e.navPt = null;
+  e.pathT = (e.pathT ?? 0) - c.dt;
+  const moved = !e.pathGoal || Math.hypot(tx - e.pathGoal[0], tz - e.pathGoal[1]) > 3;
+  if ((moved || !e.path?.length) && e.pathT <= 0 && m.pathBudget > 0) {
+    m.pathBudget--;
+    e.pathGoal = [tx, tz];
+    e.path = nav.path(e.position.x, e.position.z, tx, tz);
+    e.pathT = e.path ? 0.8 : 2; // si falla, no reintenta enseguida
+  }
+  if (e.path?.length) {
+    while (
+      e.path.length > 1 &&
+      Math.hypot(e.path[0][0] - e.position.x, e.path[0][1] - e.position.z) < 1.2
+    ) e.path.shift();
+    return e.path[0];
+  }
+  return null;
+}
+
 /**
  * Dirección (normalizada) hacia un punto: directa si ve al jugador o está cerca;
- * si no, sigue un camino A* (recalculado cada ~0.7 s, escalonado entre enemigos).
+ * si no, usa el flow field (meta = raíz del campo) o un A* de evento.
  * Sin NavGrid, o si no hay camino, va en línea recta (y steer() se encarga del resto).
  */
 export function chase(e, c, tx, tz) {
-  let dx = tx - e.position.x, dz = tz - e.position.z;
-  const nav = c.nav;
-  if (nav && !e.flying && !e.hasLOS && Math.hypot(dx, dz) > 5) {
-    e.pathT = (e.pathT ?? Math.random() * 0.5) - c.dt;
-    if (e.pathT <= 0) {
-      e.pathT = 0.7;
-      e.path = nav.path(e.position.x, e.position.z, tx, tz);
-    }
-    if (e.path?.length) {
-      while (
-        e.path.length > 1 &&
-        Math.hypot(e.path[0][0] - e.position.x, e.path[0][1] - e.position.z) < 1.2
-      ) e.path.shift();
-      dx = e.path[0][0] - e.position.x;
-      dz = e.path[0][1] - e.position.z;
-    }
+  let gx = tx, gz = tz;
+  if (c.nav && !e.flying && !e.hasLOS && Math.hypot(tx - e.position.x, tz - e.position.z) > 5) {
+    const t = navStep(e, c, tx, tz);
+    if (t) { gx = t[0]; gz = t[1]; }
+  } else if (e.hasLOS) {
+    e.path = null; e.navPt = null;
   }
+  const dx = gx - e.position.x, dz = gz - e.position.z;
   const l = Math.hypot(dx, dz) || 1;
   return [dx / l, dz / l];
 }
@@ -129,33 +210,143 @@ function strafe(e, c) {
   return [-c.nz * e.strafeDir, c.nx * e.strafeDir];
 }
 
+/** Paso lateral para salir de la línea de tiro tapada por un aliado (e.sidestepT > 0). */
+function sidestep(e, c) {
+  return [-c.nz * e.sidestepDir, c.nx * e.sidestepDir];
+}
+
+// =============================================================
+//  Percepción con memoria
+// =============================================================
+/**
+ * Actualiza lo que el enemigo SABE del jugador y reescribe c.px/pz/dist/nx/nz con su
+ * posición creída. Estados: 'hunt' (va a la última posición conocida) y 'search'
+ * (llegó y rastrea unos segundos). Al agotar la búsqueda recibe un aviso
+ * aproximado (roamError) para que la oleada no se atasque.
+ */
+export function perceive(e, c, now) {
+  const m = c.m, p = c.player.position, dt = c.dt;
+  if (!e.lastSeen) {
+    e.lastSeen = { x: 0, z: 0, t: -1e9 };
+    fixNear(e.lastSeen, p, aiv('initialError'));
+  }
+  const ls = e.lastSeen;
+
+  if (e.hasLOS) {
+    if (e.visT === 0) e.reactNeeded = rnd(aiv('reactionMin'), aiv('reactionMax')) * (e.cfg.ranged?.reaction ?? 1);
+    e.visT += dt;
+    ls.x = p.x; ls.z = p.z; ls.t = now;
+    e.mode = 'hunt'; e.huntT = 0;
+    // Información compartida del grupo (raíz del flow field)
+    const it = m.intel ?? (m.intel = { x: 0, z: 0, t: 0, sx: 0, sz: 0 });
+    it.x = p.x; it.z = p.z; it.t = now; it.sx = e.position.x; it.sz = e.position.z;
+  } else {
+    e.visT = Math.max(0, e.visT - dt * 2);
+    // Aviso por radio de un compañero que sí te ve (limitado por niebla/tormenta)
+    const it = m.intel;
+    if (it && it.t > ls.t + 0.5 &&
+        Math.hypot(it.sx - e.position.x, it.sz - e.position.z) < aiv('shareRadius') * m.sightMul) {
+      fixNear(ls, it, 1.5);
+      ls.t = it.t;
+      e.mode = 'hunt'; e.huntT = 0;
+    }
+    const d = Math.hypot(ls.x - e.position.x, ls.z - e.position.z);
+    if (e.mode === 'hunt') {
+      e.huntT += dt;
+      if (d < aiv('arriveDist') || e.huntT > aiv('huntTimeout')) {
+        e.mode = 'search';
+        e.searchLeft = aiv('searchTime');
+        e.searchPt = null;
+      }
+    } else {
+      e.searchLeft -= dt;
+      if (e.searchLeft <= 0) {
+        fixNear(ls, p, aiv('roamError')); // pista aproximada, no la posición exacta
+        ls.t = -1e9;
+        e.mode = 'hunt'; e.huntT = 0;
+      }
+    }
+  }
+
+  const kx = e.hasLOS ? p.x : ls.x;
+  const kz = e.hasLOS ? p.z : ls.z;
+  e.knownX = kx; e.knownZ = kz;
+  const dx = kx - e.position.x, dz = kz - e.position.z;
+  const dist = Math.hypot(dx, dz) || 0.001;
+  c.px = kx; c.pz = kz; c.dist = dist; c.nx = dx / dist; c.nz = dz / dist;
+}
+
+/** ¿Este enemigo usa la búsqueda genérica cuando no sabe dónde estás? */
+export function usesSearch(e) {
+  const t = e.cfg.ai;
+  return t !== 'drone' && !(t === 'medic' && e.healTarget);
+}
+
+/** Búsqueda: rastrea puntos al azar alrededor de la última posición conocida. */
+export function search(e, c) {
+  const ls = e.lastSeen;
+  e.speedMul = 0.6;
+  e.searchPtT = (e.searchPtT ?? 0) - c.dt;
+  if (!e.searchPt || e.searchPtT <= 0 ||
+      Math.hypot(e.searchPt.x - e.position.x, e.searchPt.z - e.position.z) < 1) {
+    const a = Math.random() * Math.PI * 2;
+    const d = 2 + Math.random() * Math.max(0, aiv('searchRadius') - 2);
+    e.searchPt = { x: ls.x + Math.cos(a) * d, z: ls.z + Math.sin(a) * d };
+    e.searchPtT = 1.5 + Math.random() * 1.5;
+  }
+  [e.mx, e.mz] = chase(e, c, e.searchPt.x, e.searchPt.z);
+  e.faceX = e.searchPt.x; e.faceZ = e.searchPt.z;
+  if (e.cfg.ai === 'sniper') c.m.setLaser(e, 0);
+  if (e.cfg.cloak) { // sigue camuflado mientras busca
+    e.opacity += (e.cfg.cloak.opacity - e.opacity) * Math.min(1, 6 * c.dt);
+    e.soldier.setOpacity(e.opacity);
+  }
+}
+
 // =============================================================
 //  Comportamientos
 // =============================================================
 /**
  * Asalto: según el rol, carga ('rush'), flanquea ('flank') o se planta a media
- * distancia ('hold'). Rodea obstáculos con A*, mantiene distancia si dispara y
- * se cubre si está herido.
+ * distancia ('hold'). Rodea obstáculos, mantiene distancia si dispara, se cubre
+ * si está herido y, en 'hold', sale y entra de la cobertura (peek and shoot).
  */
 function assault(e, c) {
   const r = e.cfg.ranged;
   const ai = CONFIG.enemies.ai;
   e.speedMul = 1;
 
-  // A cubierto: se queda quieto y sigue disparando si te ve
+  // A cubierto: se queda quieto y sigue disparando si te ve (sin fuego de supresión: dispararía al muro)
   if (e.coverT > 0 && e.cover) {
     e.coverT -= c.dt;
     const [cx, cz] = toward(e, e.cover.x, e.cover.z);
     const dc = Math.hypot(cx, cz);
     if (dc > 0.6) { e.mx = cx; e.mz = cz; } else { e.mx = 0; e.mz = 0; e.speedMul = 0; }
-    if (r) c.m.updateShooting(e, c.dt, c.dist);
+    if (r) c.m.updateShooting(e, c.dt, c.dist, false);
     return;
   }
   e.coverCd -= c.dt;
+  e.peekCd -= c.dt;
   if (r && e.health / e.maxHealth < ai.coverHealth && e.coverCd <= 0) {
     e.coverCd = ai.coverCooldown;
     e.cover = findCover(e, c.player, c.world);
     if (e.cover) { e.coverT = ai.coverTime; e.mx = 0; e.mz = 0; return; }
+  }
+  // Peek and shoot: tras un rato expuesto, se repliega a cubierto y luego vuelve a salir
+  if (r && aiv('peek') && e.role === 'hold') {
+    if (e.hasLOS && e.burstLeft === 0 && e.windupT <= 0) e.exposedT += c.dt;
+    if (e.exposedT >= e.peekAfter && e.peekCd <= 0) {
+      e.exposedT = 0;
+      e.peekAfter = rnd(aiv('peekExposeMin'), aiv('peekExposeMax'));
+      e.peekCd = aiv('peekCooldown');
+      const cover = findCover(e, c.player, c.world);
+      if (cover) {
+        e.cover = cover;
+        e.coverT = rnd(aiv('peekHideMin'), aiv('peekHideMax'));
+        e.mx = 0; e.mz = 0;
+        return;
+      }
+    }
   }
 
   let [mx, mz] = chase(e, c, c.px, c.pz);
@@ -169,6 +360,11 @@ function assault(e, c) {
       [mx, mz] = strafe(e, c);
       e.speedMul = 0.45;
       if (c.dist < r.preferredRange * 0.5) { mx -= c.nx; mz -= c.nz; } // retrocede si estás muy cerca
+    }
+    // Un aliado le tapa el tiro: se desplaza de lado hasta tener línea despejada
+    if (e.sidestepT > 0 && e.hasLOS) {
+      [mx, mz] = sidestep(e, c);
+      e.speedMul = 0.9;
     }
     c.m.updateShooting(e, c.dt, c.dist);
   }
@@ -217,9 +413,11 @@ function grenadier(e, c) {
   else { [e.mx, e.mz] = strafe(e, c); e.speedMul = 0.4; }
 
   e.throwT -= c.dt;
-  if (e.throwT <= 0 && c.dist >= g.minRange && c.dist <= g.maxRange) {
+  // Solo lanza si te ve o te vio hace poco (granada de supresión sobre tu última posición)
+  const known = e.hasLOS || c.m.time - e.lastSeen.t < aiv('suppressTime');
+  if (e.throwT <= 0 && known && c.dist >= g.minRange && c.dist <= g.maxRange) {
     e.throwT = g.interval * (0.85 + Math.random() * 0.3);
-    const v = c.player.velocity;
+    const v = e.hasLOS ? c.player.velocity : { x: 0, z: 0 };
     const lead = g.flightTime * 0.6;
     e.soldier.fire();
     c.m.onThrowGrenade?.(e, c.px + v.x * lead, c.pz + v.z * lead, g);
@@ -231,7 +429,7 @@ function kamikaze(e, c) {
   const x = e.cfg.explosion;
   [e.mx, e.mz] = chase(e, c, c.px, c.pz);
   e.speedMul = 1;
-  if (e.fuseT < 0 && c.dist < x.triggerRange) {
+  if (e.fuseT < 0 && e.hasLOS && c.dist < x.triggerRange) {
     e.fuseT = x.fuse;
     c.m.onFuse?.(e);
   }
@@ -251,6 +449,10 @@ function shield(e, c) {
   if (c.dist <= r.preferredRange && e.hasLOS) {
     [e.mx, e.mz] = strafe(e, c);
     e.speedMul = 0.3;
+  }
+  if (e.sidestepT > 0 && e.hasLOS) {
+    [e.mx, e.mz] = sidestep(e, c);
+    e.speedMul = 0.5;
   }
   c.m.updateShooting(e, c.dt, c.dist);
 }
@@ -311,13 +513,18 @@ function medic(e, c) {
 function stealth(e, c) {
   const k = e.cfg.cloak;
   e.speedMul = 1;
-  const revealed = c.dist < k.revealRange || e.revealT > 0 || e.stunT > 0;
+  // Se revela por la distancia REAL: el jugador lo ve aunque él no sepa dónde estás
+  const revealed = e.dist < k.revealRange || e.revealT > 0 || e.stunT > 0;
   const target = revealed ? 1 : k.opacity;
   e.opacity += (target - e.opacity) * Math.min(1, 6 * c.dt);
   e.soldier.setOpacity(e.opacity);
-  if (c.dist > k.flankDistance + 2) {
-    const fx = -Math.sin(c.player.yaw), fz = -Math.cos(c.player.yaw);
-    [e.mx, e.mz] = chase(e, c, c.px - fx * k.flankDistance, c.pz - fz * k.flankDistance);
+  if (c.dist > k.flankDistance + 2 || !e.hasLOS) {
+    if (e.hasLOS) {
+      const fx = -Math.sin(c.player.yaw), fz = -Math.cos(c.player.yaw);
+      [e.mx, e.mz] = chase(e, c, c.px - fx * k.flankDistance, c.pz - fz * k.flankDistance);
+    } else {
+      [e.mx, e.mz] = chase(e, c, c.px, c.pz);
+    }
   } else {
     e.mx = c.nx; e.mz = c.nz;
   }

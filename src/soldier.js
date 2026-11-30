@@ -70,6 +70,11 @@ const SHARED = {
     map: getGlowTexture(), color: 0xffb050, blending: THREE.AdditiveBlending,
     depthWrite: false, transparent: true,
   }),
+  // Aviso previo a una ráfaga: destello rojo en la boca del arma (setTelegraph)
+  telegraph: new THREE.SpriteMaterial({
+    map: getGlowTexture(), color: new THREE.Color(3, 0.35, 0.2), blending: THREE.AdditiveBlending,
+    depthWrite: false, depthTest: false, transparent: true, toneMapped: false,
+  }),
   riot: std(0x2b3440, { metalness: 0.55, roughness: 0.5 }),
   redCross: new THREE.MeshBasicMaterial({ color: 0xd01818 }),
   bomb: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.25, 0.15), toneMapped: false }),
@@ -230,6 +235,14 @@ export class Soldier {
     this.muzzleFlash.scale.setScalar(0.45);
     this.muzzleFlash.visible = false;
     this.muzzle.add(this.muzzleFlash);
+    // Destello de aviso (rojo, pulsante) antes de cada ráfaga
+    this.telegraphFlash = new THREE.Sprite(SHARED.telegraph);
+    this.telegraphFlash.scale.setScalar(0.4);
+    this.telegraphFlash.visible = false;
+    this.telegraphFlash.renderOrder = 5;
+    this.muzzle.add(this.telegraphFlash);
+    this.telegraphOn = false;
+    this.telegraphT = 0;
 
     // Infiltrado: materiales propios para poder hacerlo casi invisible
     this.cloakable = Boolean(cfg.cloak);
@@ -339,6 +352,7 @@ export class Soldier {
     this.flashTimer = 0;
     this.setFlash(false);
     this.muzzleFlash.visible = false;
+    this.setTelegraph(false);
     this.walkPhase = Math.random() * 10;
     this.root.position.set(0, 0, 0);
     this.root.rotation.set(0, 0, 0);
@@ -384,6 +398,14 @@ export class Soldier {
     this.muzzleFlash.visible = true;
     this.muzzleFlash.material.rotation = Math.random() * Math.PI;
     this.gunKick = 1;
+  }
+
+  /** Aviso previo a la ráfaga: destello rojo pulsante en la boca del arma. */
+  setTelegraph(on) {
+    if (on === this.telegraphOn) return;
+    this.telegraphOn = on;
+    this.telegraphT = 0;
+    this.telegraphFlash.visible = on;
   }
 
   /** Impacto recibido: el tronco se echa hacia atrás. */
@@ -432,6 +454,12 @@ export class Soldier {
       this.flashTimer -= dt;
       if (this.flashTimer <= 0) this.muzzleFlash.visible = false;
     }
+    // Aviso: el destello crece y pulsa rápido hasta que empieza la ráfaga
+    if (this.telegraphOn) {
+      this.telegraphT += dt;
+      const grow = Math.min(1, this.telegraphT / 0.25);
+      this.telegraphFlash.scale.setScalar((0.25 + 0.35 * grow) * (0.85 + 0.15 * Math.sin(this.telegraphT * 50)) / this.scale);
+    }
   }
 
   /** Empieza la animación de muerte ("ragdoll" simple: caída hacia atrás). */
@@ -441,6 +469,7 @@ export class Soldier {
     this.setFlash(false);
     this.setOpacity(1);
     this.setBuffed(false);
+    this.setTelegraph(false);
     if (this.auraRing) this.auraRing.visible = false;
     this.muzzleFlash.visible = false;
     this.model.remove(this.hitBody, this.hitHead);

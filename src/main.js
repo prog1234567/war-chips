@@ -18,6 +18,8 @@ import { Player } from './player.js';
 import { WeaponSystem } from './weapon.js';
 import { EnemyManager, WaveManager } from './enemies.js';
 import { EnemyBullets, Grenades, EnemyGrenades } from './projectiles.js';
+import { NavGrid } from './nav.js';
+import { AIDebug } from './aiDebug.js';
 import { EventDirector } from './mapEvents.js';
 import { PerkSystem } from './perks.js';
 import { PerkPicker } from './perkPicker.js';
@@ -144,6 +146,7 @@ const ui = new UI();
 const player = new Player(camera, input);
 const weapons = new WeaponSystem(camera, scene);
 const enemies = new EnemyManager(scene);
+const aiDebug = new AIDebug(scene);
 const bullets = new EnemyBullets(scene);
 const grenades = new Grenades(scene);
 const enemyGrenades = new EnemyGrenades(scene);
@@ -340,6 +343,8 @@ function selectedStartMapId() {
 function applyMap(mapId, { teleport = false } = {}) {
   game.mapEpoch++;
   const map = world.rebuild(mapId);
+  enemies.nav = new NavGrid(world);
+  enemies.intel = null;
   game.currentMapId = map.id; // para el récord de oleada por mapa
   slots.rebuild(world);
   chests.rebuild(world);
@@ -461,6 +466,8 @@ function relocateEnemies() {
     e.position.set(s.x, CONFIG.enemies.spawnDropHeight, s.z);
     e.vel.set(s.inX * 2.5, 1.5, s.inZ * 2.5);
     e.state = 'dropping';
+    e.path = null; e.navPt = null; e.pathGoal = null;
+    e.lastSeen = null; e.mode = 'hunt';
   }
 }
 
@@ -623,6 +630,7 @@ function grantCurse() {
 // =============================================================
 weapons.onFire = ({ muzzle, eject, ejectVel, inst }) => {
   effects.addTrauma(inst.def.shootTrauma * weapons.recoilMul);
+  enemies.hearNoise(player.position.x, player.position.z, 35);
   ui.kickCrosshair();
   player.addRecoil(inst.def.cameraKick * weapons.recoilMul);
   if (!inst.def.projectile && inst.def.ammo !== 'energy') effects.ejectCasing(eject, ejectVel);
@@ -755,6 +763,7 @@ grenades.onExplode = (pos, inst) => {
  * Las explosiones ignoran el escudo frontal de los escuderos.
  */
 function explode(pos, radius, damage, big, skip = null, playerDamage = 0) {
+  if (damage > 0) enemies.hearNoise(pos.x, pos.z, 45);
   effects.explosion(pos, radius, big);
   sfx.explosion(big);
   if (big) {
@@ -845,6 +854,10 @@ enemies.onShoot = (origin, dir, speed, damage, style) => {
   bullets.fire(origin, dir, speed, damage, style);
   effects.flashLight(origin, style === 'drone' ? 0x60c0ff : 0xffa040, style === 'sniper' ? 14 : 6, 0.06);
   sfx.enemyShot(origin.distanceTo(player.position));
+};
+
+enemies.onTelegraph = (e, kind) => {
+  if (kind === 'burst') sfx.sniperAim();   // o un sonido propio más corto
 };
 
 // Aviso la primera vez que aparece cada tipo especial en la partida
@@ -1708,7 +1721,7 @@ function updatePlaying(dt) {
   // tragaperras o una bala en vuelo te matarían sin poder defenderte.
   // Elecciones de mejora pendientes: se abren cuando no hay nada a medias
   if (game.pendingPicks.length && !perkPicker.isOpen && !slots.busy && !chests.busy &&
-      !game.transitioning && !(roulette.isOpen && roulette.spinning)) {
+    !game.transitioning && !(roulette.isOpen && roulette.spinning)) {
     openNextPerkPick();
   }
 
@@ -1721,7 +1734,7 @@ function updatePlaying(dt) {
       bullets.clear();
     }
     if (!slots.busy && !chests.busy && !perkPicker.isOpen && game.pendingPicks.length === 0 &&
-        enemies.count === 0 && bullets.active.length === 0) {
+      enemies.count === 0 && bullets.active.length === 0) {
       game.waitingRoulette = false;
       game.intermissionPending = false;
       ui.setRouletteMode(true);
@@ -1773,7 +1786,9 @@ function updatePlaying(dt) {
   weapons.update(gameDt, input, _rayTargets, player, !busy);
   if (!fsm.is(STATES.PLAYING)) return; // una explosión propia puede haber matado al jugador
   enemies.sightMul = director.sightMul;
+  enemies.hearMul = director.hearMul ?? 1;
   if (!frozen) enemies.update(gameDt, player, world);
+  aiDebug.update(enemies);
   if (!fsm.is(STATES.PLAYING)) return; // el contacto puede haber matado al jugador
   if (!frozen) bullets.update(gameDt, player, world);
   if (!fsm.is(STATES.PLAYING)) return;
@@ -1976,6 +1991,7 @@ function frame() {
 
   if (input.consumePress(CONFIG.debug.perfKey)) togglePerfPanel();
   if (input.consumePress(CONFIG.debug.autotestKey)) autotest.toggle();
+  if (input.consumePress(CONFIG.debug.aiKey)) aiDebug.toggle();
 
   audioKeys();
   world.update(dt);
