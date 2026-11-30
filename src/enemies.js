@@ -3,7 +3,7 @@
 //  (quemadura, aturdimiento), auras de comandante, láser de
 //  francotirador, cadáveres y oleadas.
 //  La IA de cada tipo está en enemyAI.js; el balance en
-//  src/config/enemies.js.
+//  src/config/enemies.js; la navegación A* en nav.js.
 // =============================================================
 
 import * as THREE from 'three';
@@ -17,6 +17,7 @@ const _target = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _eye = new THREE.Vector3();
 const _laserEnd = new THREE.Vector3();
+const _aim = new THREE.Vector3();
 
 /** Diferencia angular en [-PI, PI]. */
 function angleDiff(a, b) {
@@ -65,6 +66,7 @@ class Enemy {
     this.lastZ = 0;
     this.mx = 0; this.mz = 0; this.speedMul = 1;
     this.faceX = null; this.faceZ = null;
+    this.dist = Infinity;
 
     // IA general
     const ai = CONFIG.enemies.ai;
@@ -76,9 +78,14 @@ class Enemy {
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     this.strafeTimer = 1 + Math.random() * 2;
     this.avoidSign = Math.random() < 0.5 ? -1 : 1;
+    // Rol inicial; EnemyManager lo reasigna cada ~2 s ('rush' | 'flank' | 'hold')
     this.role = Math.random() < (t.ranged ? ai.flankChance : 0.5) ? 'flank' : 'hold';
     this.flankSide = Math.random() < 0.5 ? -1 : 1;
     this.cover = null; this.coverT = 0; this.coverCd = 2 + Math.random() * 3;
+
+    // Navegación
+    this.path = null;
+    this.pathT = Math.random() * 0.5;
 
     // IA específica
     this.aimT = 0; this.sniperCd = 1 + Math.random();
@@ -109,6 +116,10 @@ export class EnemyManager {
     this.scene = scene;
     this.list = [];
     this.corpses = [];
+    // Navegación A*: asignar con `enemies.nav = new NavGrid(world)` tras cargar/generar cada mapa
+    this.nav = null;
+    this._player = null;
+    this.roleT = 0;
     // Callbacks que conecta main.js
     this.onKill = null;           // (enemy, rewarded) => void
     this.onPlayerContact = null;  // (enemy, dirX, dirZ) => void
@@ -405,17 +416,36 @@ export class EnemyManager {
     }
   }
 
+  /**
+   * Reparte roles entre los tiradores de IA 'assault' cada ~2 s:
+   * los 3 más cercanos cargan ('rush'); el resto alterna entre flanquear y
+   * mantener la posición a media distancia ('hold').
+   */
+  updateRoles(dt) {
+    this.roleT -= dt;
+    if (this.roleT > 0) return;
+    this.roleT = 2;
+    const shooters = this.list
+      .filter((e) => e.state === 'active' && e.cfg.ai === 'assault' && e.cfg.ranged)
+      .sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity));
+    shooters.forEach((e, i) => {
+      e.role = i < 3 ? 'rush' : (i % 2 ? 'flank' : 'hold');
+    });
+  }
+
   update(dt, player, world) {
     const p = player.position;
     const list = this.list;
+    this._player = player;
     // Apuntan a la altura actual del jugador: agachado tras los sacos estás a cubierto
     _target.set(p.x, p.y + player.eyeHeight * 0.9, p.z);
     const sight = CONFIG.enemies.ai.sightRange * this.sightMul;
 
     this.updateStatus(dt);
     this.updateAuras();
+    this.updateRoles(dt);
 
-    const ctx = { m: this, player, world, dt, px: p.x, pz: p.z, dist: 0, nx: 0, nz: 0 };
+    const ctx = { m: this, player, world, nav: this.nav, dt, px: p.x, pz: p.z, dist: 0, nx: 0, nz: 0 };
 
     // --- IA y movimiento deseado ---
     for (const e of list) {
@@ -440,6 +470,7 @@ export class EnemyManager {
       const dz = p.z - e.position.z;
       const dist = Math.hypot(dx, dz) || 0.001;
       ctx.dist = dist; ctx.nx = dx / dist; ctx.nz = dz / dist;
+      e.dist = dist; // antes de la IA: updateRoles y los comportamientos lo usan
 
       // Línea de visión (no cada frame, por rendimiento): obstáculos y visibilidad
       e.losTimer -= dt;
@@ -477,7 +508,6 @@ export class EnemyManager {
         const targetY = h.height + Math.sin(performance.now() * 0.002 + e.orbitA) * h.bob;
         e.position.y += (targetY - e.position.y) * Math.min(1, 3 * dt);
       }
-      e.dist = dist;
     }
 
     // --- Separación entre enemigos (los drones solo entre sí) ---
@@ -525,6 +555,7 @@ export class EnemyManager {
       e.stuckT = (wantsToMove && e.moveSpeed < 0.25 && !e.flying) ? (e.stuckT ?? 0) + dt : 0;
       if (e.stuckT > 10) {
         e.stuckT = 0;
+        e.path = null;
         const s = this.randomEdgePosition(world, player, e.type === 'boss');
         e.position.set(s.x, CONFIG.enemies.spawnDropHeight, s.z);
         e.vel.set(s.inX * 2.5, 1.5, s.inZ * 2.5);
@@ -606,9 +637,20 @@ export class EnemyManager {
     }
   }
 
+  /**
+   * Dispara con puntería predictiva: apunta a donde estará el jugador cuando
+   * llegue la bala (r.lead = 0..1, por defecto 0.7; 0 = sin predicción).
+   */
   shoot(e, r) {
     e.soldier.muzzle.getWorldPosition(_origin);
-    _dir.subVectors(_target, _origin).normalize();
+    const flight = Math.min(0.6, _origin.distanceTo(_target) / r.bulletSpeed) * (r.lead ?? 0.7);
+    const v = this._player?.velocity;
+    _aim.set(
+      _target.x + (v ? v.x * flight : 0),
+      _target.y,
+      _target.z + (v ? v.z * flight : 0),
+    );
+    _dir.subVectors(_aim, _origin).normalize();
     // Precisión limitada
     _dir.x += (Math.random() - 0.5) * 2 * r.spread;
     _dir.y += (Math.random() - 0.5) * 2 * r.spread * 0.6;

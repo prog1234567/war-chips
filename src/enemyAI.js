@@ -1,13 +1,14 @@
 // =============================================================
 //  enemyAI: comportamientos de los enemigos (uno por CONFIG.enemies.types[x].ai)
-//  y utilidades comunes: esquiva de obstáculos con "antenas", búsqueda de
-//  cobertura y flanqueo.
+//  y utilidades comunes: esquiva de obstáculos con "antenas", navegación A*,
+//  búsqueda de cobertura y flanqueo.
 //
 //  Cada comportamiento recibe (e, c) y deja en el enemigo:
 //    e.mx, e.mz ... dirección deseada (no hace falta normalizar)
 //    e.speedMul ... fracción de su velocidad (0 = quieto)
 //    e.faceX/e.faceZ (opcional) ... punto al que mirar (por defecto, el jugador)
-//  c = { m: EnemyManager, player, world, dt, px, pz, dist, nx, nz }
+//  c = { m: EnemyManager, player, world, nav, dt, px, pz, dist, nx, nz }
+//  Roles de los tiradores (los asigna EnemyManager): 'rush' | 'flank' | 'hold'
 //  Para añadir una IA nueva: escribe una función aquí, regístrala en AI y
 //  úsala con `ai: 'nombre'` en src/config/enemies.js.
 // =============================================================
@@ -91,6 +92,33 @@ function flankPoint(e, c) {
 /** Dirección hacia (x, z) desde el enemigo. */
 const toward = (e, x, z) => [x - e.position.x, z - e.position.z];
 
+/**
+ * Dirección (normalizada) hacia un punto: directa si ve al jugador o está cerca;
+ * si no, sigue un camino A* (recalculado cada ~0.7 s, escalonado entre enemigos).
+ * Sin NavGrid, o si no hay camino, va en línea recta (y steer() se encarga del resto).
+ */
+export function chase(e, c, tx, tz) {
+  let dx = tx - e.position.x, dz = tz - e.position.z;
+  const nav = c.nav;
+  if (nav && !e.flying && !e.hasLOS && Math.hypot(dx, dz) > 5) {
+    e.pathT = (e.pathT ?? Math.random() * 0.5) - c.dt;
+    if (e.pathT <= 0) {
+      e.pathT = 0.7;
+      e.path = nav.path(e.position.x, e.position.z, tx, tz);
+    }
+    if (e.path?.length) {
+      while (
+        e.path.length > 1 &&
+        Math.hypot(e.path[0][0] - e.position.x, e.path[0][1] - e.position.z) < 1.2
+      ) e.path.shift();
+      dx = e.path[0][0] - e.position.x;
+      dz = e.path[0][1] - e.position.z;
+    }
+  }
+  const l = Math.hypot(dx, dz) || 1;
+  return [dx / l, dz / l];
+}
+
 /** Strafe lateral alrededor del jugador (cambia de lado cada 1-3 s). */
 function strafe(e, c) {
   e.strafeTimer -= c.dt;
@@ -104,7 +132,11 @@ function strafe(e, c) {
 // =============================================================
 //  Comportamientos
 // =============================================================
-/** Asalto: persigue, flanquea, mantiene distancia si dispara y se cubre si está herido. */
+/**
+ * Asalto: según el rol, carga ('rush'), flanquea ('flank') o se planta a media
+ * distancia ('hold'). Rodea obstáculos con A*, mantiene distancia si dispara y
+ * se cubre si está herido.
+ */
 function assault(e, c) {
   const r = e.cfg.ranged;
   const ai = CONFIG.enemies.ai;
@@ -126,12 +158,14 @@ function assault(e, c) {
     if (e.cover) { e.coverT = ai.coverTime; e.mx = 0; e.mz = 0; return; }
   }
 
-  let [mx, mz] = [c.nx, c.nz];
-  if (e.role === 'flank' && c.dist > 6) [mx, mz] = toward(e, ...flankPoint(e, c));
+  let [mx, mz] = chase(e, c, c.px, c.pz);
+  if (e.role === 'flank' && c.dist > 6) [mx, mz] = chase(e, c, ...flankPoint(e, c));
 
   if (r) {
-    // A distancia preferida y viendo al jugador: se detiene y hace strafe
-    if (c.dist <= r.preferredRange && e.hasLOS) {
+    // 'hold' se detiene mucho antes (a ~70 % de su alcance) en cuanto te ve
+    const holding = e.role === 'hold';
+    const stopDist = holding ? Math.max(r.preferredRange, r.range * 0.7) : r.preferredRange;
+    if (c.dist <= stopDist && e.hasLOS) {
       [mx, mz] = strafe(e, c);
       e.speedMul = 0.45;
       if (c.dist < r.preferredRange * 0.5) { mx -= c.nx; mz -= c.nz; } // retrocede si estás muy cerca
@@ -151,7 +185,7 @@ function sniper(e, c) {
     e.mx = -c.nx; e.mz = -c.nz;
     e.aimT = Math.max(0, e.aimT - c.dt * 2);
   } else if (!e.hasLOS || c.dist > r.range) {
-    e.mx = c.nx; e.mz = c.nz;
+    [e.mx, e.mz] = chase(e, c, c.px, c.pz);
     e.aimT = Math.max(0, e.aimT - c.dt * 2);
   } else {
     // Quieto y apuntando
@@ -174,7 +208,11 @@ function sniper(e, c) {
 function grenadier(e, c) {
   const g = e.cfg.grenade;
   e.speedMul = 1;
-  if (c.dist > g.preferredRange + 3) { [e.mx, e.mz] = e.role === 'flank' ? toward(e, ...flankPoint(e, c)) : [c.nx, c.nz]; }
+  if (c.dist > g.preferredRange + 3) {
+    [e.mx, e.mz] = e.role === 'flank'
+      ? chase(e, c, ...flankPoint(e, c))
+      : chase(e, c, c.px, c.pz);
+  }
   else if (c.dist < g.preferredRange - 4) { e.mx = -c.nx; e.mz = -c.nz; }
   else { [e.mx, e.mz] = strafe(e, c); e.speedMul = 0.4; }
 
@@ -191,7 +229,7 @@ function grenadier(e, c) {
 /** Kamikaze: corre hacia ti; al acercarse inicia la cuenta atrás y explota. */
 function kamikaze(e, c) {
   const x = e.cfg.explosion;
-  e.mx = c.nx; e.mz = c.nz;
+  [e.mx, e.mz] = chase(e, c, c.px, c.pz);
   e.speedMul = 1;
   if (e.fuseT < 0 && c.dist < x.triggerRange) {
     e.fuseT = x.fuse;
@@ -209,7 +247,7 @@ function kamikaze(e, c) {
 function shield(e, c) {
   const r = e.cfg.ranged;
   e.speedMul = 1;
-  e.mx = c.nx; e.mz = c.nz;
+  [e.mx, e.mz] = chase(e, c, c.px, c.pz);
   if (c.dist <= r.preferredRange && e.hasLOS) {
     [e.mx, e.mz] = strafe(e, c);
     e.speedMul = 0.3;
@@ -261,7 +299,7 @@ function medic(e, c) {
   } else {
     // Nadie a quien curar: guarda distancia y dispara
     if (c.dist < h.keepAway) { e.mx = -c.nx; e.mz = -c.nz; }
-    else if (c.dist > h.keepAway + 6) { e.mx = c.nx; e.mz = c.nz; }
+    else if (c.dist > h.keepAway + 6) { [e.mx, e.mz] = chase(e, c, c.px, c.pz); }
     else { [e.mx, e.mz] = strafe(e, c); e.speedMul = 0.5; }
     c.m.updateShooting(e, c.dt, c.dist);
   }
@@ -279,7 +317,7 @@ function stealth(e, c) {
   e.soldier.setOpacity(e.opacity);
   if (c.dist > k.flankDistance + 2) {
     const fx = -Math.sin(c.player.yaw), fz = -Math.cos(c.player.yaw);
-    [e.mx, e.mz] = toward(e, c.px - fx * k.flankDistance, c.pz - fz * k.flankDistance);
+    [e.mx, e.mz] = chase(e, c, c.px - fx * k.flankDistance, c.pz - fz * k.flankDistance);
   } else {
     e.mx = c.nx; e.mz = c.nz;
   }
