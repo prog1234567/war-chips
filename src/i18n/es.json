@@ -6,6 +6,7 @@
     "xp": "{actual} / {siguiente} XP",
     "misiones": "MISIONES: {hechas}/{total}",
     "jugar": "JUGAR",
+    "coop": "COOPERATIVO",
     "arsenal": "ARSENAL",
     "modos": "MODOS",
     "ranking": "RANKING",
@@ -52,6 +53,23 @@
     "mapasAyuda": "← ↑ → ↓ NAVEGAR · ENTER SELECCIONAR / JUGAR · ESC VOLVER"
   },
   "misiones": {},
+  "coop": {
+    "subtitulo": "DESPLIEGUE DE ESCUADRÓN · 2-4 JUGADORES",
+    "titulo": "COOPERATIVO ONLINE",
+    "crearTitulo": "CREAR SALA",
+    "crearDesc": "Genera un código corto para invitar hasta a 3 aliados. Tú eliges el mapa y la dificultad.",
+    "crearBtn": "CREAR SALA",
+    "unirseTitulo": "UNIRSE A SALA",
+    "unirseDesc": "Escribe el código de 5 caracteres que te ha pasado el anfitrión.",
+    "unirseBtn": "UNIRSE A SALA",
+    "codigoSala": "CÓDIGO DE SALA",
+    "copiarCodigo": "COPIAR CÓDIGO",
+    "ajustes": "AJUSTES DE PARTIDA",
+    "dificultad": "DIFICULTAD",
+    "esperandoAnfitrion": "Esperando a que el anfitrión inicie la partida…",
+    "empezar": "EMPEZAR PARTIDA",
+    "salir": "SALIR DE LA SALA"
+  },
   "ranking": {
     "subtitulo": "CUADRO DE HONOR",
     "titulo": "RANKING",

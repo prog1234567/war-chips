@@ -34,7 +34,6 @@ export class PerfPanel {
   }
 
   toggle(on = !this.visible) {
-    if (!CONFIG.debug.enabled) return;
     this.visible = on;
     this.root.classList.toggle('hidden', !on);
   }

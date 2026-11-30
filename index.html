@@ -271,6 +271,7 @@
       </div>
       <nav class="menu-nav">
         <button id="btn-play" class="m-btn primary" data-i18n="menu.jugar">JUGAR</button>
+        <button id="btn-coop" class="m-btn" data-i18n="menu.coop">COOPERATIVO</button>
         <button id="btn-arsenal" class="m-btn" data-i18n="menu.arsenal">ARSENAL</button>
         <button id="btn-modes" class="m-btn" data-i18n="menu.modos">MODOS</button>
         <button id="btn-ranking" class="m-btn hidden" data-i18n="menu.ranking">RANKING</button>
@@ -516,6 +517,92 @@
       <div class="screen-actions">
         <button id="btn-lb-account" class="m-btn ghost" data-i18n="ranking.cuenta">CUENTA</button>
         <button id="btn-lb-back" class="m-btn primary" data-i18n="comun.volver">VOLVER</button>
+      </div>
+    </div>
+
+    <!-- ===== Cooperativo Online (Salas y Lobby) ===== -->
+    <div id="screen-coop" class="overlay screen" aria-hidden="true">
+      <div class="screen-header">
+        <div class="screen-kicker" data-i18n="coop.subtitulo">DESPLIEGUE DE ESCUADRÓN · 2-4 JUGADORES</div>
+        <h2 class="screen-title" data-i18n="coop.titulo">COOPERATIVO ONLINE</h2>
+      </div>
+
+      <div class="coop-shell panel-box">
+        <div class="coop-ident">
+          <span>OPERADOR: <b id="coop-identity-name">Invitado</b></span>
+          <button id="btn-coop-account" type="button" class="acc-link">INICIAR SESIÓN</button>
+        </div>
+
+        <div id="coop-error" class="acc-msg bad hidden" role="alert"></div>
+        <div id="coop-status-line" class="coop-status-line hidden" role="status"></div>
+
+        <!-- Entrada: Crear o Unirse -->
+        <div id="coop-entry" class="coop-entry">
+          <div class="coop-card">
+            <h3 data-i18n="coop.crearTitulo">CREAR SALA</h3>
+            <p data-i18n="coop.crearDesc">Genera un código corto para invitar hasta a 3 aliados. Tú eliges el mapa y la dificultad.</p>
+            <button id="btn-coop-create" type="button" class="m-btn primary" data-i18n="coop.crearBtn">CREAR SALA</button>
+          </div>
+          <form id="coop-join-form" class="coop-card" novalidate>
+            <h3 data-i18n="coop.unirseTitulo">UNIRSE A SALA</h3>
+            <p data-i18n="coop.unirseDesc">Escribe el código de 5 caracteres que te ha pasado el anfitrión.</p>
+            <input id="coop-join-code" class="coop-code-input" type="text" maxlength="5" autocomplete="off" spellcheck="false" placeholder="EJ: K7M4P" required />
+            <button id="btn-coop-join" type="submit" class="m-btn" data-i18n="coop.unirseBtn">UNIRSE A SALA</button>
+          </form>
+        </div>
+
+        <!-- Lobby de sala -->
+        <div id="coop-lobby" class="coop-lobby hidden">
+          <div class="coop-code-banner">
+            <div>
+              <div class="mmp-label" data-i18n="coop.codigoSala">CÓDIGO DE SALA</div>
+              <div id="coop-code-val" class="coop-code-val">-----</div>
+            </div>
+            <div class="coop-code-actions">
+              <span id="coop-signal-badge" class="coop-signal-badge">SALA ONLINE P2P</span>
+              <button id="btn-coop-copy" type="button" class="m-btn ghost" data-i18n="coop.copiarCodigo">COPIAR CÓDIGO</button>
+            </div>
+          </div>
+
+          <div class="coop-columns">
+            <div class="coop-col">
+              <div id="coop-player-count" class="mmp-label">ESCUADRÓN (1/4)</div>
+              <div id="coop-player-list" class="coop-player-list"></div>
+            </div>
+            <div class="coop-col">
+              <div class="mmp-label" data-i18n="coop.ajustes">AJUSTES DE PARTIDA</div>
+              <div id="coop-host-settings" class="coop-settings">
+                <label class="coop-field">
+                  <span data-i18n="ranking.mapa">MAPA</span>
+                  <select id="coop-map"></select>
+                </label>
+                <label class="coop-field">
+                  <span data-i18n="coop.dificultad">DIFICULTAD</span>
+                  <select id="coop-diff">
+                    <option value="easy">FÁCIL</option>
+                    <option value="normal" selected>NORMAL</option>
+                    <option value="hard">DURO</option>
+                    <option value="extreme">EXTREMO</option>
+                  </select>
+                </label>
+              </div>
+              <div id="coop-client-settings" class="coop-settings hidden">
+                <div class="coop-ro-row"><span data-i18n="ranking.mapa">MAPA</span><b id="coop-ro-map">—</b></div>
+                <div class="coop-ro-row"><span data-i18n="coop.dificultad">DIFICULTAD</span><b id="coop-ro-diff">NORMAL</b></div>
+                <p class="coop-wait-note" data-i18n="coop.esperandoAnfitrion">Esperando a que el anfitrión inicie la partida…</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="screen-actions">
+            <button id="btn-coop-start" type="button" class="m-btn primary" data-i18n="coop.empezar">EMPEZAR PARTIDA</button>
+            <button id="btn-coop-leave" type="button" class="m-btn danger" data-i18n="coop.salir">SALIR DE LA SALA</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="screen-actions">
+        <button id="btn-coop-back" class="m-btn ghost" data-i18n="comun.volver">VOLVER</button>
       </div>
     </div>
 

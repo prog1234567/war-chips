@@ -956,8 +956,10 @@ export class Menu {
           return;
         }
         sfx.uiClick();
-        this.selectedMode = mode.id;
-        this.settings.set('lastMode', mode.id);
+        if (mode.id !== 'coop') {
+          this.selectedMode = mode.id;
+          this.settings.set('lastMode', mode.id);
+        }
         this.onPlay?.(mode.id);
       });
 

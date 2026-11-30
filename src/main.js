@@ -46,6 +46,9 @@ import { ErrorReporter } from './errors.js';
 import { PerfPanel } from './perfPanel.js';
 import { AutoTest } from './autotest.js';
 import { OnlineUI } from './online/ui.js';
+import { RoomManager } from './net/room.js';
+import { CoopSync } from './net/sync.js';
+import { CoopLobbyUI } from './coopLobby.js';
 
 // Ocultar pantalla de carga inicial tan pronto como el módulo principal empiece a ejecutarse
 const ls = document.getElementById('loading-screen');
@@ -178,6 +181,38 @@ applyI18n(); // textos con data-i18n en el idioma inicial (el menú los rehace a
 const menu = new Menu({ settings, records, progression });
 // Ranking online y cuentas (Supabase). Sin configurar o sin internet, el juego funciona igual.
 const online = new OnlineUI({ menu, ui });
+
+// Cooperativo online (WebRTC P2P desacoplado; el modo en solitario no depende de esto)
+const coopRoom = new RoomManager({
+  account: online.account,
+  defaultMapId: settings.get('mapId') ?? CONFIG.maps.defaultId,
+});
+const coopSync = new CoopSync({ scene, room: coopRoom });
+const coopLobby = new CoopLobbyUI({
+  menu,
+  room: coopRoom,
+  online,
+  ui,
+  getDefaultSpawn: (mapId) => getMap(mapId)?.spawns?.player ?? { x: 0, z: 0, yaw: 0 },
+  onStartMatch: (startPayload) => {
+    initAudio();
+    fsm.set(STATES.PLAYING, { modeId: 'coop', restart: true, coopStart: startPayload });
+  },
+});
+coopRoom.onGameMessage = (senderId, msg) => coopSync.handleMessage(senderId, msg, player.position);
+coopRoom.onPeerLeft = (peerId) => coopSync.removePlayer(peerId);
+const _onLobbyRoomError = coopRoom.onError;
+coopRoom.onError = (code, msg) => {
+  if (game.modeId === 'coop' && (fsm.is(STATES.PLAYING) || fsm.is(STATES.PAUSED))) {
+    fsm.set(STATES.MENU);
+    coopLobby.open('main');
+  }
+  _onLobbyRoomError?.(code, msg);
+};
+coopSync.onRemoteFire = ({ from, to, color, weaponId, dist }) => {
+  weapons.spawnTracer(from, to, color);
+  if (dist < 45) sfx.shot(weaponId);
+};
 
 function applyLoadoutToSystems() {
   const mods = progression.getLoadoutModifiers();
@@ -642,6 +677,17 @@ weapons.onFire = ({ muzzle, eject, ejectVel, inst }) => {
   if (inst.def.ammo === 'energy') effects.confetti(muzzle, 0x60e0ff, 3);
   else effects.muzzleSmoke(muzzle);
   sfx.shot(inst.id);
+  if (game.modeId === 'coop' && coopRoom.inRoom) {
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    coopSync.sendLocalFire({
+      origin: muzzle,
+      dir,
+      weaponId: inst.id,
+      range: inst.def.range ?? 80,
+      color: inst.def.tracer ?? [2, 1.6, 0.9],
+    });
+  }
 };
 
 // Impactos de un disparo (varios en escopeta / rifle que atraviesa)
@@ -1297,6 +1343,7 @@ waves.getPersistentModifiers = () => ({
 const modeCtx = {
   world, player, weapons, enemies, bullets, grenades, coins, slots, chests, combo, buffs, effects, waves, ui,
   stats: game,
+  coopPlayerCount: () => coopRoom.players.length,
   endRun: (reason) => finishRun(reason),
 };
 
@@ -1312,6 +1359,7 @@ function cleanArena({ keepLoading = false } = {}) {
   grenades.clear();
   enemyGrenades.clear();
   coins.clear();
+  coopSync.clear();
   effects.clear();
   buffs.clear();
   shield.clear(); // partida nueva: sin escudo (entre oleadas y mapas se conserva)
@@ -1368,8 +1416,9 @@ function cleanArena({ keepLoading = false } = {}) {
   ui.setCoins(0);
 }
 
-function startRun(modeId) {
-  const startMapId = selectedStartMapId();
+function startRun(modeId, options = null) {
+  const coopStart = modeId === 'coop' ? options?.coopStart : null;
+  const startMapId = coopStart?.mapId ?? selectedStartMapId();
   game.startMapId = startMapId;
   const startMap = getMap(startMapId);
   const tr = CONFIG.maps.transition;
@@ -1383,8 +1432,8 @@ function startRun(modeId) {
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       try {
-        game.mapMode = settings.get('mapMode') ?? 'rotation';
-        game.fixedMapId = settings.get('mapId') ?? CONFIG.maps.defaultId;
+        game.mapMode = coopStart ? 'fixed' : (settings.get('mapMode') ?? 'rotation');
+        game.fixedMapId = coopStart ? startMapId : (settings.get('mapId') ?? CONFIG.maps.defaultId);
 
         // keepLoading: el loading ya está en pantalla, no hay que ocultarlo ni mostrarlo de nuevo
         cleanArena({ keepLoading: true });
@@ -1395,7 +1444,8 @@ function startRun(modeId) {
 
         applyMap(startMapId, { teleport: false });
 
-        player.reset(mods, world.getPlayerSpawn());
+        const spawn = (coopStart ? coopRoom.spawnForSelf(coopStart) : null) ?? world.getPlayerSpawn();
+        player.reset(mods, spawn);
         game.baseMaxHealth = player.maxHealth;
         game.baseDashCooldown = player.dashCooldownMax;
         perks.reset();
@@ -1414,6 +1464,7 @@ function startRun(modeId) {
         game.modeId = mode.id;
         game.runId = online.newRunId(); // identifica la partida en el ranking (reintentos sin duplicar)
         mode.start(modeCtx);
+        if (mode.id === 'coop') coopSync.initPlayers();
         initAudio();
         music.start();
 
@@ -1453,6 +1504,7 @@ function submitOnlineResult(result) {
   let motivo = '';
   if (CONFIG.debug.enabled) motivo = 'Modo depuración activo: esta partida no cuenta para el ranking.';
   else if (game.godMode || autotest?.active) motivo = 'Partida del test automático: no cuenta para el ranking.';
+  else if (game.mode?.onlineRanking === false) motivo = 'El modo cooperativo todavía no envía puntuaciones al ranking.';
   else if (!game.runId || !game.modeId) motivo = 'Esta partida no cuenta para el ranking.';
   else if ((result?.wave ?? 0) < 1) motivo = 'Has caído antes de la primera oleada: no cuenta para el ranking.';
 
@@ -1538,6 +1590,7 @@ fsm.on(STATES.MENU, {
   enter() {
     input.exitLock();
     progression.flushSave();
+    if (game.modeId === 'coop' && coopRoom.inRoom) coopRoom.leaveRoom();
     cleanArena();
     weapons.root.visible = false;
     ui.setHudMode('hidden');
@@ -1557,7 +1610,7 @@ fsm.on(STATES.PLAYING, {
   enter(prev, data) {
     if (prev === STATES.MENU || prev === STATES.GAMEOVER || data?.restart) {
       const modeId = data?.modeId ?? game.modeId ?? settings.get('lastMode') ?? CONFIG.modes.defaultMode;
-      startRun(modeId);
+      startRun(modeId, data);
     }
     menu.hideAll();
     ui.setHudMode('visible');
@@ -1584,6 +1637,9 @@ fsm.on(STATES.PAUSED, {
     if (roulette.isOpen) roulette.setHidden(true);
     if (perkPicker.isOpen) perkPicker.root.classList.add('hidden');
     menu.show('pause');
+  },
+  update(dt) {
+    if (game.modeId === 'coop') coopSync.update(dt, player, weapons.current?.id ?? 'rifle');
   },
 });
 
@@ -1614,6 +1670,10 @@ fsm.on(STATES.GAMEOVER, {
 // Callbacks de menú y Pointer Lock
 menu.onPlay = (modeId) => {
   initAudio();
+  if (modeId === 'coop') {
+    coopLobby.open(menu.current === 'modes' ? 'modes' : 'main');
+    return;
+  }
   fsm.set(STATES.PLAYING, { modeId, restart: true });
 };
 menu.onResume = () => {
@@ -1840,6 +1900,7 @@ function updatePlaying(dt) {
   for (let i = 0; i < world.solidMeshes.length; i++) _rayTargets.push(world.solidMeshes[i]);
   weapons.update(gameDt, input, _rayTargets, player, !busy);
   if (!fsm.is(STATES.PLAYING)) return; // una explosión propia puede haber matado al jugador
+  if (game.modeId === 'coop') coopSync.update(dt, player, weapons.current?.id ?? 'rifle');
   enemies.sightMul = director.sightMul;
   enemies.hearMul = director.hearMul ?? 1;
   if (!frozen) enemies.update(gameDt, player, world);
@@ -2096,19 +2157,25 @@ window.addEventListener('resize', () => {
 // =============================================================
 //  Panel de rendimiento (F3) y test automático (F8 / consola)
 // =============================================================
-perf = new PerfPanel(renderer, () => ({
-  ESTADO: `${fsm.state}${roulette.isOpen ? ' · RULETA' : ''}${slots.busy ? ' · TRAGAPERRAS' : ''}${game.transitioning ? ' · CARGANDO' : ''}`,
-  OLEADA: `${waves.wave} ${waves.state}${waves.locked ? ' (bloqueada)' : ''}`,
-  ENEMIGOS: `${enemies.count} vivos · ${enemies.corpses.length} cuerpos · pool ${[...enemies.pool.values()].reduce((s, l) => s + l.length, 0)}`,
-  BALAS: `${bullets.active.length} enemigas · ${grenades.active.length} granadas · ${enemyGrenades.active.length} gr. enemigas`,
-  EVENTOS: director.active.map((e) => e.id).join(', ') || '—',
-  MEJORAS: `${perks.owned.size} mejoras · ${perks.relics.size} reliquias · ${perks.curses.size} maldiciones`,
-  FICHAS: `${coins.count} en el suelo`,
-  PARTÍCULAS: `${effects.particleCount} · casquillos ${effects.casings.items.length}`,
-  DECALS: `${effects.bulletDecals.count + effects.scorchDecals.count}`,
-  OTROS: `cofres ${chests.count} · nº daño ${ui.damageNumberCount} · timers ${timers.length}`,
-  RESOLUCIÓN: `${(renderer.getPixelRatio()).toFixed(2)}x (escala ${resScale.toFixed(2)}) · ${settings.get('quality')}`,
-}));
+perf = new PerfPanel(renderer, () => {
+  const net = coopRoom.getDebugStats();
+  return {
+    ESTADO: `${fsm.state}${roulette.isOpen ? ' · RULETA' : ''}${slots.busy ? ' · TRAGAPERRAS' : ''}${game.transitioning ? ' · CARGANDO' : ''}`,
+    OLEADA: `${waves.wave} ${waves.state}${waves.locked ? ' (bloqueada)' : ''}`,
+    ENEMIGOS: `${enemies.count} vivos · ${enemies.corpses.length} cuerpos · pool ${[...enemies.pool.values()].reduce((s, l) => s + l.length, 0)}`,
+    BALAS: `${bullets.active.length} enemigas · ${grenades.active.length} granadas · ${enemyGrenades.active.length} gr. enemigas`,
+    EVENTOS: director.active.map((e) => e.id).join(', ') || '—',
+    MEJORAS: `${perks.owned.size} mejoras · ${perks.relics.size} reliquias · ${perks.curses.size} maldiciones`,
+    FICHAS: `${coins.count} en el suelo`,
+    PARTÍCULAS: `${effects.particleCount} · casquillos ${effects.casings.items.length}`,
+    DECALS: `${effects.bulletDecals.count + effects.scorchDecals.count}`,
+    OTROS: `cofres ${chests.count} · nº daño ${ui.damageNumberCount} · timers ${timers.length}`,
+    RESOLUCIÓN: `${(renderer.getPixelRatio()).toFixed(2)}x (escala ${resScale.toFixed(2)}) · ${settings.get('quality')}`,
+    RED_SALAS: net.active ? `${net.role} · ${net.players}/4 jugadores (${net.peers} P2P)` : 'desconectado',
+    RED_PING: net.pingMs != null ? `${net.pingMs} ms` : '—',
+    RED_TRAFICO: `${net.msgPerSec} msg/s · ${net.bytesPerSec} B/s`,
+  };
+});
 
 autotest = new AutoTest({
   fsm, STATES, input, player, weapons, enemies, waves, roulette, slots, chests, coins, bullets, perkPicker,

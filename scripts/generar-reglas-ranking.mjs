@@ -17,7 +17,7 @@ const { MAPS } = await import('../src/maps.js');
 const { listModes } = await import('../src/modes.js');
 
 const W = CONFIG.waves;
-const modos = listModes().filter((m) => m.status === 'available').map((m) => m.id);
+const modos = listModes().filter((m) => m.status === 'available' && m.onlineRanking !== false).map((m) => m.id);
 
 // Fórmula de puntuación de cada modo jugable (ver end() en src/modes.js)
 const puntuacion = {};

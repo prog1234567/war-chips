@@ -393,7 +393,7 @@ export class OnlineUI {
   _fillFilters() {
     const modeSel = $('lb-mode');
     if (!modeSel.options.length) {
-      const modes = listModes().filter((m) => m.status === 'available');
+      const modes = listModes().filter((m) => m.status === 'available' && m.onlineRanking !== false);
       modeSel.innerHTML = modes.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('');
       if (!modes.some((m) => m.id === this.lb.modo)) this.lb.modo = modes[0]?.id ?? 'arcade';
     }

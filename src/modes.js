@@ -81,11 +81,42 @@ registerMode({
 });
 
 // =============================================================
+//  COOPERATIVO ONLINE (2-4 jugadores) — Fase 1: salas, red y movimiento
+// =============================================================
+registerMode({
+  id: 'coop',
+  order: 2,
+  name: 'COOPERATIVO ONLINE',
+  subtitle: 'ESCUADRÓN · 2-4 JUGADORES',
+  icon: '🛡',
+  description: 'Despliega en sala privada por código con hasta 3 aliados en tiempo real (Fase 1: movimiento y fuego aliado).',
+  status: 'available',
+  onlineRanking: false,
+  roulette: CONFIG.modes.arcade.roulette,
+
+  start(ctx) {
+    // Fase 1: arena libre sin oleadas ni enemigos sincronizados todavía
+    ctx.waves.reset();
+    ctx.waves.locked = true;
+  },
+
+  update(_dt, ctx) {
+    const n = ctx.coopPlayerCount?.() ?? 1;
+    ctx.ui.setStatus(`COOPERATIVO · ${n} EN SALA`);
+  },
+
+  end() {
+    // Fase 1: las partidas cooperativas todavía no envían datos al ranking
+    return null;
+  },
+});
+
+// =============================================================
 //  Modos futuros (bloqueados de momento)
 // =============================================================
 registerMode({
   id: 'campaign',
-  order: 2,
+  order: 3,
   name: 'CAMPAÑA',
   subtitle: 'OPERACIONES',
   icon: '★',
@@ -99,7 +130,7 @@ registerMode({
 
 registerMode({
   id: 'story',
-  order: 3,
+  order: 4,
   name: 'MODO HISTORIA',
   subtitle: 'EL ÚLTIMO CASINO',
   icon: '♠',

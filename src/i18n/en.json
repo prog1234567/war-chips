@@ -6,6 +6,7 @@
     "xp": "{actual} / {siguiente} XP",
     "misiones": "MISSIONS: {hechas}/{total}",
     "jugar": "PLAY",
+    "coop": "CO-OP",
     "arsenal": "ARSENAL",
     "modos": "MODES",
     "ranking": "LEADERBOARD",
@@ -52,6 +53,23 @@
     "mapasAyuda": "← ↑ → ↓ NAVIGATE · ENTER SELECT / PLAY · ESC BACK"
   },
   "misiones": {},
+  "coop": {
+    "subtitulo": "SQUAD DEPLOYMENT · 2-4 PLAYERS",
+    "titulo": "ONLINE CO-OP",
+    "crearTitulo": "CREATE ROOM",
+    "crearDesc": "Generate a short code to invite up to 3 allies. Host selects map and difficulty.",
+    "crearBtn": "CREATE ROOM",
+    "unirseTitulo": "JOIN ROOM",
+    "unirseDesc": "Enter the 5-character code shared by the host.",
+    "unirseBtn": "JOIN ROOM",
+    "codigoSala": "ROOM CODE",
+    "copiarCodigo": "COPY CODE",
+    "ajustes": "MATCH SETTINGS",
+    "dificultad": "DIFFICULTY",
+    "esperandoAnfitrion": "Waiting for the host to start the match…",
+    "empezar": "START MATCH",
+    "salir": "LEAVE ROOM"
+  },
   "ranking": {
     "subtitulo": "HALL OF FAME",
     "titulo": "LEADERBOARD",
