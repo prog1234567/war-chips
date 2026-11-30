@@ -27,6 +27,7 @@ export class Player {
     this.onDashDenied = null;  // () => void   (dash en cooldown)
     this.onSlide = null;       // () => void
     this.onHeal = null;        // (cantidadCurada) => void   (cura pasiva aplicada)
+    this.regenBlocked = false; // true mientras juegas a la tragaperras
 
     this.reset();
   }
@@ -216,7 +217,7 @@ export class Player {
 
     // Slide: agacharse mientras corres en el suelo
     if (crouchPressed && this.sprinting && this.onGround && !this.sliding &&
-        horizSpeed >= mv.slide.minSpeed && this.slideCooldown <= 0) {
+      horizSpeed >= mv.slide.minSpeed && this.slideCooldown <= 0) {
       this.startSlide(horizSpeed);
     }
 
@@ -338,7 +339,7 @@ export class Player {
     // --- Cura pasiva (regeneración de salud con el tiempo) ---
     const regen = CONFIG.player.regen;
     const rate = (regen.rate + this.regenBonus) * this.regenMul;
-    if (regen.enabled && rate > 0 && this.health > 0 && this.health < this.maxHealth) {
+    if (regen.enabled && rate > 0 && this.health > 0 && this.health < this.maxHealth && !this.regenBlocked) {
       this.regenTimer += dt;
       if (this.regenTimer >= regen.delay * this.regenDelayMul) {
         const healed = this.heal(rate * dt);

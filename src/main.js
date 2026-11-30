@@ -1771,6 +1771,7 @@ function updatePlaying(dt) {
   // Mundo congelado (enemigos, balas y gadgets quietos)
   const frozen = slots.busy || perkPicker.isOpen;
   player.inputEnabled = !busy;
+  player.regenBlocked = busy;
   player.focus = slots.focusPoint;
   player.zoomFov = slots.busy ? 50 : weapons.zoomFov;
   player.speedMul = (buffs.has('speed') ? CONFIG.buffs.speed.multiplier : 1) * perks.stats.moveSpeedMul;
