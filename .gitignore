@@ -1,5 +1,6 @@
 node_modules
 dist
+war-chips-itch.zip
 
 # Variables de entorno (claves de Supabase): nunca al repositorio
 .env
