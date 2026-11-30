@@ -9,6 +9,7 @@ import { listModes, isPlayable } from './modes.js';
 import { MAPS, getMap, mapUnlockLevel, mapDifficulty, mapZone, DIFFICULTY_LABELS } from './maps.js';
 import { initAudio, sfx } from './audio.js';
 import { levelFromTotalXp } from './progression.js';
+import { t, onLangChange, getLang, setLang } from './i18n/index.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -53,6 +54,11 @@ export class Menu {
     this.bindEvents();
     this.syncOptionsUI();
     this.syncMainProfile();
+    // Textos del menú que se generan desde JS: se rehacen al cambiar de idioma
+    onLangChange(() => {
+      this.syncMainProfile();
+      this.syncLangButtons();
+    });
   }
 
   /** Muestra una pantalla con fundido suave, o `null` para ocultar todas. */
@@ -232,6 +238,18 @@ export class Menu {
         this.syncQualityButtons();
       });
     }
+
+    // Idioma: se aplica al instante (data-i18n + onLangChange) y se guarda en localStorage
+    const langGroup = $('opt-lang');
+    if (langGroup) {
+      langGroup.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-lang]');
+        if (!btn) return;
+        initAudio();
+        sfx.uiClick();
+        setLang(btn.dataset.lang);
+      });
+    }
   }
 
   bindSlider(inputId, key, format) {
@@ -263,6 +281,7 @@ export class Menu {
     const fpsToggle = $('opt-fps');
     if (fpsToggle) fpsToggle.checked = Boolean(s.showFps);
     this.syncQualityButtons();
+    this.syncLangButtons();
   }
 
   syncQualityButtons() {
@@ -271,6 +290,13 @@ export class Menu {
     if (!qualGroup) return;
     for (const btn of qualGroup.querySelectorAll('button[data-quality]')) {
       btn.classList.toggle('selected', btn.dataset.quality === q);
+    }
+  }
+
+  syncLangButtons() {
+    const lang = getLang();
+    for (const btn of document.querySelectorAll('#opt-lang button[data-lang]')) {
+      btn.classList.toggle('selected', btn.dataset.lang === lang);
     }
   }
 
@@ -288,10 +314,10 @@ export class Menu {
     const tEl = $('mp-xp-text');
     const dEl = $('mp-daily-badge');
     if (rEl) rEl.textContent = rank;
-    if (lEl) lEl.textContent = `NIVEL ${info.level}`;
+    if (lEl) lEl.textContent = t('menu.nivel', { nivel: info.level });
     if (fEl) fEl.style.width = `${Math.round(info.progress * 100)}%`;
-    if (tEl) tEl.textContent = `${info.xpIntoLevel} / ${info.xpForNext} XP`;
-    if (dEl) dEl.textContent = `MISIONES: ${done}/${daily.length}`;
+    if (tEl) tEl.textContent = t('menu.xp', { actual: info.xpIntoLevel, siguiente: info.xpForNext });
+    if (dEl) dEl.textContent = t('menu.misiones', { hechas: done, total: daily.length });
   }
 
   // ---------- Arsenal ----------

@@ -40,6 +40,7 @@ import { SaveStore, Settings, Records } from './save.js';
 import { ProgressionSystem } from './progression.js';
 import { ChestSystem } from './chests.js';
 import { Menu } from './menu.js';
+import { applyI18n } from './i18n/index.js';
 import { getMap, nextMapId, unlockedMaps, pickStartMap } from './maps.js';
 import { ErrorReporter } from './errors.js';
 import { PerfPanel } from './perfPanel.js';
@@ -173,6 +174,7 @@ const saveStore = new SaveStore();
 const settings = new Settings(saveStore);
 const records = new Records(saveStore);
 const progression = new ProgressionSystem(saveStore);
+applyI18n(); // textos con data-i18n en el idioma inicial (el menú los rehace al cambiar)
 const menu = new Menu({ settings, records, progression });
 // Ranking online y cuentas (Supabase). Sin configurar o sin internet, el juego funciona igual.
 const online = new OnlineUI({ menu, ui });

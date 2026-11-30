@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>War Chips — FPS Roguelike de Supervivencia y Azar</title>
+    <title data-i18n="comun.tituloPagina">War Chips — FPS Roguelike de Supervivencia y Azar</title>
 
     <!-- Descripción y SEO -->
     <meta name="description" content="War Chips: un shooter en primera persona roguelike directo en tu navegador. Sobrevive oleadas de enemigos, recoge fichas, apuesta en el casino y desbloquea un arsenal letal. Hecho con Three.js y WebGL." />
@@ -109,7 +109,7 @@
     <div id="loading-screen">
       <div class="ls-inner">
         <div class="ls-spinner"></div>
-        <div class="ls-text">CARGANDO OPERACIÓN...</div>
+        <div class="ls-text" data-i18n="comun.cargando">CARGANDO OPERACIÓN...</div>
         <div class="ls-bar"><div id="ls-bar-fill"></div></div>
       </div>
     </div>
@@ -148,7 +148,7 @@
 
       <!-- Oleada (arriba centro) -->
       <div id="wave-info" class="panel">
-        <div class="label">OLEADA <span id="wave-value">0</span></div>
+        <div class="label"><span data-i18n="hud.oleada">OLEADA</span> <span id="wave-value">0</span></div>
         <div id="wave-status"></div>
         <div id="wave-mod" class="hidden"></div>
         <div id="map-name" class="map-pill">BASE MILITAR</div>
@@ -158,12 +158,12 @@
       <div id="coins" class="panel">
         <span class="chip-icon"></span>
         <div>
-          <div class="tag">FICHAS</div>
+          <div class="tag" data-i18n="hud.fichas">FICHAS</div>
           <span id="coins-value">0</span>
         </div>
       </div>
       <div id="roulette-hud" class="panel hidden">
-        <div class="tag">RULETA</div>
+        <div class="tag" data-i18n="hud.ruleta">RULETA</div>
         <div id="roulette-hud-hist"></div>
       </div>
 
@@ -171,12 +171,12 @@
       <div id="health" class="panel">
         <!-- Escudo por puntos (solo visible mientras hay escudo) -->
         <div id="shield-hud" class="hidden">
-          <span class="tag">🛡️ ESCUDO</span>
+          <span class="tag" data-i18n="hud.escudo">🛡️ ESCUDO</span>
           <div class="bar"><div id="shield-fill"></div></div>
           <span id="shield-text">0</span>
         </div>
         <div class="row">
-          <span class="tag">SALUD</span>
+          <span class="tag" data-i18n="hud.salud">SALUD</span>
           <span id="health-text">100</span>
         </div>
         <div class="bar"><div id="health-fill"></div></div>
@@ -195,7 +195,7 @@
         <span class="dash-icon">»</span>
         <span id="dash-key" class="dash-key">Q</span>
       </div>
-      <div id="stance" class="hidden">▼ AGACHADO</div>
+      <div id="stance" class="hidden" data-i18n="hud.agachado">▼ AGACHADO</div>
 
       <!-- Potenciadores activos (encima de la vida) -->
       <div id="buffs"></div>
@@ -207,10 +207,10 @@
           <span id="ammo-mag">30</span><span id="ammo-reserve">/ ∞</span>
         </div>
         <div class="reload"><div id="reload-bar"></div></div>
-        <div class="reload-label">RECARGANDO</div>
+        <div class="reload-label" data-i18n="hud.recargando">RECARGANDO</div>
         <!-- Calor (ametralladora / tesla) -->
         <div id="heat" class="hidden"><div id="heat-bar"></div></div>
-        <div id="heat-label" class="hidden">SOBRECALENTADA</div>
+        <div id="heat-label" class="hidden" data-i18n="hud.sobrecalentada">SOBRECALENTADA</div>
         <div id="weapon-mods"></div>
       </div>
 
@@ -243,7 +243,7 @@
     <!-- Pantalla de carga de transición entre mapas -->
     <div id="map-loading" class="map-loading hidden" aria-hidden="true">
       <div class="ml-box panel-box">
-        <div class="screen-kicker">DESPLIEGUE TÁCTICO // NUEVA UBICACIÓN</div>
+        <div class="screen-kicker" data-i18n="hud.despliegueNuevo">DESPLIEGUE TÁCTICO // NUEVA UBICACIÓN</div>
         <h2 id="ml-title" class="ml-title">ZONA: BASE MILITAR</h2>
         <p id="ml-sub" class="ml-sub"></p>
         <div class="ml-bar"><div id="ml-bar-fill"></div></div>
@@ -255,9 +255,9 @@
 
     <!-- ===== Menú principal ===== -->
     <div id="screen-main" class="overlay screen active" aria-hidden="false">
-      <div class="stamp">CLASIFICADO // SECTOR 777</div>
+      <div class="stamp" data-i18n="menu.sello">CLASIFICADO // SECTOR 777</div>
       <h1 class="title menu-title">WAR CHIPS</h1>
-      <p class="tagline">Sobrevive. Recoge fichas. Apuesta.</p>
+      <p class="tagline" data-i18n="menu.lema">Sobrevive. Recoge fichas. Apuesta.</p>
       <div id="main-profile" class="main-profile">
         <div class="mp-row">
           <span id="mp-rank" class="mp-rank">RECLUTA</span>
@@ -270,16 +270,16 @@
         </div>
       </div>
       <nav class="menu-nav">
-        <button id="btn-play" class="m-btn primary">JUGAR</button>
-        <button id="btn-arsenal" class="m-btn">ARSENAL</button>
-        <button id="btn-modes" class="m-btn">MODOS</button>
-        <button id="btn-ranking" class="m-btn hidden">RANKING</button>
-        <button id="btn-options" class="m-btn">OPCIONES</button>
-        <button id="btn-credits" class="m-btn">CRÉDITOS</button>
+        <button id="btn-play" class="m-btn primary" data-i18n="menu.jugar">JUGAR</button>
+        <button id="btn-arsenal" class="m-btn" data-i18n="menu.arsenal">ARSENAL</button>
+        <button id="btn-modes" class="m-btn" data-i18n="menu.modos">MODOS</button>
+        <button id="btn-ranking" class="m-btn hidden" data-i18n="menu.ranking">RANKING</button>
+        <button id="btn-options" class="m-btn" data-i18n="menu.opciones">OPCIONES</button>
+        <button id="btn-credits" class="m-btn" data-i18n="menu.creditos">CRÉDITOS</button>
       </nav>
       <!-- Cuenta online (lo rellena src/online/ui.js; oculto si no hay Supabase configurado) -->
       <div id="online-chip" class="online-chip hidden"></div>
-      <div class="menu-hint">ESC para pausar en partida · M silenciar</div>
+      <div class="menu-hint" data-i18n="menu.pista">ESC para pausar en partida · M silenciar</div>
     </div>
 
     <!-- ===== Arsenal y Progresión ===== -->
@@ -287,8 +287,8 @@
       <div class="arsenal-shell">
         <div class="arsenal-top">
           <div>
-            <div class="screen-kicker">EQUIPAMIENTO Y PROGRESIÓN</div>
-            <h2 class="screen-title">ARSENAL</h2>
+            <div class="screen-kicker" data-i18n="arsenal.subtitulo">EQUIPAMIENTO Y PROGRESIÓN</div>
+            <h2 class="screen-title" data-i18n="arsenal.titulo">ARSENAL</h2>
           </div>
           <div class="arsenal-profile panel-box">
             <div class="ap-head">
@@ -304,16 +304,16 @@
         </div>
 
         <div id="arsenal-tabs" class="arsenal-tabs">
-          <button type="button" class="a-tab active" data-tab="gear">EQUIPAMIENTO</button>
-          <button type="button" class="a-tab" data-tab="upgrades">MEJORAS Y CASINO</button>
-          <button type="button" class="a-tab" data-tab="missions">MISIONES DIARIAS</button>
-          <button type="button" class="a-tab" data-tab="achievements">LOGROS</button>
+          <button type="button" class="a-tab active" data-tab="gear" data-i18n="arsenal.tabEquipo">EQUIPAMIENTO</button>
+          <button type="button" class="a-tab" data-tab="upgrades" data-i18n="arsenal.tabMejoras">MEJORAS Y CASINO</button>
+          <button type="button" class="a-tab" data-tab="missions" data-i18n="arsenal.tabMisiones">MISIONES DIARIAS</button>
+          <button type="button" class="a-tab" data-tab="achievements" data-i18n="arsenal.tabLogros">LOGROS</button>
         </div>
 
         <div id="arsenal-content" class="arsenal-content"></div>
 
         <div class="screen-actions">
-          <button id="btn-arsenal-back" class="m-btn primary">VOLVER</button>
+          <button id="btn-arsenal-back" class="m-btn primary" data-i18n="comun.volver">VOLVER</button>
         </div>
       </div>
     </div>
@@ -321,136 +321,136 @@
     <!-- ===== Selección de modo ===== -->
     <div id="screen-modes" class="overlay screen" aria-hidden="true">
       <div class="screen-header">
-        <div class="screen-kicker">DESPLIEGUE TÁCTICO</div>
-        <h2 class="screen-title">MODOS DE JUEGO</h2>
+        <div class="screen-kicker" data-i18n="modos.subtitulo">DESPLIEGUE TÁCTICO</div>
+        <h2 class="screen-title" data-i18n="modos.titulo">MODOS DE JUEGO</h2>
       </div>
       <div id="modes-map-panel" class="modes-map-panel panel-box">
         <div class="mmp-left">
-          <div class="mmp-label">DESPLIEGUE DE MAPA</div>
+          <div class="mmp-label" data-i18n="modos.despliegueMapa">DESPLIEGUE DE MAPA</div>
           <div id="mmp-mode-seg" class="opt-seg">
-            <button type="button" data-mapmode="rotation">ROTACIÓN AUTOMÁTICA</button>
-            <button type="button" data-mapmode="fixed">MAPA FIJO</button>
+            <button type="button" data-mapmode="rotation" data-i18n="modos.rotacionAuto">ROTACIÓN AUTOMÁTICA</button>
+            <button type="button" data-mapmode="fixed" data-i18n="modos.mapaFijo">MAPA FIJO</button>
           </div>
         </div>
         <div id="mmp-order-wrap" class="mmp-mid">
-          <div class="mmp-label">ORDEN DE ROTACIÓN</div>
+          <div class="mmp-label" data-i18n="modos.ordenRotacion">ORDEN DE ROTACIÓN</div>
           <div id="mmp-order-seg" class="opt-seg">
-            <button type="button" data-maporder="fixed">ORDEN FIJO</button>
-            <button type="button" data-maporder="random">ALEATORIO</button>
+            <button type="button" data-maporder="fixed" data-i18n="modos.ordenFijo">ORDEN FIJO</button>
+            <button type="button" data-maporder="random" data-i18n="modos.aleatorio">ALEATORIO</button>
           </div>
         </div>
         <div class="mmp-right">
           <div id="mmp-current" class="mmp-current">Cada 3 oleadas</div>
-          <button id="btn-open-maps" type="button" class="m-btn mmp-btn">ELEGIR MAPA ▸</button>
+          <button id="btn-open-maps" type="button" class="m-btn mmp-btn" data-i18n="modos.elegirMapa">ELEGIR MAPA ▸</button>
         </div>
       </div>
       <div id="modes-grid" class="modes-grid"></div>
       <div class="screen-actions">
-        <button id="btn-modes-back" class="m-btn ghost">VOLVER</button>
+        <button id="btn-modes-back" class="m-btn ghost" data-i18n="comun.volver">VOLVER</button>
       </div>
     </div>
 
     <!-- ===== Selección de mapa ===== -->
     <div id="screen-maps" class="overlay screen" aria-hidden="true">
       <div class="screen-header">
-        <div class="screen-kicker">RECONOCIMIENTO DE SECTOR</div>
-        <h2 class="screen-title">SELECCIÓN DE MAPA</h2>
+        <div class="screen-kicker" data-i18n="modos.mapasSubtitulo">RECONOCIMIENTO DE SECTOR</div>
+        <h2 class="screen-title" data-i18n="modos.mapasTitulo">SELECCIÓN DE MAPA</h2>
       </div>
       <div class="maps-toolbar panel-box">
-        <div id="maps-filter-seg" class="opt-seg" role="group" aria-label="Filtro de mapas">
-          <button type="button" data-filter="all">TODOS</button>
-          <button type="button" data-filter="available">DISPONIBLES</button>
+        <div id="maps-filter-seg" class="opt-seg" role="group" aria-label="Filtro de mapas" data-i18n-attr="aria-label:modos.filtroMapas">
+          <button type="button" data-filter="all" data-i18n="modos.filtroTodos">TODOS</button>
+          <button type="button" data-filter="available" data-i18n="modos.filtroDisponibles">DISPONIBLES</button>
         </div>
         <label class="maps-theme-wrap">
-          <span class="mmp-label">ZONA</span>
+          <span class="mmp-label" data-i18n="modos.zona">ZONA</span>
           <select id="maps-theme"></select>
         </label>
         <span id="maps-count" class="maps-count"></span>
       </div>
       <div id="maps-scroll" class="maps-scroll">
-        <div id="maps-grid" class="maps-grid" role="listbox" aria-label="Mapas"></div>
+        <div id="maps-grid" class="maps-grid" role="listbox" aria-label="Mapas" data-i18n-attr="aria-label:modos.mapas"></div>
       </div>
       <div class="screen-actions">
-        <button id="btn-maps-back" class="m-btn ghost">VOLVER</button>
+        <button id="btn-maps-back" class="m-btn ghost" data-i18n="comun.volver">VOLVER</button>
       </div>
-      <div class="maps-hint">← ↑ → ↓ NAVEGAR · ENTER SELECCIONAR / JUGAR · ESC VOLVER</div>
+      <div class="maps-hint" data-i18n="modos.mapasAyuda">← ↑ → ↓ NAVEGAR · ENTER SELECCIONAR / JUGAR · ESC VOLVER</div>
     </div>
 
     <!-- ===== Cuenta online: registro / inicio de sesión ===== -->
     <div id="screen-account" class="overlay screen" aria-hidden="true">
       <div class="screen-header">
-        <div class="screen-kicker">IDENTIFICACIÓN DE OPERADOR</div>
-        <h2 class="screen-title">CUENTA</h2>
+        <div class="screen-kicker" data-i18n="cuenta.subtitulo">IDENTIFICACIÓN DE OPERADOR</div>
+        <h2 class="screen-title" data-i18n="cuenta.titulo">CUENTA</h2>
       </div>
       <div class="acc-box panel-box">
         <div id="acc-tabs" class="opt-seg acc-tabs" role="tablist">
-          <button type="button" data-tab="login" role="tab">INICIAR SESIÓN</button>
-          <button type="button" data-tab="register" role="tab">REGISTRARSE</button>
+          <button type="button" data-tab="login" role="tab" data-i18n="cuenta.tabEntrar">INICIAR SESIÓN</button>
+          <button type="button" data-tab="register" role="tab" data-i18n="cuenta.tabRegistro">REGISTRARSE</button>
         </div>
 
         <form id="acc-login" class="acc-form" data-view="login" novalidate>
-          <label>EMAIL<input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
-          <label>CONTRASEÑA<input name="password" type="password" autocomplete="current-password" maxlength="72" required /></label>
-          <button type="submit" class="m-btn primary">ENTRAR</button>
-          <button type="button" class="acc-link" data-go="forgot">¿Has olvidado la contraseña?</button>
+          <label><span data-i18n="cuenta.email">EMAIL</span><input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+          <label><span data-i18n="cuenta.contrasena">CONTRASEÑA</span><input name="password" type="password" autocomplete="current-password" maxlength="72" required /></label>
+          <button type="submit" class="m-btn primary" data-i18n="cuenta.entrar">ENTRAR</button>
+          <button type="button" class="acc-link" data-go="forgot" data-i18n="cuenta.olvidada">¿Has olvidado la contraseña?</button>
         </form>
 
         <form id="acc-register" class="acc-form" data-view="register" novalidate>
-          <label>EMAIL<input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
-          <label>NOMBRE DE USUARIO
+          <label><span data-i18n="cuenta.email">EMAIL</span><input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+          <label><span data-i18n="cuenta.usuario">NOMBRE DE USUARIO</span>
             <input name="username" type="text" autocomplete="username" minlength="3" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" spellcheck="false" required />
-            <small class="acc-hint" data-hint="username">3-16 caracteres: letras, números y guion bajo. Será visible en el ranking.</small>
+            <small class="acc-hint" data-hint="username" data-i18n="cuenta.usuarioAyuda">3-16 caracteres: letras, números y guion bajo. Será visible en el ranking.</small>
           </label>
-          <label>CONTRASEÑA
+          <label><span data-i18n="cuenta.contrasena">CONTRASEÑA</span>
             <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required />
-            <small class="acc-hint">Mínimo 8 caracteres.</small>
+            <small class="acc-hint" data-i18n="cuenta.contrasenaAyuda">Mínimo 8 caracteres.</small>
           </label>
           <label class="acc-check">
             <input name="privacidad" type="checkbox" />
-            <span>He leído y acepto la <button type="button" class="acc-link inline" data-go="privacy">política de privacidad</button>.</span>
+            <span><span data-i18n="cuenta.aceptoAntes">He leído y acepto la</span> <button type="button" class="acc-link inline" data-go="privacy" data-i18n="cuenta.aceptoEnlace">política de privacidad</button><span data-i18n="cuenta.aceptoDespues">.</span></span>
           </label>
-          <button type="submit" class="m-btn primary">CREAR CUENTA</button>
+          <button type="submit" class="m-btn primary" data-i18n="cuenta.crear">CREAR CUENTA</button>
         </form>
 
         <form id="acc-forgot" class="acc-form" data-view="forgot" novalidate>
-          <p class="acc-text">Te enviaremos un enlace para elegir una contraseña nueva.</p>
-          <label>EMAIL<input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
-          <button type="submit" class="m-btn primary">ENVIAR ENLACE</button>
-          <button type="button" class="acc-link" data-go="login">‹ Volver a iniciar sesión</button>
+          <p class="acc-text" data-i18n="cuenta.olvidadaTexto">Te enviaremos un enlace para elegir una contraseña nueva.</p>
+          <label><span data-i18n="cuenta.email">EMAIL</span><input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+          <button type="submit" class="m-btn primary" data-i18n="cuenta.enviarEnlace">ENVIAR ENLACE</button>
+          <button type="button" class="acc-link" data-go="login" data-i18n="cuenta.volverEntrar">‹ Volver a iniciar sesión</button>
         </form>
 
         <form id="acc-recovery" class="acc-form" data-view="recovery" novalidate>
-          <p class="acc-text">Elige tu nueva contraseña.</p>
-          <label>NUEVA CONTRASEÑA<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required /></label>
-          <button type="submit" class="m-btn primary">GUARDAR CONTRASEÑA</button>
+          <p class="acc-text" data-i18n="cuenta.nuevaTexto">Elige tu nueva contraseña.</p>
+          <label><span data-i18n="cuenta.nuevaContrasena">NUEVA CONTRASEÑA</span><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required /></label>
+          <button type="submit" class="m-btn primary" data-i18n="cuenta.guardarContrasena">GUARDAR CONTRASEÑA</button>
         </form>
 
         <div class="acc-signed" data-view="signed">
           <div class="acc-badge">🎖</div>
-          <div class="acc-text">Conectado como</div>
+          <div class="acc-text" data-i18n="cuenta.conectadoComo">Conectado como</div>
           <div id="acc-username" class="acc-username">—</div>
           <div id="acc-email" class="acc-email"></div>
           <div class="screen-actions">
-            <button id="btn-acc-ranking" type="button" class="m-btn">VER RANKING</button>
-            <button id="btn-acc-logout" type="button" class="m-btn ghost">CERRAR SESIÓN</button>
+            <button id="btn-acc-ranking" type="button" class="m-btn" data-i18n="cuenta.verRanking">VER RANKING</button>
+            <button id="btn-acc-logout" type="button" class="m-btn ghost" data-i18n="cuenta.cerrarSesion">CERRAR SESIÓN</button>
           </div>
         </div>
 
         <div id="acc-msg" class="acc-msg hidden" role="alert"></div>
       </div>
       <div class="screen-actions">
-        <button id="btn-acc-guest" class="m-btn ghost">JUGAR COMO INVITADO</button>
-        <button id="btn-acc-back" class="m-btn primary">VOLVER</button>
+        <button id="btn-acc-guest" class="m-btn ghost" data-i18n="cuenta.invitado">JUGAR COMO INVITADO</button>
+        <button id="btn-acc-back" class="m-btn primary" data-i18n="comun.volver">VOLVER</button>
       </div>
     </div>
 
     <!-- ===== Política de privacidad ===== -->
     <div id="screen-privacy" class="overlay screen" aria-hidden="true">
       <div class="screen-header">
-        <div class="screen-kicker">DOCUMENTO DESCLASIFICADO</div>
-        <h2 class="screen-title">PRIVACIDAD</h2>
+        <div class="screen-kicker" data-i18n="privacidad.subtitulo">DOCUMENTO DESCLASIFICADO</div>
+        <h2 class="screen-title" data-i18n="privacidad.titulo">PRIVACIDAD</h2>
       </div>
-      <div class="privacy-box panel-box">
+      <div class="privacy-box panel-box" data-i18n-html="privacidad.texto">
         <h3>Qué datos guardamos</h3>
         <ul>
           <li><b>Email</b>: para iniciar sesión y recuperar la contraseña. No se muestra a nadie.</li>
@@ -466,85 +466,95 @@
         <p class="privacy-note">Si juegas como invitado no se envía ningún dato.</p>
       </div>
       <div class="screen-actions">
-        <button id="btn-privacy-back" class="m-btn primary">VOLVER</button>
+        <button id="btn-privacy-back" class="m-btn primary" data-i18n="comun.volver">VOLVER</button>
       </div>
     </div>
 
     <!-- ===== Ranking online ===== -->
     <div id="screen-leaderboard" class="overlay screen" aria-hidden="true">
       <div class="screen-header">
-        <div class="screen-kicker">CUADRO DE HONOR</div>
-        <h2 class="screen-title">RANKING</h2>
+        <div class="screen-kicker" data-i18n="ranking.subtitulo">CUADRO DE HONOR</div>
+        <h2 class="screen-title" data-i18n="ranking.titulo">RANKING</h2>
       </div>
       <div class="lb-toolbar panel-box">
         <div id="lb-tabs" class="opt-seg" role="tablist">
-          <button type="button" data-period="global" role="tab">GLOBAL</button>
-          <button type="button" data-period="semanal" role="tab">SEMANAL</button>
-          <button type="button" data-period="mensual" role="tab">MENSUAL</button>
-          <button type="button" data-period="amigos" role="tab" disabled title="Próximamente">AMIGOS <small>PRONTO</small></button>
+          <button type="button" data-period="global" role="tab" data-i18n="ranking.global">GLOBAL</button>
+          <button type="button" data-period="semanal" role="tab" data-i18n="ranking.semanal">SEMANAL</button>
+          <button type="button" data-period="mensual" role="tab" data-i18n="ranking.mensual">MENSUAL</button>
+          <button type="button" data-period="amigos" role="tab" disabled title="Próximamente" data-i18n-attr="title:ranking.proximamente"><span data-i18n="ranking.amigos">AMIGOS</span> <small data-i18n="ranking.pronto">PRONTO</small></button>
         </div>
-        <label class="lb-filter"><span class="mmp-label">MODO</span><select id="lb-mode"></select></label>
-        <label class="lb-filter"><span class="mmp-label">MAPA</span><select id="lb-map"></select></label>
+        <label class="lb-filter"><span class="mmp-label" data-i18n="ranking.modo">MODO</span><select id="lb-mode"></select></label>
+        <label class="lb-filter"><span class="mmp-label" data-i18n="ranking.mapa">MAPA</span><select id="lb-map"></select></label>
       </div>
       <div id="lb-body" class="lb-body panel-box"></div>
       <div id="lb-me" class="lb-me hidden"></div>
       <div class="lb-pager">
-        <button id="lb-prev" type="button" class="m-btn ghost">‹ ANTERIOR</button>
+        <button id="lb-prev" type="button" class="m-btn ghost" data-i18n="ranking.anterior">‹ ANTERIOR</button>
         <span id="lb-page" class="lb-page"></span>
-        <button id="lb-next" type="button" class="m-btn ghost">SIGUIENTE ›</button>
+        <button id="lb-next" type="button" class="m-btn ghost" data-i18n="ranking.siguiente">SIGUIENTE ›</button>
       </div>
       <div class="screen-actions">
-        <button id="btn-lb-account" class="m-btn ghost">CUENTA</button>
-        <button id="btn-lb-back" class="m-btn primary">VOLVER</button>
+        <button id="btn-lb-account" class="m-btn ghost" data-i18n="ranking.cuenta">CUENTA</button>
+        <button id="btn-lb-back" class="m-btn primary" data-i18n="comun.volver">VOLVER</button>
       </div>
     </div>
 
     <!-- ===== Opciones ===== -->
     <div id="screen-options" class="overlay screen" aria-hidden="true">
       <div class="screen-header">
-        <div class="screen-kicker">AJUSTES DEL SISTEMA</div>
-        <h2 class="screen-title">OPCIONES</h2>
+        <div class="screen-kicker" data-i18n="opciones.subtitulo">AJUSTES DEL SISTEMA</div>
+        <h2 class="screen-title" data-i18n="opciones.titulo">OPCIONES</h2>
       </div>
       <div class="options-panel panel-box">
         <div class="opt-row">
-          <label for="opt-master">VOLUMEN GENERAL</label>
+          <label data-i18n="opciones.idioma">IDIOMA</label>
+          <!-- Cada idioma escrito en su propio idioma: no se traduce -->
+          <div id="opt-lang" class="opt-seg">
+            <button type="button" data-lang="es" lang="es">Español</button>
+            <button type="button" data-lang="en" lang="en">English</button>
+          </div>
+          <span class="opt-val"></span>
+        </div>
+        <div class="opt-divider"></div>
+        <div class="opt-row">
+          <label for="opt-master" data-i18n="opciones.volumenGeneral">VOLUMEN GENERAL</label>
           <input id="opt-master" type="range" min="0" max="1" step="0.01" />
           <span id="opt-master-val" class="opt-val">70%</span>
         </div>
         <div class="opt-row">
-          <label for="opt-music">MÚSICA</label>
+          <label for="opt-music" data-i18n="opciones.musica">MÚSICA</label>
           <input id="opt-music" type="range" min="0" max="1" step="0.01" />
           <span id="opt-music-val" class="opt-val">35%</span>
         </div>
         <div class="opt-row">
-          <label for="opt-sfx">EFECTOS</label>
+          <label for="opt-sfx" data-i18n="opciones.efectos">EFECTOS</label>
           <input id="opt-sfx" type="range" min="0" max="1" step="0.01" />
           <span id="opt-sfx-val" class="opt-val">90%</span>
         </div>
         <div class="opt-divider"></div>
         <div class="opt-row">
-          <label for="opt-sens">SENSIBILIDAD RATÓN</label>
+          <label for="opt-sens" data-i18n="opciones.sensibilidad">SENSIBILIDAD RATÓN</label>
           <input id="opt-sens" type="range" min="0.2" max="3" step="0.05" />
           <span id="opt-sens-val" class="opt-val">1.00x</span>
         </div>
         <div class="opt-row">
-          <label for="opt-fov">CAMPO DE VISIÓN (FOV)</label>
+          <label for="opt-fov" data-i18n="opciones.campoVision">CAMPO DE VISIÓN (FOV)</label>
           <input id="opt-fov" type="range" min="60" max="110" step="1" />
           <span id="opt-fov-val" class="opt-val">75°</span>
         </div>
         <div class="opt-divider"></div>
         <div class="opt-row">
-          <label>CALIDAD GRÁFICA</label>
+          <label data-i18n="opciones.calidad">CALIDAD GRÁFICA</label>
           <div id="opt-quality" class="opt-seg">
-            <button type="button" data-quality="low">BAJA</button>
-            <button type="button" data-quality="medium">MEDIA</button>
-            <button type="button" data-quality="high">ALTA</button>
-            <button type="button" data-quality="ultra">ULTRA</button>
+            <button type="button" data-quality="low" data-i18n="opciones.calidadBaja">BAJA</button>
+            <button type="button" data-quality="medium" data-i18n="opciones.calidadMedia">MEDIA</button>
+            <button type="button" data-quality="high" data-i18n="opciones.calidadAlta">ALTA</button>
+            <button type="button" data-quality="ultra" data-i18n="opciones.calidadUltra">ULTRA</button>
           </div>
           <span class="opt-val"></span>
         </div>
         <div class="opt-row">
-          <label for="opt-fps">MOSTRAR FPS</label>
+          <label for="opt-fps" data-i18n="opciones.mostrarFps">MOSTRAR FPS</label>
           <label class="opt-switch">
             <input id="opt-fps" type="checkbox" />
             <span class="switch-track"></span>
@@ -553,27 +563,27 @@
         </div>
       </div>
       <div class="screen-actions">
-        <button id="btn-options-reset" class="m-btn ghost">RESTABLECER</button>
-        <button id="btn-wipe-progress" class="m-btn danger">BORRAR PROGRESO</button>
-        <button id="btn-options-back" class="m-btn primary">VOLVER</button>
+        <button id="btn-options-reset" class="m-btn ghost" data-i18n="opciones.restablecer">RESTABLECER</button>
+        <button id="btn-wipe-progress" class="m-btn danger" data-i18n="opciones.borrarProgreso">BORRAR PROGRESO</button>
+        <button id="btn-options-back" class="m-btn primary" data-i18n="opciones.volver">VOLVER</button>
       </div>
       <!-- Cuenta online (oculto si no hay Supabase configurado) -->
       <div id="opt-online" class="opt-online hidden">
         <span id="opt-online-user" class="opt-online-user"></span>
-        <button id="btn-opt-privacy" type="button" class="acc-link">POLÍTICA DE PRIVACIDAD</button>
-        <button id="btn-delete-account" type="button" class="m-btn danger hidden">ELIMINAR CUENTA</button>
+        <button id="btn-opt-privacy" type="button" class="acc-link" data-i18n="cuenta.politicaPrivacidad">POLÍTICA DE PRIVACIDAD</button>
+        <button id="btn-delete-account" type="button" class="m-btn danger hidden" data-i18n="cuenta.eliminarCuenta">ELIMINAR CUENTA</button>
       </div>
     </div>
 
     <!-- Modal de confirmación para borrar progreso -->
     <div id="modal-confirm-wipe" class="modal-backdrop hidden" aria-hidden="true">
       <div class="modal-box panel-box">
-        <div class="screen-kicker">ALERTA DE SEGURIDAD</div>
-        <h3 class="modal-title">¿BORRAR TODO EL PROGRESO?</h3>
-        <p class="modal-desc">Se eliminarán permanentemente tu nivel, experiencia, desbloqueos del Arsenal, misiones, logros y récords por modo. Los ajustes de audio y vídeo se mantendrán.</p>
+        <div class="screen-kicker" data-i18n="opciones.borrarAviso">ALERTA DE SEGURIDAD</div>
+        <h3 class="modal-title" data-i18n="opciones.borrarTitulo">¿BORRAR TODO EL PROGRESO?</h3>
+        <p class="modal-desc" data-i18n="opciones.borrarTexto">Se eliminarán permanentemente tu nivel, experiencia, desbloqueos del Arsenal, misiones, logros y récords por modo. Los ajustes de audio y vídeo se mantendrán.</p>
         <div class="screen-actions">
-          <button id="btn-wipe-cancel" class="m-btn ghost">CANCELAR</button>
-          <button id="btn-wipe-confirm" class="m-btn danger">BORRAR DEFINITIVAMENTE</button>
+          <button id="btn-wipe-cancel" class="m-btn ghost" data-i18n="opciones.cancelar">CANCELAR</button>
+          <button id="btn-wipe-confirm" class="m-btn danger" data-i18n="opciones.borrarConfirmar">BORRAR DEFINITIVAMENTE</button>
         </div>
       </div>
     </div>
@@ -581,16 +591,16 @@
     <!-- Confirmación de borrado de la cuenta online -->
     <div id="modal-delete-account" class="modal-backdrop hidden" aria-hidden="true">
       <div class="modal-box panel-box">
-        <div class="screen-kicker">ALERTA DE SEGURIDAD</div>
-        <h3 class="modal-title">¿ELIMINAR TU CUENTA?</h3>
-        <p class="modal-desc">Se borrarán para siempre tu cuenta, tu nombre de usuario y todas tus puntuaciones del ranking. Tu progreso local (nivel, arsenal, ajustes) no se toca.</p>
-        <label class="acc-form modal-confirm-input">ESCRIBE <b>ELIMINAR</b> PARA CONFIRMAR
+        <div class="screen-kicker" data-i18n="opciones.borrarAviso">ALERTA DE SEGURIDAD</div>
+        <h3 class="modal-title" data-i18n="cuenta.borrarTitulo">¿ELIMINAR TU CUENTA?</h3>
+        <p class="modal-desc" data-i18n="cuenta.borrarTexto">Se borrarán para siempre tu cuenta, tu nombre de usuario y todas tus puntuaciones del ranking. Tu progreso local (nivel, arsenal, ajustes) no se toca.</p>
+        <label class="acc-form modal-confirm-input"><span data-i18n-html="cuenta.borrarEscribe">ESCRIBE <b>ELIMINAR</b> PARA CONFIRMAR</span>
           <input id="delete-account-confirm" type="text" autocomplete="off" spellcheck="false" />
         </label>
         <div id="delete-account-msg" class="acc-msg hidden" role="alert"></div>
         <div class="screen-actions">
-          <button id="btn-delete-cancel" class="m-btn ghost">CANCELAR</button>
-          <button id="btn-delete-confirm" class="m-btn danger" disabled>ELIMINAR DEFINITIVAMENTE</button>
+          <button id="btn-delete-cancel" class="m-btn ghost" data-i18n="opciones.cancelar">CANCELAR</button>
+          <button id="btn-delete-confirm" class="m-btn danger" disabled data-i18n="cuenta.borrarConfirmar">ELIMINAR DEFINITIVAMENTE</button>
         </div>
       </div>
     </div>
@@ -598,73 +608,73 @@
     <!-- ===== Créditos ===== -->
     <div id="screen-credits" class="overlay screen" aria-hidden="true">
       <div class="screen-header">
-        <div class="screen-kicker">ARCHIVO CLASIFICADO</div>
-        <h2 class="screen-title">CRÉDITOS</h2>
+        <div class="screen-kicker" data-i18n="creditos.subtitulo">ARCHIVO CLASIFICADO</div>
+        <h2 class="screen-title" data-i18n="creditos.titulo">CRÉDITOS</h2>
       </div>
       <div class="credits-box panel-box">
-        <div class="cred-row"><span>PROYECTO</span><b>WAR CHIPS</b></div>
-        <div class="cred-row"><span>MOTOR 3D</span><b>Three.js + WebGL</b></div>
-        <div class="cred-row"><span>AUDIO</span><b>Web Audio API Procedural</b></div>
-        <div class="cred-row"><span>DISEÑO Y CÓDIGO</span><b>Comandante Pollartz</b></div>
-        <p class="cred-note">Base avanzada del desierto · Protocolo de supervivencia y azar.</p>
+        <div class="cred-row"><span data-i18n="creditos.proyecto">PROYECTO</span><b>WAR CHIPS</b></div>
+        <div class="cred-row"><span data-i18n="creditos.motor">MOTOR 3D</span><b>Three.js + WebGL</b></div>
+        <div class="cred-row"><span data-i18n="creditos.audio">AUDIO</span><b data-i18n="creditos.audioValor">Web Audio API Procedural</b></div>
+        <div class="cred-row"><span data-i18n="creditos.diseno">DISEÑO Y CÓDIGO</span><b>Comandante Pollartz</b></div>
+        <p class="cred-note" data-i18n="creditos.nota">Base avanzada del desierto · Protocolo de supervivencia y azar.</p>
       </div>
       <div class="screen-actions">
-        <button id="btn-credits-back" class="m-btn ghost">VOLVER</button>
+        <button id="btn-credits-back" class="m-btn ghost" data-i18n="comun.volver">VOLVER</button>
       </div>
     </div>
 
     <!-- ===== Pausa ===== -->
     <div id="screen-pause" class="overlay screen" aria-hidden="true">
-      <div class="stamp">OPERACIÓN SUSPENDIDA</div>
-      <h1 class="title">PAUSA</h1>
+      <div class="stamp" data-i18n="pausa.sello">OPERACIÓN SUSPENDIDA</div>
+      <h1 class="title" data-i18n="pausa.titulo">PAUSA</h1>
       <nav class="menu-nav">
-        <button id="btn-resume" class="m-btn primary">REANUDAR</button>
-        <button id="btn-pause-options" class="m-btn">OPCIONES</button>
-        <button id="btn-pause-menu" class="m-btn ghost">VOLVER AL MENÚ</button>
+        <button id="btn-resume" class="m-btn primary" data-i18n="pausa.reanudar">REANUDAR</button>
+        <button id="btn-pause-options" class="m-btn" data-i18n="menu.opciones">OPCIONES</button>
+        <button id="btn-pause-menu" class="m-btn ghost" data-i18n="comun.volverMenu">VOLVER AL MENÚ</button>
       </nav>
       <div class="controls">
-        <div><b>WASD</b> moverse</div>
-        <div><b>RATÓN</b> apuntar</div>
-        <div><b>CLIC</b> disparar</div>
-        <div><b>ESPACIO</b> saltar</div>
-        <div><b>SHIFT</b> esprintar</div>
-        <div><b id="ctl-crouch">C</b> agacharse (<span id="ctl-crouch-mode">mantener</span>)</div>
-        <div><b>CORRER + AGACHARSE</b> deslizarse</div>
-        <div><b id="ctl-dash">Q</b> dash</div>
-        <div><b>ESC</b> pausa</div>
-        <div><b>1-4 / RUEDA</b> cambiar arma</div>
-        <div><b id="ctl-quick">F</b> cambio rápido</div>
-        <div><b>R</b> recargar</div>
-        <div><b>CLIC DCHO.</b> apuntar con zoom</div>
-        <div><b>E</b> tragaperras / cofres</div>
-        <div><b>M</b> silenciar</div>
-        <div><b>+ / -</b> volumen</div>
+        <div><b>WASD</b> <span data-i18n="pausa.ctlMoverse">moverse</span></div>
+        <div><b data-i18n="pausa.teclaRaton">RATÓN</b> <span data-i18n="pausa.ctlApuntar">apuntar</span></div>
+        <div><b data-i18n="pausa.teclaClic">CLIC</b> <span data-i18n="pausa.ctlDisparar">disparar</span></div>
+        <div><b data-i18n="pausa.teclaEspacio">ESPACIO</b> <span data-i18n="pausa.ctlSaltar">saltar</span></div>
+        <div><b>SHIFT</b> <span data-i18n="pausa.ctlEsprintar">esprintar</span></div>
+        <div><b id="ctl-crouch">C</b> <span data-i18n="pausa.ctlAgacharse">agacharse</span> (<span id="ctl-crouch-mode">mantener</span>)</div>
+        <div><b data-i18n="pausa.teclaDeslizar">CORRER + AGACHARSE</b> <span data-i18n="pausa.ctlDeslizarse">deslizarse</span></div>
+        <div><b id="ctl-dash">Q</b> <span data-i18n="pausa.ctlDash">dash</span></div>
+        <div><b>ESC</b> <span data-i18n="pausa.ctlPausa">pausa</span></div>
+        <div><b data-i18n="pausa.teclaRueda">1-4 / RUEDA</b> <span data-i18n="pausa.ctlCambiarArma">cambiar arma</span></div>
+        <div><b id="ctl-quick">F</b> <span data-i18n="pausa.ctlCambioRapido">cambio rápido</span></div>
+        <div><b>R</b> <span data-i18n="pausa.ctlRecargar">recargar</span></div>
+        <div><b data-i18n="pausa.teclaClicDcho">CLIC DCHO.</b> <span data-i18n="pausa.ctlZoom">apuntar con zoom</span></div>
+        <div><b>E</b> <span data-i18n="pausa.ctlUsar">tragaperras / cofres</span></div>
+        <div><b>M</b> <span data-i18n="pausa.ctlSilenciar">silenciar</span></div>
+        <div><b>+ / -</b> <span data-i18n="pausa.ctlVolumen">volumen</span></div>
       </div>
     </div>
 
     <!-- ===== Game over ===== -->
     <div id="screen-gameover" class="overlay screen" aria-hidden="true">
       <h1 class="title danger">K.I.A.</h1>
-      <p class="tagline">Caído en combate</p>
-      <div id="go-new-best" class="new-best hidden">★ NUEVO RÉCORD ★</div>
+      <p class="tagline" data-i18n="finPartida.caido">Caído en combate</p>
+      <div id="go-new-best" class="new-best hidden" data-i18n="finPartida.nuevoRecord">★ NUEVO RÉCORD ★</div>
       <!-- Resultado en el ranking online (src/online/ui.js) -->
       <div id="go-online" class="go-online hidden" aria-live="polite"></div>
       <div class="stats go-stats-grid">
-        <div><span>PUNTUACIÓN</span><b id="go-score">0</b></div>
-        <div><span>OLEADAS</span><b id="go-wave">0</b></div>
-        <div><span>BAJAS</span><b id="go-kills">0</b></div>
-        <div><span>MEJOR COMBO</span><b id="go-combo">0</b></div>
-        <div><span>FICHAS GANADAS</span><b id="go-coins-won" class="chip-pos">+0</b></div>
-        <div><span>FICHAS PERDIDAS</span><b id="go-coins-lost" class="chip-neg">0</b></div>
+        <div><span data-i18n="finPartida.puntuacion">PUNTUACIÓN</span><b id="go-score">0</b></div>
+        <div><span data-i18n="finPartida.oleadas">OLEADAS</span><b id="go-wave">0</b></div>
+        <div><span data-i18n="finPartida.bajas">BAJAS</span><b id="go-kills">0</b></div>
+        <div><span data-i18n="finPartida.mejorCombo">MEJOR COMBO</span><b id="go-combo">0</b></div>
+        <div><span data-i18n="finPartida.fichasGanadas">FICHAS GANADAS</span><b id="go-coins-won" class="chip-pos">+0</b></div>
+        <div><span data-i18n="finPartida.fichasPerdidas">FICHAS PERDIDAS</span><b id="go-coins-lost" class="chip-neg">0</b></div>
       </div>
       <div id="go-xp-panel" class="go-xp-panel panel-box">
         <div class="go-xp-head">
           <div class="go-lvl-wrap">
             <span id="go-rank" class="mp-rank">RECLUTA</span>
             <b id="go-level" class="go-level">NIVEL 1</b>
-            <span id="go-lvl-up" class="go-lvl-up hidden">★ ¡SUBIDA DE NIVEL! ★</span>
+            <span id="go-lvl-up" class="go-lvl-up hidden" data-i18n="finPartida.subidaNivel">★ ¡SUBIDA DE NIVEL! ★</span>
           </div>
-          <div class="go-xp-earned">EXPERIENCIA: <b id="go-xp-gain">+0 XP</b></div>
+          <div class="go-xp-earned"><span data-i18n="finPartida.experiencia">EXPERIENCIA:</span> <b id="go-xp-gain">+0 XP</b></div>
         </div>
         <div class="go-xp-track">
           <div id="go-xp-bar" class="go-xp-bar"></div>
@@ -676,8 +686,8 @@
         <div id="go-unlocks" class="go-unlocks hidden"></div>
       </div>
       <div class="screen-actions">
-        <button id="btn-retry" class="m-btn primary">REINTENTAR</button>
-        <button id="btn-gameover-menu" class="m-btn ghost">VOLVER AL MENÚ</button>
+        <button id="btn-retry" class="m-btn primary" data-i18n="finPartida.reintentar">REINTENTAR</button>
+        <button id="btn-gameover-menu" class="m-btn ghost" data-i18n="comun.volverMenu">VOLVER AL MENÚ</button>
       </div>
     </div>
 
