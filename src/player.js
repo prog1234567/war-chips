@@ -54,6 +54,13 @@ export class Player {
     this.speedMul = 1;        // multiplicador de velocidad (potenciador)
     this.time = 0;
 
+    // Mejoras roguelike (las asigna main.js a partir de perks.stats)
+    this.extraJumps = 0;      // saltos extra en el aire (doble salto)
+    this.airJumpsLeft = 0;
+    this.regenBonus = 0;      // cura pasiva extra (por segundo)
+    this.regenMul = 1;        // multiplicador de toda la cura pasiva (0 = sin cura)
+    this.regenDelayMul = 1;
+
     // Agacharse / slide
     this.crouchWanted = false;
     this.crouching = false;
@@ -266,10 +273,17 @@ export class Player {
     }
 
     // --- Salto y gravedad ---
+    if (this.onGround) this.airJumpsLeft = this.extraJumps;
     if (on && input.isDown('Space') && this.onGround && this.dashT <= 0) {
       this.velocity.y = cfg.jumpForce;
       this.onGround = false;
+      input.pressed.delete('Space'); // la misma pulsación no gasta el doble salto
       if (this.sliding) this.endSlide(); // salto desde el slide: conserva la inercia
+    } else if (on && !this.onGround && this.airJumpsLeft > 0 && this.dashT <= 0 && input.consumePress('Space')) {
+      // Doble salto (mejora): nueva pulsación en el aire
+      this.airJumpsLeft--;
+      this.velocity.y = cfg.jumpForce * 0.9;
+      this.onAirJump?.();
     }
     if (this.dashT <= 0) this.velocity.y -= cfg.gravity * dt;
 
@@ -323,10 +337,11 @@ export class Player {
 
     // --- Cura pasiva (regeneración de salud con el tiempo) ---
     const regen = CONFIG.player.regen;
-    if (regen.enabled && this.health > 0 && this.health < this.maxHealth) {
+    const rate = (regen.rate + this.regenBonus) * this.regenMul;
+    if (regen.enabled && rate > 0 && this.health > 0 && this.health < this.maxHealth) {
       this.regenTimer += dt;
-      if (this.regenTimer >= regen.delay) {
-        const healed = this.heal(regen.rate * dt);
+      if (this.regenTimer >= regen.delay * this.regenDelayMul) {
+        const healed = this.heal(rate * dt);
         if (healed > 0) this.onHeal?.(healed);
       }
     } else if (this.health >= this.maxHealth) {

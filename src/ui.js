@@ -8,6 +8,11 @@ import { CONFIG } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 const MAX_DAMAGE_NUMBERS = 40;
+const NOTIF_KICKERS = {
+  mission: 'MISIÓN COMPLETADA', level: 'ASCENSO DE NIVEL', achievement: 'LOGRO DESBLOQUEADO',
+  event: 'EVENTO EN EL MAPA', perk: 'MEJORA OBTENIDA', synergy: 'SINERGIA ACTIVADA',
+  relic: 'RELIQUIA OBTENIDA', curse: 'PACTO MALDITO', weapon: 'ARMA OBTENIDA',
+};
 
 /** Nombre legible de una tecla (KeyboardEvent.code). */
 function keyLabel(code) {
@@ -107,6 +112,111 @@ export class UI {
     $('ctl-crouch-mode').textContent = mv.crouch.mode === 'toggle' ? 'alternar' : 'mantener';
     $('ctl-dash').textContent = dash;
     $('dash-key').textContent = keyLabel(mv.dash.keys[0] ?? mv.dash.doubleTapKey);
+    const quick = $('ctl-quick');
+    if (quick) quick.textContent = keyLabel(CONFIG.weapons.quickSwitchKey);
+    const gadgets = $('ctl-gadgets');
+    if (gadgets) {
+      gadgets.innerHTML = Object.values(CONFIG.gadgets.types)
+        .map((g) => `<div><b>${keyLabel(g.key)}</b> ${g.icon} ${g.name.toLowerCase()}</div>`).join('');
+    }
+  }
+
+  // ---------- Estado del arma (calor / carga) ----------
+  /** @param {{heat: number|null, overheated: boolean, charge: number|null}} info */
+  setWeaponStatus(info) {
+    const heatEl = this.el.heat ??= $('heat');
+    const bar = this.el.heatBar ??= $('heat-bar');
+    const label = this.el.heatLabel ??= $('heat-label');
+    const ring = this.el.chargeRing ??= $('charge-ring');
+    const hasHeat = info.heat !== null;
+    heatEl.classList.toggle('hidden', !hasHeat);
+    label.classList.toggle('hidden', !info.overheated);
+    if (hasHeat) {
+      bar.style.width = `${Math.round(info.heat * 100)}%`;
+      heatEl.classList.toggle('hot', info.heat > 0.7 || info.overheated);
+    }
+    const charging = info.charge !== null && info.charge > 0;
+    ring.classList.toggle('hidden', !charging);
+    if (charging) {
+      ring.style.setProperty('--p', info.charge.toFixed(3));
+      ring.classList.toggle('full', info.charge >= 1);
+    }
+  }
+
+  // ---------- Gadgets ----------
+  setGadgets(list) {
+    const box = this.el.gadgets ??= $('gadgets');
+    if (!this.gadgetEls) {
+      this.gadgetEls = new Map();
+      box.innerHTML = '';
+      for (const g of list) {
+        const el = document.createElement('div');
+        el.className = 'gadget';
+        el.innerHTML = `<span class="g-icon">${g.icon}</span><span class="g-key">${g.key}</span><span class="g-cd"></span><span class="g-count"></span>`;
+        box.appendChild(el);
+        this.gadgetEls.set(g.id, { el, cd: el.querySelector('.g-cd'), count: el.querySelector('.g-count'), ready: true });
+      }
+    }
+    for (const g of list) {
+      const r = this.gadgetEls.get(g.id);
+      if (!r) continue;
+      r.el.style.setProperty('--p', g.ratio.toFixed(3));
+      const ready = g.ratio >= 1;
+      if (ready !== r.ready) {
+        r.ready = ready;
+        r.el.classList.toggle('ready', ready);
+        if (ready) r.el.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 250 });
+      }
+      r.cd.textContent = ready ? '' : Math.ceil(g.cd);
+      r.count.textContent = g.active > 0 ? `×${g.active}` : '';
+    }
+  }
+
+  gadgetDenied(text) {
+    this.toast(text, '#ff8a70');
+  }
+
+  // ---------- Mejoras roguelike ----------
+  setPerks(list) {
+    const box = this.el.perks ??= $('perks-hud');
+    const key = list.map((p) => `${p.kind}${p.name}${p.stacks}`).join('|');
+    if (key === this.lastPerks) return;
+    this.lastPerks = key;
+    box.innerHTML = list.map((p) =>
+      `<span class="perk-pill k-${p.kind}" style="--pc:${p.color ?? '#ccc'}" title="${p.name}">${p.icon}${p.stacks > 1 ? `<i>${p.stacks}</i>` : ''}</span>`
+    ).join('');
+  }
+
+  // ---------- Eventos del mapa ----------
+  setEvents(list) {
+    const box = this.el.events ??= $('events-hud');
+    const key = list.map((e) => `${e.id}${Math.ceil(e.remaining)}`).join('|');
+    if (key === this.lastEvents) return;
+    this.lastEvents = key;
+    box.innerHTML = list.map((e) =>
+      `<div class="event-pill" style="--ec:${e.color}">${e.icon} ${e.name}${e.remaining > 0 ? ` · ${Math.ceil(e.remaining)}s` : ''}</div>`
+    ).join('');
+  }
+
+  /** Capa de clima: overlay = 'storm' | 'fog', k = 0..1 */
+  setWeather(overlay, k) {
+    const el = overlay === 'storm' ? (this.el.storm ??= $('weather-storm')) : (this.el.fog ??= $('weather-fog'));
+    if (el) el.style.opacity = k.toFixed(3);
+  }
+
+  lightning() {
+    const el = this.el.lightning ??= $('lightning-flash');
+    el.animate(
+      [{ opacity: 0 }, { opacity: 0.85, offset: 0.05 }, { opacity: 0.1, offset: 0.2 }, { opacity: 0.6, offset: 0.3 }, { opacity: 0 }],
+      { duration: 600, easing: 'ease-out' }
+    );
+  }
+
+  /** Destello de pantalla de color (aturdidora, resurrección...). */
+  screenFlash(color = '#ffffff', opacity = 0.8, duration = 500) {
+    const f = this.el.comboFlash;
+    f.style.background = color;
+    f.animate([{ opacity }, { opacity: 0 }], { duration, easing: 'ease-out' });
   }
 
   // ---------- Movimiento ----------
@@ -154,12 +264,28 @@ export class UI {
   // ---------- Arsenal ----------
   /** Lista de armas que llevas (se llama solo cuando cambia el inventario). */
   setWeapons(inventory, index) {
-    this.el.weaponList.innerHTML = inventory.map((w, i) => `
-      <div class="wslot ${i === index ? 'active' : ''} ${w.def.legendary ? 'legendary' : ''}">
+    this.el.weaponList.innerHTML = inventory.map((w, i) => {
+      const r = CONFIG.weapons.rarities[w.rarity];
+      const color = w.def.legendary ? '' : (w.rarity !== 'common' ? `style="--wr:${r.color}"` : '');
+      const icons = w.modList?.map((m) => m.icon).join('') ?? '';
+      return `
+      <div class="wslot ${i === index ? 'active' : ''} ${w.def.legendary ? 'legendary' : ''} wr-${w.rarity}" ${color}>
+        <span class="wmods">${icons}</span>
         <span class="key">${i + 1}</span>
         <span class="wname">${w.def.short}</span>
         <span class="stars">${'★'.repeat(w.upgrades)}</span>
-      </div>`).join('');
+      </div>`;
+    }).join('');
+    // Detalle del arma actual: rareza + modificadores + munición
+    const cur = inventory[index];
+    const mods = $('weapon-mods');
+    if (mods && cur) {
+      const r = CONFIG.weapons.rarities[cur.rarity];
+      const ammo = CONFIG.weapons.ammoTypes[cur.def.ammo];
+      mods.innerHTML = `<span style="color:${r.color}">${r.label}</span>`
+        + (cur.modList.length ? ` · ${cur.modList.map((m) => `${m.icon} ${m.label}`).join(' · ')}` : '')
+        + (ammo ? ` · <span class="ammo-type">${ammo.icon} ${ammo.name}</span>` : '');
+    }
     this.lastAmmo = '';
   }
 
@@ -242,7 +368,7 @@ export class UI {
     el.innerHTML = `
       <div class="nt-icon">${item.icon}</div>
       <div class="nt-body">
-        <div class="nt-kicker">${item.kind === 'mission' ? 'MISIÓN COMPLETADA' : item.kind === 'level' ? 'ASCENSO DE NIVEL' : 'LOGRO DESBLOQUEADO'}</div>
+        <div class="nt-kicker">${NOTIF_KICKERS[item.kind] ?? 'LOGRO DESBLOQUEADO'}</div>
         <div class="nt-title">${item.title}</div>
         ${item.subtitle ? `<div class="nt-sub">${item.subtitle}</div>` : ''}
       </div>
@@ -455,9 +581,13 @@ export class UI {
       this.el.numbers.appendChild(el);
       n = { el, pos: new THREE.Vector3() };
     }
-    const big = kind !== 'normal';
+    const big = kind === 'head' || kind === 'crit';
     n.el.className = `dmg ${kind}`;
-    n.el.textContent = kind === 'head' ? `✛${amount}` : kind === 'crit' ? `${amount}!` : amount;
+    n.el.textContent = kind === 'head' ? `✛${amount}`
+      : kind === 'crit' ? `${amount}!`
+        : kind === 'heal' ? `+${amount}`
+          : kind === 'blocked' ? `🛡${amount}`
+            : amount;
     n.el.style.display = '';
     n.el.style.opacity = 0;
     n.pos.copy(worldPos);

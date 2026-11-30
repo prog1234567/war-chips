@@ -17,7 +17,12 @@ import { World } from './world.js';
 import { Player } from './player.js';
 import { WeaponSystem } from './weapon.js';
 import { EnemyManager, WaveManager } from './enemies.js';
-import { EnemyBullets, Grenades } from './projectiles.js';
+import { EnemyBullets, Grenades, EnemyGrenades } from './projectiles.js';
+import { GadgetSystem } from './gadgets.js';
+import { EventDirector } from './mapEvents.js';
+import { PerkSystem } from './perks.js';
+import { PerkPicker } from './perkPicker.js';
+import { createRewards } from './rewards.js';
 import { CoinManager } from './coins.js';
 import { Effects } from './effects.js';
 import { Buffs } from './buffs.js';
@@ -141,6 +146,7 @@ const weapons = new WeaponSystem(camera, scene);
 const enemies = new EnemyManager(scene);
 const bullets = new EnemyBullets(scene);
 const grenades = new Grenades(scene);
+const enemyGrenades = new EnemyGrenades(scene);
 const coins = new CoinManager(scene);
 const buffs = new Buffs();
 const waves = new WaveManager(enemies, world, player);
@@ -148,6 +154,12 @@ const slots = new SlotSystem({ scene, world, effects, ui });
 const roulette = new RouletteSystem({ effects, ui });
 const chests = new ChestSystem({ scene, world, effects });
 const combo = new Combo();
+const perks = new PerkSystem();
+const perkPicker = new PerkPicker();
+const gadgets = new GadgetSystem({ scene, world, effects, enemies });
+const director = new EventDirector({ scene, effects });
+weapons.stats = perks.stats; // las mejoras afectan a cadencia, cargador, recarga, crítico...
+gadgets.stats = perks.stats;
 const comboColor = (level) => {
   const c = CONFIG.combo.levelColors;
   return c[Math.min(level, c.length - 1)];
@@ -165,6 +177,7 @@ function applyLoadoutToSystems() {
   weapons.setSkin(mods.weaponSkin);
   slots.setUnlockedMachines(mods.enabledMachines);
   roulette.setExpanded(mods.rouletteExpanded);
+  roulette.setPlayerLevel(progression.getLevelInfo().level);
 }
 applyLoadoutToSystems();
 
@@ -283,6 +296,12 @@ const game = {
   rouletteWaitT: 0,            // tiempo esperando a que se vacíe la arena para abrir la ruleta
   mapEpoch: 0,                 // sube al cambiar de mapa: invalida acciones retrasadas del mapa viejo
   godMode: false,              // solo para el test automático
+  baseMaxHealth: CONFIG.player.maxHealth, // vida máxima sin mejoras (Arsenal + premios permanentes)
+  baseDashCooldown: CONFIG.movement.dash.cooldown,
+  pendingPicks: [],            // elecciones de mejora en cola
+  pickReq: null,               // elección abierta ahora mismo
+  freeRerolls: 0,
+  seenTypes: new Set(),        // tipos de enemigo ya vistos en esta partida (aviso)
 };
 // Se crean al final (necesitan todos los sistemas); declarados aquí para los callbacks
 let perf = null;      // panel de rendimiento (F3)
@@ -427,6 +446,9 @@ function rebuildArena(mapId) {
   chests.resolvePending();
   bullets.clear();
   grenades.clear();
+  enemyGrenades.clear();
+  gadgets.clear();
+  director.clear(); // antes de reconstruir: restaura la niebla y termina los eventos
   chests.reset();
   applyMap(mapId, { teleport: true });
   relocateEnemies();
@@ -458,7 +480,119 @@ function spendCoins(cost) {
   return true;
 }
 
-const damageMul = () => (buffs.has('doubleDamage') ? 2 : 1);
+/** Multiplicador de daño del jugador: potenciador, mejoras, maldiciones y berserker. */
+const damageMul = () => {
+  const st = perks.stats;
+  let m = (buffs.has('doubleDamage') ? 2 : 1) * st.damageMul;
+  if (st.berserk > 0) m *= 1 + st.berserk * (1 - player.health / player.maxHealth);
+  return m;
+};
+
+function healPlayer(amount) {
+  const h = player.heal(amount);
+  ui.setHealth(player.health, player.maxHealth);
+  return h;
+}
+
+/** Vida máxima permanente durante la partida (premios de la enfermería). */
+function addMaxHealth(n) {
+  game.baseMaxHealth += n;
+  applyPerkStats();
+  healPlayer(n);
+}
+
+/** Reaplica las estadísticas de mejoras, reliquias y maldiciones a los sistemas. */
+function applyPerkStats() {
+  const st = perks.stats;
+  const newMax = Math.max(1, Math.round(game.baseMaxHealth * st.maxHealthMul + st.maxHealth));
+  const diff = newMax - player.maxHealth;
+  player.maxHealth = newMax;
+  if (diff > 0) player.health += diff;
+  player.health = Math.min(player.health, player.maxHealth);
+  player.dashCooldownMax = game.baseDashCooldown * st.dashCooldownMul;
+  player.extraJumps = st.extraJumps;
+  player.regenMul = st.regenMul;
+  player.regenDelayMul = st.regenDelayMul;
+  coins.magnetMul = st.magnetMul;
+  slots.costMul = st.slotCostMul;
+  slots.chaosMode = perks.hasFlag('chaosSlots');
+  for (const w of weapons.inventory) w.mag = Math.min(w.mag, weapons.magSize(w));
+  ui.setHealth(player.health, player.maxHealth);
+  ui.setPerks(perks.hudList());
+  weapons.onChange?.();
+}
+perks.onChange = applyPerkStats;
+
+// ---------- Elección de mejoras (roguelike) ----------
+const rerollText = () => (game.freeRerolls > 0
+  ? '↻ TIRADA GRATIS (R)'
+  : `↻ VOLVER A TIRAR (R) · ${CONFIG.perks.picker.rerollCost} FICHAS`);
+const rollOffers = (req) => perks.rollChoices({ rarityBoost: req.rarityBoost ?? 1 })
+  .map((o) => ({ ...o, stacks: o.kind === 'perk' ? perks.stacks(o.id) : 0 }));
+
+/** Pone en cola una elección de mejora (se abre cuando no hay nada a medias). */
+function queuePerkPick(req) {
+  game.pendingPicks.push({ title: 'ELIGE UNA MEJORA', subtitle: '', rarityBoost: 1, curse: false, ...req });
+}
+
+function openNextPerkPick() {
+  const req = game.pendingPicks.shift();
+  const offers = rollOffers(req);
+  if (!offers.length) {
+    addCoins(20);
+    ui.toast('MEJORAS AL MÁXIMO: +20 FICHAS', '#f2c14e');
+    return;
+  }
+  const curse = req.curse && Math.random() < CONFIG.perks.picker.curseChance ? perks.rollCurse() : null;
+  game.pickReq = req;
+  game.freeRerolls = perks.hasFlag('freeReroll') ? 1 : 0;
+  input.exitLock();
+  ui.showPrompt(null);
+  perkPicker.open({ title: req.title, subtitle: req.subtitle, offers, curse, rerollText: rerollText() });
+}
+
+perkPicker.onReroll = () => {
+  if (game.freeRerolls > 0) game.freeRerolls--;
+  else if (!spendCoins(CONFIG.perks.picker.rerollCost)) return null;
+  return { offers: rollOffers(game.pickReq ?? {}), rerollText: rerollText() };
+};
+perkPicker.onPick = (offer) => grantOffer(offer);
+perkPicker.onClose = () => {
+  // El clic o la tecla son un gesto del usuario: se puede volver a capturar el ratón
+  if (fsm.is(STATES.PLAYING) && !roulette.isOpen && !slots.busy && game.pendingPicks.length === 0) input.requestLock();
+};
+
+const OFFER_COLORS = { relic: '#ffd23a', curse: '#ff4a3a' };
+/** Da una mejora, reliquia o maldición y avisa de las sinergias nuevas. */
+function grantOffer(offer) {
+  const newSyn = perks.add(offer.kind, offer.id);
+  const d = offer.def;
+  ui.pushNotification({
+    kind: offer.kind, icon: d.icon, title: d.name, subtitle: d.desc,
+    color: OFFER_COLORS[offer.kind] ?? CONFIG.perks.rarities[d.rarity]?.color ?? '#ffd23a',
+  });
+  for (const id of newSyn) {
+    const sy = CONFIG.perks.synergies[id];
+    sfx.synergy();
+    ui.pushNotification({ kind: 'synergy', icon: sy.icon, title: sy.name, subtitle: sy.desc, color: '#7dff6a' });
+  }
+}
+
+function grantRelic() {
+  const r = perks.rollRelic();
+  if (!r) { addCoins(40); return '+40 fichas (ya tienes todas las reliquias)'; }
+  sfx.perkPick('relic');
+  grantOffer(r);
+  return `${r.def.icon} ${r.def.name}`;
+}
+
+function grantCurse() {
+  const c = perks.rollCurse();
+  if (!c) return 'Ya cargas con todas las maldiciones';
+  sfx.perkPick('curse');
+  grantOffer(c);
+  return `${c.def.icon} ${c.def.name}`;
+}
 
 // =============================================================
 //  Armas
@@ -467,16 +601,19 @@ weapons.onFire = ({ muzzle, eject, ejectVel, inst }) => {
   effects.addTrauma(inst.def.shootTrauma * weapons.recoilMul);
   ui.kickCrosshair();
   player.addRecoil(inst.def.cameraKick * weapons.recoilMul);
-  if (!inst.def.projectile) effects.ejectCasing(eject, ejectVel);
-  effects.muzzleSmoke(muzzle);
+  if (!inst.def.projectile && inst.def.ammo !== 'energy') effects.ejectCasing(eject, ejectVel);
+  if (inst.def.ammo === 'energy') effects.confetti(muzzle, 0x60e0ff, 3);
+  else effects.muzzleSmoke(muzzle);
   sfx.shot(inst.id);
 };
 
 // Impactos de un disparo (varios en escopeta / rifle que atraviesa)
 const _hitNormal = new THREE.Vector3();
 const _normalMat = new THREE.Matrix3();
-weapons.onHits = (hits, dir, inst) => {
-  const mul = damageMul();
+weapons.onHits = (hits, dir, inst, { charge = 1 } = {}) => {
+  const st = perks.stats;
+  // Gatillo dorado: la última bala del cargador hace triple daño
+  const mul = damageMul() * (perks.hasFlag('lastBullet') && inst.mag === 0 ? 3 : 1);
   const perEnemy = new Map(); // agrupa perdigones: un número de daño por enemigo
   for (const hit of hits) {
     const data = hit.object.userData;
@@ -496,7 +633,7 @@ weapons.onHits = (hits, dir, inst) => {
       continue;
     }
     const head = data.part === 'head';
-    const { damage, crit } = weapons.rollDamage(inst, head, mul);
+    const { damage, crit } = weapons.rollDamage(inst, head, mul, charge);
     const agg = perEnemy.get(data.enemy) || { damage: 0, head: false, crit: false, point: hit.point };
     agg.damage += damage;
     agg.head ||= head;
@@ -504,34 +641,112 @@ weapons.onHits = (hits, dir, inst) => {
     perEnemy.set(data.enemy, agg);
     effects.impact(hit.point, data.enemy.cfg.armor > 0 ? 'armor' : 'soldier', data.enemy.cfg.uniform);
   }
+  let dealtTotal = 0;
   for (const [enemy, a] of perEnemy) {
     if (!enemy.alive) continue; // lo mató una explosión anterior de este mismo disparo
-    const { killed, dealt } = enemies.damage(enemy, a.damage, dir.x, dir.z);
-    ui.damageNumber(a.point, dealt, a.head ? 'head' : a.crit ? 'crit' : 'normal');
+    let dmg = a.damage;
+    if (st.executeBonus > 0 && enemy.health / enemy.maxHealth < 0.3) dmg *= 1 + st.executeBonus;
+    const { killed, dealt, blocked } = enemies.damage(enemy, dmg, dir.x, dir.z);
+    dealtTotal += dealt;
+    ui.damageNumber(a.point, dealt, blocked ? 'blocked' : a.head ? 'head' : a.crit ? 'crit' : 'normal');
+    if (blocked) effects.impact(a.point, 'armor', 0x2b3440);
     ui.hitMarker(killed);
     sfx.hit(a.head || a.crit);
+    // Moneda trucada: baja con crítico = ficha extra
+    if (killed && a.crit && perks.hasFlag('critChip')) coins.drop(a.point, 1, 1);
+    applyHitEffects(enemy, a.point, inst, mul, killed);
     if (inst.def.splash) explode(a.point, inst.def.splash.radius, inst.def.damage * inst.def.splash.factor * mul, false, enemy);
+    if (st.explosiveChance > 0 && Math.random() < st.explosiveChance) {
+      explode(a.point, 2.4 * st.explosiveRadiusMul, inst.def.damage * 0.6 * inst.mods.damage * mul, false, enemy);
+    }
   }
+  // Robo de vida
+  if (dealtTotal > 0 && st.lifesteal > 0) healPlayer(dealtTotal * st.lifesteal);
 };
+
+/** Efectos especiales de un impacto: cadena Tesla, balas incendiarias y eléctricas. */
+function applyHitEffects(enemy, point, inst, mul, killed) {
+  const S = CONFIG.weapons.status;
+  const ch = inst.def.chain;
+  if (ch) chainLightning(enemy, point, ch.jumps, ch.range, inst.def.damage * inst.mods.damage * mul, ch.falloff, 0);
+  if (inst.traits.has('incendiary') && !killed && Math.random() < S.incendiary.chance) {
+    enemies.applyStatus(enemy, 'burn', { dps: S.incendiary.dps * inst.mods.damage, duration: S.incendiary.duration });
+    sfx.burn();
+  }
+  if (inst.traits.has('electric') && Math.random() < S.electric.chance) {
+    if (!killed) enemies.applyStatus(enemy, 'stun', { duration: S.electric.stun });
+    chainLightning(enemy, point, S.electric.jumps, S.electric.range, inst.def.damage * S.electric.damage * mul, 1, S.electric.stun);
+  }
+}
+
+const _arcFrom = new THREE.Vector3();
+const _arcTo = new THREE.Vector3();
+/** Arco eléctrico que salta de un enemigo a los más cercanos. */
+function chainLightning(start, fromPoint, jumps, range, damage, falloff, stun) {
+  const hit = new Set([start]);
+  let cur = start;
+  let dmg = damage;
+  _arcFrom.copy(fromPoint);
+  for (let j = 0; j < jumps; j++) {
+    let best = null, bestD = range;
+    for (const e of enemies.list) {
+      if (hit.has(e) || !e.alive) continue;
+      const d = Math.hypot(e.position.x - cur.position.x, e.position.z - cur.position.z);
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    if (!best) break;
+    hit.add(best);
+    _arcTo.set(best.position.x, best.position.y + best.height * 0.6, best.position.z);
+    effects.arc(_arcFrom, _arcTo, 0x80d0ff);
+    dmg *= falloff;
+    const { killed, dealt } = enemies.damage(best, dmg, 0, 0, { ignoreShield: true });
+    ui.damageNumber(_arcTo, dealt, 'shock');
+    if (killed) ui.hitMarker(true);
+    else if (stun) enemies.applyStatus(best, 'stun', { duration: stun });
+    _arcFrom.copy(_arcTo);
+    cur = best;
+  }
+  if (hit.size > 1) sfx.zap();
+}
 
 weapons.onLaunch = (origin, dir, inst) => grenades.launch(origin, dir, inst);
 weapons.onChange = () => ui.setWeapons(weapons.inventory, weapons.index);
 weapons.onEmpty = () => sfx.empty();
 weapons.onReload = () => sfx.reload();
 weapons.onSwitch = () => sfx.switchWeapon();
+weapons.onShellInsert = () => sfx.shellInsert();
+weapons.onOverheat = () => {
+  sfx.overheat();
+  ui.toast('🔥 ARMA SOBRECALENTADA', '#ff6a3a');
+};
+weapons.onCharge = (_inst, f) => { if (f > 0) sfx.charge(f); };
 
 grenades.onExplode = (pos, inst) => {
   explode(pos, inst.def.projectile.radius, inst.def.damage * inst.mods.damage * damageMul(), true);
 };
 
-/** Daño en área con caída por distancia. `skip` = enemigo que ya recibió el impacto directo. */
-function explode(pos, radius, damage, big, skip = null) {
+/**
+ * Daño en área con caída por distancia. `skip` = enemigo que ya recibió el impacto directo.
+ * `playerDamage` > 0 también hiere al jugador (granadas propias, kamikazes, ataques aéreos).
+ * Las explosiones ignoran el escudo frontal de los escuderos.
+ */
+function explode(pos, radius, damage, big, skip = null, playerDamage = 0) {
   effects.explosion(pos, radius, big);
   sfx.explosion(big);
   if (big) {
     const dP = player.position.distanceTo(pos);
     effects.addTrauma(Math.max(0.1, 0.9 - dP / 25));
   }
+  if (playerDamage > 0) {
+    _tmp.set(player.position.x, player.position.y + 1, player.position.z);
+    const d = _tmp.distanceTo(pos);
+    if (d < radius) {
+      const dx = player.position.x - pos.x, dz = player.position.z - pos.z;
+      const len = Math.hypot(dx, dz) || 1;
+      hurtPlayer(playerDamage * (1 - 0.6 * (d / radius)), dx / len, dz / len, 6);
+    }
+  }
+  if (damage <= 0) return; // solo daña al jugador (granada enemiga)
   for (const e of [...enemies.list]) {
     if (e === skip) continue;
     _tmp.set(e.position.x, e.position.y + e.height * 0.5, e.position.z);
@@ -540,7 +755,7 @@ function explode(pos, radius, damage, big, skip = null) {
     const f = 1 - 0.6 * Math.min(1, d / radius);
     const dx = e.position.x - pos.x, dz = e.position.z - pos.z;
     const len = Math.hypot(dx, dz) || 1;
-    const { killed, dealt } = enemies.damage(e, damage * f, dx / len, dz / len);
+    const { killed, dealt } = enemies.damage(e, damage * f, dx / len, dz / len, { ignoreShield: true });
     ui.damageNumber(_tmp, dealt, 'normal');
     if (killed) ui.hitMarker(true);
   }
@@ -549,20 +764,37 @@ function explode(pos, radius, damage, big, skip = null) {
 // =============================================================
 //  Enemigos
 // =============================================================
-enemies.onKill = (enemy) => {
+enemies.onKill = (enemy, rewarded = true) => {
   const s = enemy.cfg.scale;
   effects.deathBurst(enemy.position, s, enemy.cfg.uniform);
+  if (enemy.flying) effects.explosion(enemy.position, 1.2, false);
+  // Kamikaze: explota al detonar (y también si lo matas, dañando a los suyos)
+  const xb = enemy.cfg.explosion;
+  if (xb && (enemy.detonated || xb.onDeath)) {
+    _arcFrom.set(enemy.position.x, 0.8, enemy.position.z);
+    explode(_arcFrom.clone(), xb.radius, xb.enemyDamage, true, enemy,
+      Math.round(xb.damage * enemy.damageScale * (enemy.detonated ? 1 : 0.6)));
+  }
+  if (!rewarded) return; // se ha inmolado: sin fichas, combo ni XP
   effects.addTrauma(CONFIG.effects.killTrauma * Math.min(2, s));
   game.hitStop = CONFIG.effects.hitStopTime;
   game.kills++;
   sfx.kill(s);
   player.punchFov(CONFIG.combo.killFovPunch);
 
+  // Reliquias que reaccionan a las bajas
+  if (perks.hasFlag('killHeal')) healPlayer(5);
+  if (perks.hasFlag('killDash')) player.dashCooldown = Math.max(0, player.dashCooldown - 1);
+
   // Combo: el multiplicador hace que cada ficha valga más (y brille más)
   const c = combo.registerKill();
-  _tmp.set(enemy.position.x, 1.0 * s, enemy.position.z);
+  _tmp.set(enemy.position.x, Math.max(1.0 * s, enemy.position.y + 0.3), enemy.position.z);
   const [min, max] = enemy.cfg.coins;
-  coins.drop(_tmp, min + Math.floor(Math.random() * (max - min + 1)), c.multiplier);
+  const st = perks.stats;
+  let n = min + Math.floor(Math.random() * (max - min + 1)) + st.chipsPerKill;
+  n = Math.max(1, Math.round(n * st.chipMul));
+  if (Math.random() < st.doubleCoinChance) n *= 2;
+  coins.drop(_tmp, n, c.multiplier);
 
   // Cofres de botín (élite, pesado y jefes) + progresión
   chests.maybeDropFromEnemy(enemy);
@@ -585,18 +817,62 @@ enemies.onKill = (enemy) => {
 
 enemies.onLand = (enemy) => effects.landDust(enemy.position, enemy.cfg.scale);
 
-enemies.onShoot = (origin, dir, speed, damage) => {
-  bullets.fire(origin, dir, speed, damage);
-  effects.flashLight(origin, 0xffa040, 6, 0.06);
+enemies.onShoot = (origin, dir, speed, damage, style) => {
+  bullets.fire(origin, dir, speed, damage, style);
+  effects.flashLight(origin, style === 'drone' ? 0x60c0ff : 0xffa040, style === 'sniper' ? 14 : 6, 0.06);
   sfx.enemyShot(origin.distanceTo(player.position));
+};
+
+// Aviso la primera vez que aparece cada tipo especial en la partida
+enemies.onSpawn = (e) => {
+  if (e.cfg.aura) sfx.commanderShout();
+  if (e.type === 'grunt' || e.type === 'rifleman' || game.seenTypes.has(e.type)) return;
+  game.seenTypes.add(e.type);
+  ui.toast(`⚠ NUEVO HOSTIL: ${e.cfg.name.toUpperCase()}`, '#ff9a6a');
+};
+
+const _gFrom = new THREE.Vector3();
+enemies.onThrowGrenade = (e, tx, tz, cfg) => {
+  e.soldier.muzzle.getWorldPosition(_gFrom);
+  enemyGrenades.throw(_gFrom, tx, tz, cfg, world);
+  sfx.throwGrenade();
+};
+enemyGrenades.onExplode = (pos, cfg) => {
+  const scale = 1 + Math.max(0, waves.wave - 1) * CONFIG.waves.damageScalePerWave;
+  explode(pos.clone(), cfg.radius, 0, true, null, cfg.damage * scale);
+};
+enemies.onFuse = () => {
+  for (let i = 0; i < 4; i++) later(i * 0.13, () => sfx.beep(true));
+};
+enemies.onSniperAim = () => sfx.sniperAim();
+const _healA = new THREE.Vector3();
+const _healB = new THREE.Vector3();
+enemies.onHealAlly = (medic, target, amount) => {
+  _healA.set(medic.position.x, medic.position.y + 1.2, medic.position.z);
+  _healB.set(target.position.x, target.position.y + target.height * 0.6, target.position.z);
+  effects.arc(_healA, _healB, 0x60ff80, 0.3, 0.08);
+  ui.damageNumber(_healB, Math.round(amount), 'heal');
+  sfx.enemyHeal();
+};
+enemies.onStatusDamage = (e, amount, kind) => {
+  const { killed, dealt } = enemies.damage(e, amount, 0, 0, { ignoreShield: true });
+  _healB.set(e.position.x, e.position.y + e.height * 0.7, e.position.z);
+  ui.damageNumber(_healB, dealt, kind === 'burn' ? 'burn' : 'shock');
+  if (killed) ui.hitMarker(true);
+};
+enemies.onStatusFx = (e, kind) => {
+  _healB.set(e.position.x, e.position.y + e.height * 0.6, e.position.z);
+  if (kind === 'burn') effects.burn(_healB);
+  else effects.confetti(_healB, 0x60a0ff, 2);
 };
 
 /** Daño al jugador desde cualquier fuente (respeta invulnerabilidad y escudo). */
 function hurtPlayer(amount, knockX = 0, knockZ = 0, knockForce = 0) {
   if (!fsm.is(STATES.PLAYING) || player.isDead) return;
-  // No recibes daño mientras juegas a la tragaperras (el juego está "pausado" contra amenazas)
-  if (slots.busy) return;
+  // No recibes daño mientras juegas a la tragaperras o eliges mejora (el juego está "pausado")
+  if (slots.busy || perkPicker.isOpen) return;
   if (game.godMode || buffs.has('invuln') || player.invulnerable > 0) return;
+  amount *= perks.stats.damageTakenMul;
   const shield = buffs.get('shield');
   if (shield) {
     const absorbed = Math.min(shield.value, amount);
@@ -617,7 +893,22 @@ function hurtPlayer(amount, knockX = 0, knockZ = 0, knockForce = 0) {
   effects.addTrauma(CONFIG.effects.hurtTrauma);
   ui.damageFlash();
   ui.setHealth(player.health, player.maxHealth);
-  if (player.isDead) finishRun('death');
+  if (player.isDead) {
+    // Pluma de fénix: una resurrección por partida
+    if (perks.hasFlag('phoenix') && !perks.phoenixUsed) {
+      perks.phoenixUsed = true;
+      player.health = Math.round(player.maxHealth * 0.5);
+      player.invulnerable = 2.5;
+      ui.setHealth(player.health, player.maxHealth);
+      ui.screenFlash('#ffb43a', 0.85, 900);
+      ui.toast('🔥 ¡RESURRECCIÓN DEL FÉNIX!', '#ffb43a');
+      sfx.revive();
+      _arcFrom.set(player.position.x, 1, player.position.z);
+      explode(_arcFrom.clone(), 6, 200, true);
+      return;
+    }
+    finishRun('death');
+  }
 }
 
 enemies.onPlayerContact = (enemy, dirX, dirZ) => {
@@ -626,6 +917,93 @@ enemies.onPlayerContact = (enemy, dirX, dirZ) => {
 
 bullets.onHitPlayer = (damage) => hurtPlayer(damage);
 bullets.onImpact = (pos) => effects.impact(pos, 'world');
+
+// =============================================================
+//  Gadgets
+// =============================================================
+gadgets.onExplode = (pos, radius, damage, selfDamage) => {
+  explode(pos, radius, damage * perks.stats.damageMul, true, null, damage * selfDamage);
+};
+gadgets.onStun = (pos, cfg) => {
+  effects.flashLight(pos, 0xcfe0ff, 90, 0.3);
+  effects.confetti(pos, 0x80b0ff, 40);
+  sfx.stun();
+  for (const e of [...enemies.list]) {
+    const d = Math.hypot(e.position.x - pos.x, e.position.z - pos.z);
+    if (d > cfg.radius) continue;
+    enemies.applyStatus(e, 'stun', { duration: cfg.stunTime * (1 - 0.4 * d / cfg.radius) });
+    if (cfg.damage) {
+      const { dealt, killed } = enemies.damage(e, cfg.damage, 0, 0, { ignoreShield: true });
+      _healB.set(e.position.x, e.position.y + e.height * 0.7, e.position.z);
+      ui.damageNumber(_healB, dealt, 'shock');
+      if (killed) ui.hitMarker(true);
+    }
+  }
+  const dP = Math.hypot(player.position.x - pos.x, player.position.z - pos.z);
+  if (dP < cfg.radius) ui.screenFlash('#ffffff', 0.75 * (1 - dP / cfg.radius), 900);
+};
+gadgets.onSmoke = () => sfx.smoke();
+gadgets.onHeal = (amount) => {
+  if (player.health >= player.maxHealth) return;
+  healPlayer(amount);
+  sfx.healTick();
+};
+gadgets.onTurretShot = (from, enemy, damage) => {
+  _gFrom.set(enemy.position.x, enemy.position.y + enemy.height * 0.6, enemy.position.z);
+  weapons.spawnTracer(from, _gFrom, [2.4, 2, 0.8]);
+  const dx = _gFrom.x - from.x, dz = _gFrom.z - from.z, len = Math.hypot(dx, dz) || 1;
+  const { killed, dealt, blocked } = enemies.damage(enemy, damage * perks.stats.damageMul, dx / len, dz / len);
+  ui.damageNumber(_gFrom, dealt, blocked ? 'blocked' : 'normal');
+  effects.impact(_gFrom, blocked ? 'armor' : 'soldier', enemy.cfg.uniform);
+  if (killed) ui.hitMarker(true);
+  sfx.turretShot();
+};
+gadgets.onUse = (_id, cfg) => {
+  if (cfg.kind === 'grenade') sfx.throwGrenade();
+  else sfx.deploy();
+};
+gadgets.onDeny = (_id, reason) => {
+  sfx.denied();
+  ui.gadgetDenied(reason);
+};
+gadgets.onBounce = () => sfx.bounce();
+
+// =============================================================
+//  Eventos del mapa
+// =============================================================
+director.onStart = (id, cfg) => {
+  ui.pushNotification({ kind: 'event', icon: cfg.icon, title: cfg.name, subtitle: cfg.banner ?? '', color: cfg.color });
+  if (cfg.kind === 'airstrike') sfx.siren();
+  else if (cfg.kind === 'jackpotHour') {
+    sfx.jackpotHour();
+    slots.setOddsBoost(cfg.slotOdds);
+    roulette.setJackpotMul(cfg.rouletteJackpotMul);
+  } else sfx.eventStart();
+};
+director.onEnd = (_id, cfg) => {
+  if (cfg.kind === 'jackpotHour') {
+    slots.setOddsBoost(null);
+    roulette.setJackpotMul(1);
+  }
+};
+director.onAirstrikeImpact = (pos, cfg) => explode(pos, cfg.radius, cfg.enemyDamage, true, null, cfg.damage);
+director.onShellIncoming = () => sfx.whistle();
+director.onSupplyLanded = (x, z, rarity) => {
+  chests.spawnDrop(x, z, rarity);
+  _gFrom.set(x, 0, z);
+  effects.landDust(_gFrom, 1.4);
+  effects.addTrauma(0.15);
+  sfx.supplyLand();
+  ui.toast('🪂 SUMINISTROS ENTREGADOS', '#7dff6a');
+};
+director.onChipDrop = (pos) => coins.drop(pos, 1, 1);
+director.onLightning = () => {
+  ui.lightning();
+  sfx.thunder();
+  _gFrom.set(player.position.x + (Math.random() - 0.5) * 40, 30, player.position.z + (Math.random() - 0.5) * 40);
+  effects.flashLight(_gFrom, 0xcfe0ff, 260, 0.35);
+};
+director.onWeather = (overlay, k) => ui.setWeather(overlay, k);
 
 coins.onCollect = (value) => {
   addCoins(value);
@@ -638,6 +1016,10 @@ player.onLand = (impact) => {
 
 player.onHeal = (amount) => {
   ui.setHealth(player.health, player.maxHealth);
+};
+player.onAirJump = () => {
+  sfx.airJump();
+  effects.landDust(player.position, 0.4);
 };
 
 // =============================================================
@@ -702,67 +1084,17 @@ function ambush(machine, n) {
   }
 }
 
-/** Aplica el premio de una tirada. Devuelve el texto de detalle para la vista de la máquina. */
-slots.onPrize = (id, prize, machine) => {
-  const cost = machine.cfg.cost;
-  const lostBet = id === 'nothing' || id === 'jam' || id === 'ambush';
-  if (lostBet) game.coinsLost += cost;
-  progression.recordGambleOutcome({ won: !lostBet, jackpot: id === 'jackpot' });
+const rewards = createRewards({
+  player, weapons, buffs, gadgets, ui, addCoins, chipShower, ambush,
+  queuePerkPick, grantRelic, grantCurse, healPlayer, addMaxHealth,
+});
 
-  switch (id) {
-    case 'nothing':
-      return { detail: 'La casa siempre gana...' };
-    case 'refund':
-      addCoins(cost);
-      return { detail: `+${cost} fichas` };
-    case 'chipRain': {
-      const n = cost * prize.multiplier;
-      chipShower(machine, n);
-      return { detail: `+${n} fichas` };
-    }
-    case 'healSmall':
-    case 'healBig': {
-      const h = player.heal(prize.amount);
-      ui.setHealth(player.health, player.maxHealth);
-      return { detail: `+${Math.round(h)} salud` };
-    }
-    case 'medkit':
-      player.heal(player.maxHealth);
-      ui.setHealth(player.health, player.maxHealth);
-      return { detail: 'Salud al máximo' };
-    case 'ammo':
-      weapons.refillAll();
-      return { detail: 'Munición al máximo en todas las armas' };
-    case 'shield':
-      buffs.add('shield', CONFIG.buffs.shield.amount);
-      return { detail: `Escudo de ${CONFIG.buffs.shield.amount} puntos` };
-    case 'powerup': {
-      const opts = ['doubleDamage', 'speed', 'invuln'];
-      const b = opts[Math.floor(Math.random() * opts.length)];
-      buffs.add(b);
-      return { detail: `${CONFIG.buffs[b].icon} ${CONFIG.buffs[b].name} (${CONFIG.buffs[b].duration}s)` };
-    }
-    case 'upgrade':
-      return { detail: weapons.upgradeCurrent() };
-    case 'weapon':
-      return { detail: weapons.giveRandom() };
-    case 'jam':
-      machine.jammed = true;
-      return { detail: 'Se ha tragado tus fichas' };
-    case 'ambush': {
-      const [a, b] = prize.count;
-      const n = a + Math.floor(Math.random() * (b - a + 1));
-      ambush(machine, n);
-      return { detail: `¡${n} hostiles caen del cielo!` };
-    }
-    case 'jackpot':
-      weapons.give('legendary');
-      player.heal(player.maxHealth);
-      ui.setHealth(player.health, player.maxHealth);
-      chipShower(machine, prize.chips, 10);
-      return { detail: `${CONFIG.weapons.types.legendary.name} + cura total + ${prize.chips} fichas` };
-  }
-  return {};
+/** Aplica el premio de una tirada (según su `effect`). Devuelve el detalle para la vista de la máquina. */
+slots.onPrize = (id, prize, machine) => {
+  const lostBet = rewards.isLoss(prize);
+  if (lostBet) game.coinsLost += machine.lastCost ?? machine.cfg.cost;
+  progression.recordGambleOutcome({ won: !lostBet, jackpot: prize.rarity === 'legendary' });
+  return rewards.applySlotPrize(id, prize, machine);
 };
 
 // =============================================================
@@ -818,12 +1150,22 @@ chests.onReward = (reward, rarity, chest) => {
       return list.join(' · ');
     }
     case 'weapon': {
-      const txt = weapons.giveRandom();
+      const txt = weapons.giveRandom({ minRarity: reward.minRarity ?? null, experimental: Boolean(reward.experimental) });
       if (reward.upgrade) return `${txt} + ${weapons.upgradeCurrent()}`;
       return txt;
     }
+    case 'relic':
+      return grantRelic();
+    case 'perkPick':
+      queuePerkPick({ title: 'PROTOCOLO DE MEJORA', subtitle: 'Encontrado en una caja de suministros' });
+      return 'Elige una mejora';
+    case 'gadgets': {
+      gadgets.refillAll();
+      if (reward.chips) addCoins(reward.chips);
+      return `Gadgets recargados${reward.chips ? ` + ${reward.chips} fichas` : ''}`;
+    }
     case 'legendaryWeapon': {
-      const txt = weapons.give('legendary');
+      const txt = weapons.give('legendary', { rarity: 'legendary' });
       if (reward.chips) {
         addCoins(reward.chips);
         sfx.coin();
@@ -868,15 +1210,18 @@ roulette.onPrize = (id, cfg) => {
       buffs.add('shield', cfg.amount);
       return `Escudo de ${cfg.amount} pts`;
     case 'buff': {
-      const opts = ['doubleDamage', 'speed', 'invuln'];
+      const opts = CONFIG.randomBuffs;
       const b = opts[Math.floor(Math.random() * opts.length)];
       buffs.add(b);
       return `${CONFIG.buffs[b].icon} ${CONFIG.buffs[b].name} (${CONFIG.buffs[b].duration}s)`;
     }
     case 'upgrade':
       return weapons.upgradeCurrent();
+    case 'perk':
+      queuePerkPick({ title: 'MEJORA DE LA RULETA', subtitle: 'La bolita ha caído en 🧬', rarityBoost: 1.2 });
+      return 'Elige una mejora roguelike';
     case 'jackpot': {
-      const wText = weapons.give(cfg.weapon);
+      const wText = weapons.give(cfg.weapon, { rarity: 'legendary' });
       player.heal(player.maxHealth);
       ui.setHealth(player.health, player.maxHealth);
       return `${wText} + Cura total`;
@@ -910,6 +1255,7 @@ waves.onWaveStart = (n, hasBoss = false) => {
   ui.showBanner(`OLEADA ${n}`, sub);
   slots.resetUses(); // tiradas recargadas y máquinas reparadas
   chests.resetPaidUses(); // cofres de pago rearmados
+  director.onWaveStart();
   sfx.waveStart();
   music.setWave(n);
   music.setCombat(true);
@@ -921,6 +1267,13 @@ waves.onWaveCleared = (n) => {
   music.setCombat(false);
   coins.attractAllCoins(); // todas las fichas del suelo vuelan hacia ti
   progression.recordWaveClear(n);
+  // Tras cada jefe: elige una mejora (y a veces un pacto maldito)
+  if (CONFIG.perks.picker.afterBoss && CONFIG.waves.bossEvery > 0 && n % CONFIG.waves.bossEvery === 0) {
+    queuePerkPick({
+      title: 'JEFE ABATIDO', subtitle: 'Elige una mejora para el resto de la partida',
+      rarityBoost: CONFIG.perks.picker.bossRarityBoost, curse: true,
+    });
+  }
   game.pendingRouletteWave = n;
   game.intermissionPending = true;
   waves.locked = true;
@@ -944,6 +1297,13 @@ waves.onWaveCleared = (n) => {
 // =============================================================
 //  Flujo de la partida y máquina de estados
 // =============================================================
+waves.getPersistentModifiers = () => ({
+  healthMul: perks.stats.enemyHealthMul,
+  damageMul: perks.stats.enemyDamageMul,
+  speedMul: perks.stats.enemySpeedMul,
+  countMul: perks.stats.enemyCountMul,
+});
+
 const modeCtx = {
   world, player, weapons, enemies, bullets, grenades, coins, slots, chests, combo, buffs, effects, waves, ui,
   stats: game,
@@ -960,9 +1320,24 @@ function cleanArena({ keepLoading = false } = {}) {
   enemies.clear();
   bullets.clear();
   grenades.clear();
+  enemyGrenades.clear();
   coins.clear();
   effects.clear();
   buffs.clear();
+  gadgets.reset();
+  director.reset();
+  perkPicker.reset();
+  game.pendingPicks.length = 0;
+  game.pickReq = null;
+  game.seenTypes = new Set();
+  slots.setOddsBoost(null);
+  roulette.setJackpotMul(1);
+  ui.setWeather('storm', 0);
+  ui.setWeather('fog', 0);
+  ui.setEvents([]);
+  game.baseMaxHealth = player.maxHealth;
+  game.baseDashCooldown = player.dashCooldownMax;
+  perks.reset();
   waves.reset();
   slots.reset();
   chests.reset();
@@ -1028,6 +1403,9 @@ function startRun(modeId) {
         applyMap(startMapId, { teleport: false });
 
         player.reset(mods, world.getPlayerSpawn());
+        game.baseMaxHealth = player.maxHealth;
+        game.baseDashCooldown = player.dashCooldownMax;
+        perks.reset();
         weapons.reset(mods.startWeapon);
         progression.beginRun();
 
@@ -1144,9 +1522,10 @@ fsm.on(STATES.PLAYING, {
     menu.hideAll();
     ui.setHudMode('visible');
     music.pause(false);
+    if (perkPicker.isOpen) perkPicker.root.classList.remove('hidden');
     if (roulette.isOpen) {
       roulette.setHidden(false);
-    } else {
+    } else if (!perkPicker.isOpen) {
       input.requestLock();
     }
   },
@@ -1163,6 +1542,7 @@ fsm.on(STATES.PAUSED, {
     ui.setHudMode('dim');
     music.pause(true);
     if (roulette.isOpen) roulette.setHidden(true);
+    if (perkPicker.isOpen) perkPicker.root.classList.add('hidden');
     menu.show('pause');
   },
 });
@@ -1179,6 +1559,9 @@ fsm.on(STATES.GAMEOVER, {
     slots.reset();
     chests.reset();
     roulette.reset();
+    perkPicker.reset();
+    game.pendingPicks.length = 0;
+    director.clear();
     ui.setRouletteMode(false);
     ui.setScope(false);
     ui.setHudMode('dim');
@@ -1214,12 +1597,12 @@ function autoPause() {
 // Salir del Pointer Lock (ESC, Alt+Tab, notificación del sistema...) pausa la partida,
 // salvo si la ruleta liberó el ratón a propósito
 input.onLockChange = (locked) => {
-  if (!locked && !roulette.isOpen) autoPause();
+  if (!locked && !roulette.isOpen && !perkPicker.isOpen && game.pendingPicks.length === 0) autoPause();
 };
 // El navegador rechazó el Pointer Lock (pedido sin gesto o justo después de ESC):
 // sin esto la partida seguiría corriendo sin poder apuntar ni abrir la pausa
 input.onLockError = () => {
-  if (!roulette.isOpen) autoPause();
+  if (!roulette.isOpen && !perkPicker.isOpen) autoPause();
 };
 
 // Ventana sin foco o pestaña en segundo plano: pausa (aunque la ruleta esté abierta)
@@ -1301,6 +1684,14 @@ function debugKeys() {
     else ui.toast('DEBUG: espera a terminar la interacción', '#ff6e61');
   }
   if (input.consumePress(d.statsKey)) togglePerfPanel();
+  if (input.consumePress(d.eventKey)) {
+    const ids = Object.keys(CONFIG.events.types);
+    game.debugEventIdx = ((game.debugEventIdx ?? -1) + 1) % ids.length;
+    const id = ids[game.debugEventIdx];
+    const ok = director.start(id, { player, world, wave: waves.wave, waveActive: true });
+    ui.toast(ok ? `DEBUG: evento ${CONFIG.events.types[id].name}` : `DEBUG: ${id} no disponible`, '#00f0ff');
+  }
+  if (input.consumePress(d.perkKey)) queuePerkPick({ title: 'DEBUG', subtitle: 'Elección de prueba', curse: true });
 }
 
 /** Cambio de mapa inmediato (depuración y test automático). No toca waves.locked. */
@@ -1342,6 +1733,12 @@ function updatePlaying(dt) {
   // Abrir la ruleta cuando termine el retraso, sin tragaperras/cofre en marcha y con la
   // arena vacía: dentro de la ruleta no puedes moverte, así que una emboscada de la
   // tragaperras o una bala en vuelo te matarían sin poder defenderte.
+  // Elecciones de mejora pendientes: se abren cuando no hay nada a medias
+  if (game.pendingPicks.length && !perkPicker.isOpen && !slots.busy && !chests.busy &&
+      !game.transitioning && !(roulette.isOpen && roulette.spinning)) {
+    openNextPerkPick();
+  }
+
   if (game.waitingRoulette && !roulette.isOpen) {
     game.rouletteWaitT += dt;
     const arenaClear = enemies.count === 0 && bullets.active.length === 0;
@@ -1350,7 +1747,8 @@ function updatePlaying(dt) {
       enemies.clear();
       bullets.clear();
     }
-    if (!slots.busy && !chests.busy && enemies.count === 0 && bullets.active.length === 0) {
+    if (!slots.busy && !chests.busy && !perkPicker.isOpen && game.pendingPicks.length === 0 &&
+        enemies.count === 0 && bullets.active.length === 0) {
       game.waitingRoulette = false;
       game.intermissionPending = false;
       ui.setRouletteMode(true);
@@ -1368,12 +1766,15 @@ function updatePlaying(dt) {
     return;
   }
 
-  // Mientras juegas a la tragaperras, la ruleta o cambias de mapa: no te mueves ni disparas
-  const busy = slots.busy || roulette.isOpen || game.transitioning;
+  // Mientras juegas a la tragaperras, la ruleta, eliges mejora o cambias de mapa: no te mueves ni disparas
+  const busy = slots.busy || roulette.isOpen || game.transitioning || perkPicker.isOpen;
+  // Mundo congelado (enemigos, balas y gadgets quietos)
+  const frozen = slots.busy || perkPicker.isOpen;
   player.inputEnabled = !busy;
   player.focus = slots.focusPoint;
   player.zoomFov = slots.busy ? 50 : weapons.zoomFov;
-  player.speedMul = buffs.has('speed') ? CONFIG.buffs.speed.multiplier : 1;
+  player.speedMul = (buffs.has('speed') ? CONFIG.buffs.speed.multiplier : 1) * perks.stats.moveSpeedMul;
+  player.regenBonus = perks.stats.regen + (buffs.has('regenBoost') ? CONFIG.buffs.regenBoost.regen : 0);
 
   player.update(gameDt, world);
 
@@ -1396,11 +1797,20 @@ function updatePlaying(dt) {
   for (let i = 0; i < enemies.bodies.length; i++) _rayTargets.push(enemies.bodies[i]);
   for (let i = 0; i < world.solidMeshes.length; i++) _rayTargets.push(world.solidMeshes[i]);
   weapons.update(gameDt, input, _rayTargets, player, !busy);
-  if (!slots.busy) enemies.update(gameDt, player, world);
+  gadgets.update(gameDt, input, player, !busy, frozen || roulette.isOpen || game.transitioning);
+  if (!fsm.is(STATES.PLAYING)) return; // una granada propia puede haber matado al jugador
+  enemies.sightMul = director.sightMul;
+  if (!frozen) enemies.update(gameDt, player, world);
   if (!fsm.is(STATES.PLAYING)) return; // el contacto puede haber matado al jugador
-  if (!slots.busy) bullets.update(gameDt, player, world);
+  if (!frozen) bullets.update(gameDt, player, world);
   if (!fsm.is(STATES.PLAYING)) return;
-  if (!slots.busy) grenades.update(gameDt, world, enemies);
+  if (!frozen) grenades.update(gameDt, world, enemies);
+  if (!frozen) enemyGrenades.update(gameDt, world);
+  if (!fsm.is(STATES.PLAYING)) return;
+  if (!frozen && !roulette.isOpen && !game.transitioning) {
+    director.update(gameDt, { waveActive: waves.state !== 'intermission', wave: waves.wave, player, world });
+    if (!fsm.is(STATES.PLAYING)) return; // un ataque aéreo puede haber matado al jugador
+  }
   coins.update(gameDt, player);
   game.mode?.update(gameDt, modeCtx);
   slots.update(dt, player, input, { managePrompt: false });
@@ -1454,9 +1864,12 @@ function updatePlaying(dt) {
   ui.setDash(player.dashCharge);
   ui.setStance(player.crouching, player.sliding);
   const w = weapons.current;
-  ui.setAmmo(w.mag, weapons.magSize(w), w.reserve, weapons.reloading ? 1 - weapons.reloadT / w.def.reloadTime : null);
+  ui.setAmmo(w.mag, weapons.magSize(w), weapons.reserveOf(w), weapons.reloading ? 1 - weapons.reloadT / weapons.reloadTotal : null);
+  ui.setWeaponStatus(weapons.hudInfo);
   ui.setScope(weapons.aiming);
   ui.setBuffs(buffs.list());
+  ui.setGadgets(gadgets.hudList());
+  ui.setEvents(director.hudList());
 }
 
 /** Aberración cromática, viñeta y grano cinematográfico (suavizados). */
@@ -1643,7 +2056,10 @@ perf = new PerfPanel(renderer, () => ({
   ESTADO: `${fsm.state}${roulette.isOpen ? ' · RULETA' : ''}${slots.busy ? ' · TRAGAPERRAS' : ''}${game.transitioning ? ' · CARGANDO' : ''}`,
   OLEADA: `${waves.wave} ${waves.state}${waves.locked ? ' (bloqueada)' : ''}`,
   ENEMIGOS: `${enemies.count} vivos · ${enemies.corpses.length} cuerpos · pool ${[...enemies.pool.values()].reduce((s, l) => s + l.length, 0)}`,
-  BALAS: `${bullets.active.length} enemigas · ${grenades.active.length} granadas`,
+  BALAS: `${bullets.active.length} enemigas · ${grenades.active.length} granadas · ${enemyGrenades.active.length} gr. enemigas`,
+  GADGETS: `${gadgets.thrown.length} lanzados · ${gadgets.deployed.length} desplegados · ${gadgets.smokes.length} humos`,
+  EVENTOS: director.active.map((e) => e.id).join(', ') || '—',
+  MEJORAS: `${perks.owned.size} mejoras · ${perks.relics.size} reliquias · ${perks.curses.size} maldiciones`,
   FICHAS: `${coins.count} en el suelo`,
   PARTÍCULAS: `${effects.particleCount} · casquillos ${effects.casings.items.length}`,
   DECALS: `${effects.bulletDecals.count + effects.scorchDecals.count}`,
@@ -1652,7 +2068,8 @@ perf = new PerfPanel(renderer, () => ({
 }));
 
 autotest = new AutoTest({
-  fsm, STATES, input, player, weapons, enemies, waves, roulette, slots, chests, coins, bullets,
+  fsm, STATES, input, player, weapons, enemies, waves, roulette, slots, chests, coins, bullets, perkPicker, gadgets,
+  director, perks, grantOffer,
   effects, world, ui, game, settings, renderer, errors, perf,
   setGod: (on) => { game.godMode = Boolean(on); },
   play: () => menu.onPlay(settings.get('lastMode') ?? CONFIG.modes.defaultMode),
@@ -1700,7 +2117,8 @@ function prewarmShaders() {
     const far = new THREE.Matrix4().makeTranslation(0, -60, 0);
     for (const m of coins.tierMeshes) { m.setMatrixAt(0, far); m.count = 1; }
     restore.push(() => coins.writeInstances());
-    for (const src of [bullets, grenades]) {
+    for (const a of effects.arcs.slice(0, 1)) { a.line.visible = true; restore.push(() => { a.line.visible = false; }); }
+    for (const src of [bullets, grenades, enemyGrenades]) {
       const mesh = new THREE.Mesh(src.geometry, src.material);
       mesh.position.set(0, -60, 0);
       scene.add(mesh);

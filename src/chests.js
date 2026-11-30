@@ -400,10 +400,14 @@ export class ChestSystem {
 
     const weights = CONFIG.chests.dropRarityWeights[enemy.type] ?? CONFIG.chests.dropRarityWeights.elite;
     const rarity = pickWeighted(Object.entries(weights));
+    return this.spawnDrop(enemy.position.x, enemy.position.z, rarity);
+  }
 
+  /** Crea una caja de suministros en el suelo (enemigos, entregas desde el cielo). */
+  spawnDrop(px, pz, rarity = 'common') {
     const lim = this.world.half - 1.4;
-    const x = Math.max(-lim, Math.min(lim, enemy.position.x));
-    const z = Math.max(-lim, Math.min(lim, enemy.position.z));
+    const x = Math.max(-lim, Math.min(lim, px));
+    const z = Math.max(-lim, Math.min(lim, pz));
     const crate = new SupplyCrate(
       { isPaid: false, rarity, x, y: 0.75, z, ry: Math.random() * Math.PI * 2 },
       this.scene,

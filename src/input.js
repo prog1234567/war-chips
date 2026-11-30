@@ -10,6 +10,7 @@ export class Input {
     this.pressed = new Set();   // teclas pulsadas ESTE frame (se vacía en endFrame)
     this.mouseDown = false;     // botón izquierdo mantenido
     this.rightDown = false;     // botón derecho mantenido (apuntar)
+    this.clicked = false;       // clic izquierdo pulsado ESTE frame (armas semiautomáticas)
     this.mouseDX = 0;           // movimiento acumulado del ratón desde el último frame
     this.mouseDY = 0;
     this.wheel = 0;             // rueda acumulada este frame (+ abajo, - arriba)
@@ -40,7 +41,7 @@ export class Input {
     });
     document.addEventListener('mousedown', (e) => {
       if (!this.locked) return;
-      if (e.button === 0) this.mouseDown = true;
+      if (e.button === 0) { this.mouseDown = true; this.clicked = true; }
       if (e.button === 2) this.rightDown = true;
     });
     document.addEventListener('mouseup', (e) => {
@@ -73,6 +74,13 @@ export class Input {
     return true;
   }
 
+  /** true solo en el frame del clic izquierdo (y lo consume). */
+  consumeClick() {
+    const c = this.clicked;
+    this.clicked = false;
+    return c;
+  }
+
   /** Devuelve el movimiento del ratón acumulado y lo pone a cero. */
   consumeMouseDelta() {
     const d = { x: this.mouseDX, y: this.mouseDY };
@@ -91,6 +99,7 @@ export class Input {
   endFrame() {
     this.pressed.clear();
     this.wheel = 0;
+    this.clicked = false;
   }
 
   requestLock() {
@@ -116,6 +125,7 @@ export class Input {
     this.pressed.clear();
     this.mouseDown = false;
     this.rightDown = false;
+    this.clicked = false;
     this.mouseDX = 0;
     this.mouseDY = 0;
     this.wheel = 0;
