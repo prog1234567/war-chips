@@ -7,7 +7,7 @@
 // =============================================================
 
 export const EVENTS = {
-  checkInterval: 14,          // segundos entre sorteos de evento
+  checkInterval: 320,          // segundos entre sorteos de evento
   firstCheckDelay: 10,        // espera desde el inicio de la oleada
   maxActive: 2,               // eventos simultáneos como máximo
   types: {
@@ -46,7 +46,7 @@ export const EVENTS = {
     },
     chipRain: {
       name: 'LLUVIA DE FICHAS', icon: '🪙', color: '#f2c14e', kind: 'chipRain',
-      minWave: 1, chance: 0.22, cooldown: 70, duration: 10,
+      minWave: 1, chance: 0.02, cooldown: 70, duration: 10,
       interval: 0.12, radius: 13, height: 14,
       banner: '¡Recoge todas las que puedas!',
     },
