@@ -43,6 +43,7 @@ export class World {
     this.currentMap = pickStartMap(playerLevel);
     this.explosiveBarrels = [];
     this.lamps = [];
+    this.dunes = [];                        // rampas de arena: se consultan en groundHeightAt
     this._renderer = null;
     this._envRT = null;
     this._lastPreset = null;
@@ -81,6 +82,7 @@ export class World {
     this.fires.length = 0;
     this.explosiveBarrels.length = 0;
     this.lamps.length = 0;
+    this.dunes.length = 0;
     this.currentMap = map;
 
     this.sunDir.set(...map.sunDir).normalize();
@@ -1091,9 +1093,10 @@ export class World {
   }
 
   /**
-   * Duna de arena (media esfera aplastada). Con solid=true (por defecto) tiene colisión:
-   * una escalera de tramos de <= 0.33 m que el jugador puede subir (el límite de paso es 0.35)
-   * y que bloquea a enemigos y balas. Con solid=false es solo decorativa.
+   * Duna de arena (media esfera aplastada). Con solid=true (por defecto) es una RAMPA:
+   * no hay cajas de colisión, la altura se consulta en groundHeightAt() con un perfil suave,
+   * así que el jugador y los enemigos la suben andando. Las balas del jugador impactan en la malla.
+   * Con solid=false es solo decorativa.
    */
   dune(x, z, rx = 10, rz = 8, h = 1.3, solid = true) {
     const geo = this.geo('dune', () => new THREE.SphereGeometry(1, 22, 10, 0, Math.PI * 2, 0, Math.PI / 2));
@@ -1108,28 +1111,32 @@ export class World {
     m.rotation.y = ry;
     m.receiveShadow = true;
     m.userData.noCast = true;
+    m.userData.surface = 'sand';
     this.root.add(m);
-    if (solid) this._duneColliders(x, z, rx, rz, h, ry);
+    if (solid) {
+      this.solidMeshes.push(m);
+      this.dunes.push({ x, z, rx, rz, top: h - 0.12, c: Math.cos(ry), s: Math.sin(ry) });
+    }
   }
 
-  /** Colisión escalonada de una duna: cada escalón es la unión de 3 rectángulos que cubren la elipse. */
-  _duneColliders(x, z, rx, rz, h, ry) {
-    const lift = 0.12;                          // la malla está hundida 0.12 m
-    const visible = h - lift;
-    const n = Math.max(1, Math.ceil((visible * 0.9) / 0.33));
-    for (let k = 0; k < n; k++) {
-      const top = (visible * 0.9 * (k + 1)) / n;
-      // radio relativo de la duna a esa altura (perfil de la media esfera)
-      const t = Math.min(0.999, (top + lift) / h);
-      const rho = Math.sqrt(1 - t * t) * 0.97;
-      if (rho < 0.12) break;
-      // [mitad en X local, mitad en Z local] relativos a la elipse
-      const rects = rho < 0.5 ? [[0.7, 0.7]] : [[0.92, 0.39], [0.39, 0.92], [0.7, 0.7]];
-      for (const [fx, fz] of rects) {
-        const hx = Math.max(0.3, fx * rho * rx), hz = Math.max(0.3, fz * rho * rz);
-        this.addCollider(x, 0, z, hx * 2, top, hz * 2, ry, 'sand');
-      }
+  /** Altura de la duna en (px, pz); 0 si está fuera. Perfil suave (pendiente máx. ~0.3) para poder subirla andando. */
+  _duneHeightAt(px, pz) {
+    let best = 0;
+    for (const d of this.dunes) {
+      const dx = px - d.x, dz = pz - d.z;
+      const lx = (dx * d.c - dz * d.s) / d.rx;
+      const lz = (dx * d.s + dz * d.c) / d.rz;
+      const rho2 = lx * lx + lz * lz;
+      if (rho2 >= 1) continue;
+      const y = d.top * Math.min(1, 1.35 * (1 - rho2));
+      if (y > best) best = y;
     }
+    return best;
+  }
+
+  /** Altura de las rampas (dunas) en (x, z). Los enemigos la usan para subirlas. */
+  rampHeightAt(x, z) {
+    return this.dunes.length ? this._duneHeightAt(x, z) : 0;
   }
 
   /** Tienda de campaña tipo A. */
@@ -1424,7 +1431,7 @@ export class World {
     return false;
   }
 
-  /** Altura del suelo bajo un círculo (permite subirse a sacos y cajas). */
+  /** Altura del suelo bajo un círculo (permite subirse a sacos, cajas y dunas). */
   groundHeightAt(pos, radius, feetY) {
     let ground = 0;
     for (const b of this.colliders) {
@@ -1432,14 +1439,20 @@ export class World {
       if (b.maxY > feetY + 0.35 || b.maxY <= ground) continue; // demasiado alto para pisarlo
       if (this._circleHitsBox(b, pos, radius)) ground = b.maxY;
     }
+    // Dunas: rampa continua, sin escalones ni paredes
+    if (this.dunes.length) {
+      const hd = this._duneHeightAt(pos.x, pos.z);
+      if (hd > ground && hd <= feetY + 0.45) ground = hd;
+    }
     return ground;
   }
 
   /** ¿Está un punto dentro de algo sólido? (para las balas enemigas) */
-  pointBlocked(p) {
+  pointBlocked(p, ignoreDunes = false) {
     if (p.y < 0 || Math.abs(p.x) > this.half || Math.abs(p.z) > this.half) {
       return p.y < CONFIG.arena.wallHeight;
     }
+    if (!ignoreDunes && this.dunes.length && p.y < this._duneHeightAt(p.x, p.z)) return true;
     for (const b of this.colliders) {
       if (b.active === false) continue;
       if (p.y <= b.minY || p.y >= b.maxY) continue;
@@ -1459,6 +1472,13 @@ export class World {
   segmentBlocked(a, b) {
     // Test de "slabs" sin crear arrays (se llama muchas veces por segundo por enemigo)
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    // Dunas: muestreo del segmento contra la altura de la rampa
+    if (this.dunes.length) {
+      for (let i = 1; i < 8; i++) {
+        const t = i / 8;
+        if (a.y + dy * t < this._duneHeightAt(a.x + dx * t, a.z + dz * t)) return true;
+      }
+    }
     const cols = this.colliders;
     for (let i = 0; i < cols.length; i++) {
       const c = cols[i];

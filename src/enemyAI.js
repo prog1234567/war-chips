@@ -25,6 +25,7 @@ const _b = new THREE.Vector3();
 /**
  * Desvía la dirección (mx, mz) si hay un obstáculo delante. Prueba ángulos
  * crecientes hacia el lado preferido del enemigo. Se cachea 0.1 s por rendimiento.
+ * Las dunas se ignoran: son rampas que los enemigos suben andando.
  */
 export function steer(e, mx, mz, world, dt) {
   const len = Math.hypot(mx, mz);
@@ -41,7 +42,7 @@ export function steer(e, mx, mz, world, dt) {
       const c = Math.cos(ang), s = Math.sin(ang);
       const x = mx * c - mz * s, z = mx * s + mz * c;
       _probe.set(e.position.x + x * d, y, e.position.z + z * d);
-      return !world.pointBlocked(_probe);
+      return !world.pointBlocked(_probe, true);
     };
     e.steerAngle = 0;
     if (!free(0)) {
