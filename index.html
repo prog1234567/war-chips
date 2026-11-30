@@ -434,6 +434,7 @@
             <button id="btn-acc-ranking" type="button" class="m-btn" data-i18n="cuenta.verRanking">VER RANKING</button>
             <button id="btn-acc-logout" type="button" class="m-btn ghost" data-i18n="cuenta.cerrarSesion">CERRAR SESIÓN</button>
           </div>
+          <div id="acc-squad-history" class="acc-squad-history hidden"></div>
         </div>
 
         <div id="acc-msg" class="acc-msg hidden" role="alert"></div>
@@ -481,10 +482,29 @@
           <button type="button" data-period="global" role="tab" data-i18n="ranking.global">GLOBAL</button>
           <button type="button" data-period="semanal" role="tab" data-i18n="ranking.semanal">SEMANAL</button>
           <button type="button" data-period="mensual" role="tab" data-i18n="ranking.mensual">MENSUAL</button>
+          <button type="button" data-tab="squad" role="tab" data-i18n="ranking.squad">SQUAD</button>
           <button type="button" data-period="amigos" role="tab" disabled title="Próximamente" data-i18n-attr="title:ranking.proximamente"><span data-i18n="ranking.amigos">AMIGOS</span> <small data-i18n="ranking.pronto">PRONTO</small></button>
         </div>
         <label class="lb-filter"><span class="mmp-label" data-i18n="ranking.modo">MODO</span><select id="lb-mode"></select></label>
         <label class="lb-filter"><span class="mmp-label" data-i18n="ranking.mapa">MAPA</span><select id="lb-map"></select></label>
+        <div id="lb-squad-bar" class="lb-squad-bar hidden">
+          <div class="lb-squad-group">
+            <span class="mmp-label" data-i18n="ranking.tamano">SQUAD</span>
+            <div id="lb-squad-size" class="opt-seg" role="group" aria-label="Tamaño del squad" data-i18n-attr="aria-label:ranking.tamanoAria">
+              <button type="button" data-size="2" data-i18n="ranking.duo">DÚO</button>
+              <button type="button" data-size="3" data-i18n="ranking.trio">TRÍO</button>
+              <button type="button" data-size="4" data-i18n="ranking.cuarteto">CUARTETO</button>
+            </div>
+          </div>
+          <div class="lb-squad-group">
+            <span class="mmp-label" data-i18n="ranking.periodo">PERIODO</span>
+            <div id="lb-squad-period" class="opt-seg" role="group" aria-label="Periodo squad" data-i18n-attr="aria-label:ranking.periodoAria">
+              <button type="button" data-period="global" data-i18n="ranking.global">GLOBAL</button>
+              <button type="button" data-period="semanal" data-i18n="ranking.semanal">SEMANAL</button>
+              <button type="button" data-period="mensual" data-i18n="ranking.mensual">MENSUAL</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div id="lb-body" class="lb-body panel-box"></div>
       <div id="lb-me" class="lb-me hidden"></div>

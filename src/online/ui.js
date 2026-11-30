@@ -8,18 +8,20 @@
 // =============================================================
 
 import { Account } from './auth.js';
-import { Leaderboard, PAGE_SIZE, nuevoRunId, textoMotivo } from './leaderboard.js';
+import { Leaderboard, PAGE_SIZE, nuevoRunId, textoMotivo, formatSquadNames } from './leaderboard.js';
 import { onlineConfigurado } from './supabase.js';
 import { validarUsername } from './validation.js';
 import { listModes } from '../modes.js';
 import { MAPS, getMap, mapZone } from '../maps.js';
 import { initAudio, sfx } from '../audio.js';
+import { t } from '../i18n/index.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (n) => Number(n ?? 0).toLocaleString('es-ES');
 const fecha = (iso) => { try { return new Date(iso).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: '2-digit' }); } catch { return '—'; } };
 const nombreMapa = (id) => (!id ? 'TODOS LOS MAPAS' : id === 'rotation' ? 'ROTACIÓN' : (getMap(id)?.nombre ?? id));
+const nombreTamano = (tam) => ({ 2: 'DÚO', 3: 'TRÍO', 4: 'CUARTETO' }[Number(tam)] ?? `${tam} JUG.`);
 const MEDALLAS = ['🥇', '🥈', '🥉'];
 
 export class OnlineUI {
@@ -33,7 +35,7 @@ export class OnlineUI {
     this.view = 'login';
     this.returnTo = 'main';
     this.privacyReturn = 'account';
-    this.lb = { periodo: 'global', modo: 'arcade', mapa: '', pagina: 0, total: 0, req: 0 };
+    this.lb = { tab: 'global', periodo: 'global', squadPeriodo: 'global', tamano: 2, modo: 'arcade', mapa: '', pagina: 0, total: 0, req: 0 };
 
     menu.registerScreen('account', $('screen-account'), () => this._renderAccount());
     menu.registerScreen('privacy', $('screen-privacy'));
@@ -45,9 +47,16 @@ export class OnlineUI {
       const n = list.length;
       this.toast(`📡 ${n} partida${n > 1 ? 's' : ''} pendiente${n > 1 ? 's' : ''} enviada${n > 1 ? 's' : ''} al ranking`, '#7dff6a');
     };
+    this.leaderboard.onSquadFlushed = (list) => {
+      const n = list.length;
+      this.toast(`📡 ${n} informe${n > 1 ? 's' : ''} SQUAD enviado${n > 1 ? 's' : ''} al ranking`, '#7dff6a');
+    };
     this._sync();
     if (onlineConfigurado) {
-      this.account.init().then(() => this.leaderboard.flushPending());
+      this.account.init().then(() => {
+        this.leaderboard.flushPending();
+        this.leaderboard.flushPendingSquad();
+      });
     }
   }
 
@@ -133,12 +142,35 @@ export class OnlineUI {
       $('btn-delete-confirm').disabled = e.target.value.trim().toUpperCase() !== 'ELIMINAR';
     });
 
-    // Ranking: periodo, filtros y paginación
+    // Ranking: periodo, squad, filtros y paginación
     $('lb-tabs')?.addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-period]');
+      const b = e.target.closest('button');
       if (!b || b.disabled) return;
       initAudio(); sfx.uiClick();
-      this.lb.periodo = b.dataset.period;
+      if (b.dataset.tab === 'squad') {
+        this.lb.tab = 'squad';
+      } else if (b.dataset.period) {
+        this.lb.tab = b.dataset.period;
+        this.lb.periodo = b.dataset.period;
+      } else {
+        return;
+      }
+      this.lb.pagina = 0;
+      this._loadLeaderboard();
+    });
+    $('lb-squad-size')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-size]');
+      if (!b) return;
+      initAudio(); sfx.uiClick();
+      this.lb.tamano = Number(b.dataset.size);
+      this.lb.pagina = 0;
+      this._loadLeaderboard();
+    });
+    $('lb-squad-period')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-period]');
+      if (!b) return;
+      initAudio(); sfx.uiClick();
+      this.lb.squadPeriodo = b.dataset.period;
       this.lb.pagina = 0;
       this._loadLeaderboard();
     });
@@ -164,7 +196,24 @@ export class OnlineUI {
     });
     $('go-online')?.addEventListener('click', (e) => {
       if (e.target.closest('[data-login]')) { initAudio(); sfx.uiClick(); this.openAccount('gameover'); }
-      if (e.target.closest('[data-ranking]')) { initAudio(); sfx.uiClick(); this.lbReturn = 'gameover'; this.menu.show('leaderboard'); }
+      const sqBtn = e.target.closest('[data-ranking-squad]');
+      if (sqBtn) {
+        initAudio(); sfx.uiClick();
+        this.lb.tab = 'squad';
+        if (sqBtn.dataset.tamano) this.lb.tamano = Number(sqBtn.dataset.tamano);
+        if (sqBtn.dataset.modo) this.lb.modo = sqBtn.dataset.modo;
+        if (sqBtn.dataset.mapa !== undefined) this.lb.mapa = sqBtn.dataset.mapa;
+        this.lb.pagina = 0;
+        this.lbReturn = 'gameover';
+        this.menu.show('leaderboard');
+        return;
+      }
+      if (e.target.closest('[data-ranking]')) {
+        initAudio(); sfx.uiClick();
+        if (this.lb.tab === 'squad') this.lb.tab = this.lb.periodo || 'global';
+        this.lbReturn = 'gameover';
+        this.menu.show('leaderboard');
+      }
     });
 
     // Esc: volver desde las pantallas online
@@ -240,8 +289,31 @@ export class OnlineUI {
     if (a.signedIn) {
       $('acc-username').textContent = a.username ?? '—';
       $('acc-email').textContent = a.user?.email ?? '';
+      this._loadSquadHistory();
+    } else {
+      $('acc-squad-history')?.classList.add('hidden');
     }
     if (a.state === 'loading') this._msg('Comprobando la sesión guardada…');
+  }
+
+  async _loadSquadHistory() {
+    const box = $('acc-squad-history');
+    if (!box || !this.account.signedIn) return;
+    const r = await this.leaderboard.fetchSquadHistory({ limite: 8 });
+    if (!this.account.signedIn || !r.ok || !r.filas.length) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const items = r.filas.map((f) => {
+      const names = formatSquadNames(f.miembros, { maxLength: 30, guestLabel: t('ranking.invitado') });
+      return `<div class="acc-sq-item" title="${esc(names.full)} · ${esc(nombreMapa(f.mapa))}">
+        <span class="acc-sq-members">[${esc(nombreTamano(f.tamano))}] ${esc(names.text)}</span>
+        <span class="acc-sq-meta">${num(f.puntuacion)} pts · O.${num(f.oleada)} · ${fecha(f.creado_en)}</span>
+      </div>`;
+    }).join('');
+    box.innerHTML = `<div class="acc-sq-title">${esc(t('ranking.historialSquad'))}</div><div class="acc-sq-list">${items}</div>`;
+    box.classList.remove('hidden');
   }
 
   /** Refresca todo lo que depende del estado de la cuenta. */
@@ -339,7 +411,18 @@ export class OnlineUI {
     }
     modeSel.value = this.lb.modo;
     mapSel.value = this.lb.mapa;
-    for (const b of $('lb-tabs').querySelectorAll('button')) b.classList.toggle('selected', b.dataset.period === this.lb.periodo);
+    const isSquad = this.lb.tab === 'squad';
+    for (const b of $('lb-tabs').querySelectorAll('button')) {
+      const sel = isSquad ? b.dataset.tab === 'squad' : b.dataset.period === this.lb.tab;
+      b.classList.toggle('selected', sel);
+    }
+    $('lb-squad-bar')?.classList.toggle('hidden', !isSquad);
+    for (const b of $('lb-squad-size')?.querySelectorAll('button') ?? []) {
+      b.classList.toggle('selected', Number(b.dataset.size) === this.lb.tamano);
+    }
+    for (const b of $('lb-squad-period')?.querySelectorAll('button') ?? []) {
+      b.classList.toggle('selected', b.dataset.period === this.lb.squadPeriodo);
+    }
   }
 
   _setLbState(html) {
@@ -349,17 +432,21 @@ export class OnlineUI {
   async _loadLeaderboard() {
     if (!this.enabled) return;
     this._fillFilters();
-    const q = { modo: this.lb.modo, mapa: this.lb.mapa || null, periodo: this.lb.periodo, pagina: this.lb.pagina };
+    const isSquad = this.lb.tab === 'squad';
+    const periodo = isSquad ? this.lb.squadPeriodo : this.lb.periodo;
+    const q = { modo: this.lb.modo, mapa: this.lb.mapa || null, periodo, tamano: this.lb.tamano, pagina: this.lb.pagina };
     const req = ++this.lb.req; // descarta respuestas de peticiones antiguas
     $('lb-me').classList.add('hidden');
     $('lb-prev').disabled = true;
     $('lb-next').disabled = true;
     $('lb-page').textContent = '';
     this._setLbState(`<div class="lb-state loading" role="status">
-      <div class="lb-radar"></div><div class="lb-state-title">DESCARGANDO CLASIFICACIÓN…</div>
+      <div class="lb-radar"></div><div class="lb-state-title">${isSquad ? 'DESCARGANDO CLASIFICACIÓN SQUAD…' : 'DESCARGANDO CLASIFICACIÓN…'}</div>
       ${'<div class="lb-skel"></div>'.repeat(6)}</div>`);
 
-    const [page, mine] = await Promise.all([this.leaderboard.fetchPage(q), this.leaderboard.fetchMine(q)]);
+    const [page, mine] = isSquad
+      ? await Promise.all([this.leaderboard.fetchSquadPage(q), this.leaderboard.fetchSquadMine(q)])
+      : await Promise.all([this.leaderboard.fetchPage(q), this.leaderboard.fetchMine(q)]);
     if (req !== this.lb.req || this.menu.current !== 'leaderboard') return;
 
     if (!page.ok) {
@@ -372,11 +459,30 @@ export class OnlineUI {
     }
     this.lb.total = page.total;
     if (!page.filas.length) {
+      const emptyPeriodo = periodo === 'global'
+        ? (isSquad ? 'Sé el primer equipo' : 'Sé el primero')
+        : `${isSquad ? 'Ningún squad ha jugado' : 'Nadie ha jugado'} ${periodo === 'semanal' ? 'esta semana' : 'este mes'}`;
       this._setLbState(`<div class="lb-state empty">
         <div class="lb-state-icon">🎖</div>
-        <div class="lb-state-title">NADIE HA PUNTUADO TODAVÍA</div>
-        <p>${this.lb.periodo === 'global' ? 'Sé el primero' : `Nadie ha jugado ${this.lb.periodo === 'semanal' ? 'esta semana' : 'este mes'}`} en ${esc(nombreMapa(this.lb.mapa))}.</p>
-        ${this.account.signedIn ? '' : '<button type="button" class="m-btn" data-login>INICIAR SESIÓN PARA PUNTUAR</button>'}</div>`);
+        <div class="lb-state-title">${isSquad ? 'NINGÚN SQUAD HA PUNTUADO TODAVÍA' : 'NADIE HA PUNTUADO TODAVÍA'}</div>
+        <p>${emptyPeriodo} en ${esc(nombreMapa(this.lb.mapa))}${isSquad ? ` (${esc(nombreTamano(this.lb.tamano))})` : ''}.</p>
+        ${!isSquad && !this.account.signedIn ? '<button type="button" class="m-btn" data-login>INICIAR SESIÓN PARA PUNTUAR</button>' : ''}</div>`);
+    } else if (isSquad) {
+      const guestLabel = t('ranking.invitado');
+      const filas = page.filas.map((f) => {
+        const pos = Number(f.posicion);
+        const names = formatSquadNames(f.miembros, { maxLength: 42, guestLabel });
+        return `<tr class="${f.es_mio ? 'mine' : ''} ${pos <= 3 ? `top top${pos}` : ''}">
+          <td class="c-pos">${pos <= 3 ? MEDALLAS[pos - 1] : `#${pos}`}</td>
+          <td class="c-name c-squad" title="${esc(names.full)}">${esc(names.text)}${f.es_mio ? ' <span class="you">TÚ</span>' : ''}</td>
+          <td class="c-score">${num(f.puntuacion)}</td>
+          <td class="c-wave">${num(f.oleada)}</td>
+          <td class="c-date">${fecha(f.creado_en)}</td></tr>`;
+      }).join('');
+      this._setLbState(`<table class="lb-table">
+        <thead><tr><th class="c-pos">#</th><th class="c-name">SQUAD (${esc(nombreTamano(this.lb.tamano))})</th><th class="c-score">PUNTUACIÓN</th><th class="c-wave">OLEADA</th><th class="c-date">FECHA</th></tr></thead>
+        <tbody>${filas}</tbody></table>`);
+      $('lb-body').scrollTop = 0;
     } else {
       const filas = page.filas.map((f) => {
         const pos = Number(f.posicion);
@@ -395,25 +501,29 @@ export class OnlineUI {
 
     // Paginación
     const pages = Math.max(1, Math.ceil(page.total / PAGE_SIZE));
-    $('lb-page').textContent = `PÁGINA ${this.lb.pagina + 1} DE ${pages} · ${num(page.total)} OPERADORES`;
+    $('lb-page').textContent = `PÁGINA ${this.lb.pagina + 1} DE ${pages} · ${num(page.total)} ${isSquad ? 'SQUADS' : 'OPERADORES'}`;
     $('lb-prev').disabled = this.lb.pagina <= 0;
     $('lb-next').disabled = this.lb.pagina + 1 >= pages;
 
     // Mi posición (también si estoy fuera de esta página)
     const me = $('lb-me');
     if (!this.account.signedIn) {
-      me.innerHTML = '<span>Inicia sesión para aparecer en el ranking.</span> <button type="button" class="acc-link" data-login>INICIAR SESIÓN</button>';
+      me.innerHTML = isSquad
+        ? '<span>Inicia sesión para guardar tu historial y ver tu mejor posición de squad.</span> <button type="button" class="acc-link" data-login>INICIAR SESIÓN</button>'
+        : '<span>Inicia sesión para aparecer en el ranking.</span> <button type="button" class="acc-link" data-login>INICIAR SESIÓN</button>';
       me.classList.remove('hidden');
     } else if (mine) {
       const pos = Number(mine.posicion);
       const pagina = Math.floor((pos - 1) / PAGE_SIZE);
       const visible = page.filas.some((f) => f.es_mio);
-      me.innerHTML = `<span class="lb-me-tag">TU POSICIÓN</span> <b>#${pos}</b> de ${num(mine.total)} ·
+      me.innerHTML = `<span class="lb-me-tag">${isSquad ? 'TU MEJOR SQUAD' : 'TU POSICIÓN'}</span> <b>#${pos}</b> de ${num(mine.total)} ·
         ${num(mine.puntuacion)} pts · oleada ${num(mine.oleada)}
         ${visible ? '' : `<button type="button" class="acc-link" data-page="${pagina}">VER MI PÁGINA ›</button>`}`;
       me.classList.remove('hidden');
     } else if (page.ok) {
-      me.innerHTML = '<span>Todavía no tienes puntuación con estos filtros.</span>';
+      me.innerHTML = isSquad
+        ? '<span>Todavía no tienes partidas de squad con estos filtros.</span>'
+        : '<span>Todavía no tienes puntuación con estos filtros.</span>';
       me.classList.remove('hidden');
     }
   }
@@ -430,6 +540,7 @@ export class OnlineUI {
    * @param {string} [motivoNoClasifica]
    */
   async handleRunEnd(payload, motivoNoClasifica = '') {
+    if (payload?.tamano != null) return this.handleSquadRunEnd(payload, motivoNoClasifica);
     const box = $('go-online');
     if (!box) return;
     if (!this.enabled) { box.classList.add('hidden'); return; }
@@ -472,6 +583,93 @@ export class OnlineUI {
     } else {
       box.classList.add('hidden');
     }
+  }
+
+  /**
+   * Envía el informe de partida cooperativa (SQUAD) y muestra la posición
+   * del squad y si es récord con animación (o espera consenso de compañeros).
+   * @param {object|null} payload datos para enviar-puntuacion-squad
+   * @param {string} [motivoNoClasifica]
+   */
+  async handleSquadRunEnd(payload, motivoNoClasifica = '') {
+    const box = $('go-online');
+    if (!box) return;
+    if (!this.enabled) { box.classList.add('hidden'); return; }
+    const show = (html, cls = '') => {
+      box.className = `go-online ${cls}`;
+      box.innerHTML = html;
+    };
+    if (!payload) {
+      show(`<span class="go-on-icon">🧪</span> ${esc(motivoNoClasifica || 'Esta partida cooperativa no cuenta para el ranking.')}`, 'muted');
+      return;
+    }
+    if (this.account.state === 'loading') await this.account.init();
+
+    show('<span class="go-on-icon blink">📡</span> ENVIANDO INFORME DE SQUAD…', 'sending');
+    const r = await this.leaderboard.submitSquad(payload);
+    if (r.estado === 'aceptado') {
+      this._renderSquadResult(box, payload, r.respuesta ?? {});
+    } else if (r.estado === 'pendiente_consenso') {
+      const d = r.respuesta ?? {};
+      const rec = d.reportesRecibidos ?? 1;
+      const nec = d.reportesNecesarios ?? (Math.floor((payload.tamano ?? 2) / 2) + 1);
+      show(`<span class="go-on-icon blink">⏳</span> ESPERANDO CONFIRMACIÓN DEL SQUAD (${rec}/${nec})…`, 'sending');
+      this._pollSquadConsensus(box, payload);
+    } else if (r.estado === 'pendiente') {
+      show('<span class="go-on-icon">📴</span> Sin conexión con el ranking. El informe del squad queda guardado y se enviará solo al recuperar internet.', 'pending');
+    } else if (r.estado === 'rechazado' || r.estado === 'descartado') {
+      show(`<span class="go-on-icon">⚠</span> El servidor descartó el informe del squad: ${esc(textoMotivo(r.motivo))}.`, 'bad');
+    } else if (r.estado === 'error') {
+      show(`<span class="go-on-icon">⚠</span> ${esc(r.error)}`, 'bad');
+    } else {
+      box.classList.add('hidden');
+    }
+  }
+
+  _renderSquadResult(box, payload, d) {
+    const total = d.totalMapa ?? 0;
+    const tam = Number(d.tamano ?? payload.tamano ?? 2);
+    const names = d.miembros ? formatSquadNames(d.miembros, { maxLength: 44, guestLabel: t('ranking.invitado') }) : null;
+    const mapaFiltro = payload.mapa === 'rotation' ? 'rotation' : (payload.mapa ?? '');
+    box.className = 'go-online sent';
+    box.innerHTML = `<div class="go-on-rank">
+        <span class="go-on-label">PUESTO SQUAD (${esc(nombreTamano(tam))}) · ${esc(nombreMapa(payload.mapa))}</span>
+        <b class="go-on-pos" data-to="${d.posicionMapa ?? 0}">#—</b>
+        <span class="go-on-total">de ${num(total)}</span>
+      </div>
+      ${names?.text ? `<div class="go-on-sub" title="${esc(names.full)}">SQUAD: <b>${esc(names.text)}</b></div>` : ''}
+      ${d.posicionGeneral ? `<div class="go-on-sub">GENERAL SQUAD: <b>#${d.posicionGeneral}</b> de ${num(d.totalGeneral)}</div>` : ''}
+      ${d.esRecord ? '<div class="go-on-record">★ RÉCORD DE SQUAD ★</div>'
+        : (d.mejorAnterior ? `<div class="go-on-sub">Tu mejor marca squad aquí: ${num(d.mejorAnterior)} pts</div>` : '')}
+      <button type="button" class="acc-link" data-ranking-squad data-tamano="${tam}" data-modo="${esc(payload.modo)}" data-mapa="${esc(mapaFiltro)}">VER RANKING SQUAD ›</button>`;
+    this._animateRank(box.querySelector('.go-on-pos'), d.posicionMapa, total, d.esRecord);
+  }
+
+  async _pollSquadConsensus(box, payload) {
+    const runId = payload.run_id;
+    for (let i = 0; i < 6; i++) {
+      await new Promise((res) => setTimeout(res, 2000));
+      if (this.menu.current !== 'gameover' || !document.body.contains(box)) return;
+      const st = await this.leaderboard.fetchSquadRunStatus(runId);
+      if (!st) continue;
+      if (st.estado === 'aceptado') {
+        this._renderSquadResult(box, payload, st);
+        return;
+      }
+      if (st.estado === 'descartado' || st.estado === 'rechazado') {
+        box.className = 'go-online bad';
+        box.innerHTML = `<span class="go-on-icon">⚠</span> El servidor descartó el informe del squad: ${esc(textoMotivo(st.motivo))}.`;
+        return;
+      }
+      if (st.estado === 'pendiente_consenso') {
+        box.innerHTML = `<span class="go-on-icon blink">⏳</span> ESPERANDO CONFIRMACIÓN DEL SQUAD (${st.reportesRecibidos ?? 1}/${st.reportesNecesarios ?? 2})…`;
+      }
+    }
+    if (this.menu.current !== 'gameover' || !document.body.contains(box)) return;
+    const mapaFiltro = payload.mapa === 'rotation' ? 'rotation' : (payload.mapa ?? '');
+    box.className = 'go-online pending';
+    box.innerHTML = `<span class="go-on-icon">⏳</span> Tu informe fue recibido. El resultado aparecerá en el ranking cuando tus compañeros envíen el suyo.
+      <button type="button" class="acc-link" data-ranking-squad data-tamano="${Number(payload.tamano ?? 2)}" data-modo="${esc(payload.modo)}" data-mapa="${esc(mapaFiltro)}">VER RANKING SQUAD ›</button>`;
   }
 
   /** Cuenta atrás del puesto (de "total" al puesto real) y sello de récord. */

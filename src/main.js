@@ -1455,6 +1455,27 @@ function submitOnlineResult(result) {
   else if (game.godMode || autotest?.active) motivo = 'Partida del test automático: no cuenta para el ranking.';
   else if (!game.runId || !game.modeId) motivo = 'Esta partida no cuenta para el ranking.';
   else if ((result?.wave ?? 0) < 1) motivo = 'Has caído antes de la primera oleada: no cuenta para el ranking.';
+
+  const squad = result?.squad ?? game.squad ?? null;
+  if (squad) {
+    const payload = motivo ? null : {
+      run_id: squad.runId ?? game.runId,
+      modo: game.modeId,
+      mapa: game.mapMode === 'fixed' ? game.startMapId : 'rotation',
+      tamano: Math.round(squad.size ?? squad.tamano ?? 2),
+      oleada: Math.round(result.wave),
+      kills: Math.round(result.kills),
+      puntuacion: Math.round(result.score),
+      mejor_combo: Math.round(result.bestCombo ?? 0),
+      fichas: Math.round(result.coins ?? 0),
+      duracion_s: Math.max(1, Math.floor(game.runTime)),
+      tiempo_con_2plus_s: Math.max(0, Math.round(squad.timeWithTwoPlus ?? game.runTime)),
+      jugadores_pico: Math.round(squad.peakPlayers ?? squad.size ?? squad.tamano ?? 2),
+    };
+    online.handleSquadRunEnd(payload, motivo).catch((err) => console.warn('[online] envío squad:', err));
+    return;
+  }
+
   const payload = motivo ? null : {
     run_id: game.runId,
     modo: game.modeId,

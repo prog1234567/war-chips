@@ -126,3 +126,135 @@ export function validarResultado(body: unknown): Validacion {
 
   return { ok: true, datos: d };
 }
+
+// =============================================================
+//  Validación y consenso para partidas SQUAD (2, 3 o 4 jugadores)
+// =============================================================
+
+export const TOLERANCIA_SQUAD = {
+  puntuacion: 500,
+  oleada: 0,
+  kills: 2,
+  duracion_s: 5,
+};
+
+export const LIMITES_SQUAD = {
+  tamanoMin: 2,
+  tamanoMax: 4,
+  enviosPorMinuto: 3,
+  minFraccionConDosJugadores: 0.6,
+  factorKillsPorSegundo: (tamano: number) => 1 + (tamano - 1) * 0.75,
+  factorKillsMaximas: (tamano: number) => 1 + (tamano - 1) * 0.5,
+  factorFichas: (tamano: number) => tamano,
+  margenTiempo: 0.45,
+};
+
+export type DatosSquad = Datos & {
+  tamano: number;
+  tiempo_con_2plus_s: number;
+  jugadores_pico: number;
+};
+
+export type ValidacionSquad =
+  | { ok: true; datos: DatosSquad }
+  | { ok: false; motivo: string; detalle?: string };
+
+export function quorumSquad(tamano: number): number {
+  return Math.floor(tamano / 2) + 1;
+}
+
+export function reportesCoinciden(
+  a: Pick<DatosSquad, 'modo' | 'mapa' | 'tamano' | 'oleada' | 'kills' | 'puntuacion' | 'duracion_s'>,
+  b: Pick<DatosSquad, 'modo' | 'mapa' | 'tamano' | 'oleada' | 'kills' | 'puntuacion' | 'duracion_s'>,
+  tol = TOLERANCIA_SQUAD,
+): boolean {
+  return (
+    a.modo === b.modo &&
+    a.mapa === b.mapa &&
+    a.tamano === b.tamano &&
+    Math.abs(a.oleada - b.oleada) <= tol.oleada &&
+    Math.abs(a.kills - b.kills) <= tol.kills &&
+    Math.abs(a.puntuacion - b.puntuacion) <= tol.puntuacion &&
+    Math.abs(a.duracion_s - b.duracion_s) <= tol.duracion_s
+  );
+}
+
+export function validarResultadoSquad(body: unknown): ValidacionSquad {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, motivo: 'FORMATO_INVALIDO' };
+  const b = body as Record<string, unknown>;
+
+  if (typeof b.run_id !== 'string' || !UUID.test(b.run_id)) return { ok: false, motivo: 'RUN_ID_INVALIDO' };
+  if (typeof b.modo !== 'string' || typeof b.mapa !== 'string') return { ok: false, motivo: 'FORMATO_INVALIDO', detalle: 'modo/mapa' };
+
+  const tamano = b.tamano;
+  if (typeof tamano !== 'number' || !Number.isInteger(tamano) || tamano < LIMITES_SQUAD.tamanoMin || tamano > LIMITES_SQUAD.tamanoMax) {
+    return { ok: false, motivo: 'TAMANO_SQUAD_INVALIDO' };
+  }
+
+  for (const k of ENTEROS) {
+    const v = b[k];
+    if (typeof v !== 'number' || !Number.isInteger(v)) return { ok: false, motivo: 'FORMATO_INVALIDO', detalle: k };
+    if (v < 0) return { ok: false, motivo: 'VALORES_NEGATIVOS', detalle: k };
+  }
+
+  const pico = b.jugadores_pico;
+  if (typeof pico !== 'number' || !Number.isInteger(pico) || pico < 2 || pico > tamano) {
+    return { ok: false, motivo: 'SALA_SIN_JUGADORES', detalle: 'jugadores_pico' };
+  }
+
+  const t2plus = b.tiempo_con_2plus_s;
+  const duracionS = b.duracion_s as number;
+  if (typeof t2plus !== 'number' || !Number.isFinite(t2plus) || t2plus < 0 || t2plus > duracionS + 5) {
+    return { ok: false, motivo: 'SALA_SIN_JUGADORES', detalle: 'tiempo_con_2plus_s' };
+  }
+
+  const version = b.version == null ? null : String(b.version).slice(0, LIMITES.versionMaxLargo);
+  const d: DatosSquad = {
+    run_id: b.run_id.toLowerCase(),
+    modo: b.modo,
+    mapa: b.mapa,
+    tamano,
+    oleada: b.oleada as number,
+    kills: b.kills as number,
+    puntuacion: b.puntuacion as number,
+    mejor_combo: b.mejor_combo as number,
+    fichas: b.fichas as number,
+    duracion_s: duracionS,
+    tiempo_con_2plus_s: Math.round(t2plus),
+    jugadores_pico: pico,
+    version,
+  };
+
+  if (!(REGLAS.modos as readonly string[]).includes(d.modo)) return { ok: false, motivo: 'MODO_INVALIDO' };
+  if (!(REGLAS.mapas as readonly string[]).includes(d.mapa)) return { ok: false, motivo: 'MAPA_INVALIDO' };
+
+  if (d.oleada < 1) return { ok: false, motivo: 'PARTIDA_SIN_OLEADAS' };
+  if (d.oleada > LIMITES.oleadaMax) return { ok: false, motivo: 'OLEADA_IMPOSIBLE' };
+  if (d.duracion_s < 1 || d.duracion_s > LIMITES.duracionMaxS) return { ok: false, motivo: 'DURACION_IMPOSIBLE' };
+
+  if (d.tiempo_con_2plus_s / d.duracion_s < LIMITES_SQUAD.minFraccionConDosJugadores) {
+    return { ok: false, motivo: 'SALA_SIN_JUGADORES', detalle: 'menos del 60% con 2+ jugadores' };
+  }
+
+  const maxKillsAbs = Math.ceil(LIMITES.killsMax * LIMITES_SQUAD.factorKillsMaximas(d.tamano));
+  if (d.kills > maxKillsAbs) return { ok: false, motivo: 'DEMASIADAS_BAJAS' };
+
+  if (d.mejor_combo > d.kills) return { ok: false, motivo: 'COMBO_IMPOSIBLE' };
+  const esperada = puntuacionEsperada(d.modo, d);
+  if (esperada === null) return { ok: false, motivo: 'MODO_SIN_REGLAS' };
+  if (d.puntuacion !== esperada) return { ok: false, motivo: 'PUNTUACION_INCOHERENTE', detalle: `esperada ${esperada}` };
+
+  const maxKps = LIMITES.killsPorSegundoMax * LIMITES_SQUAD.factorKillsPorSegundo(d.tamano);
+  if (d.kills / d.duracion_s > maxKps) return { ok: false, motivo: 'DEMASIADAS_BAJAS_POR_SEGUNDO' };
+
+  const maxKillsOleada = Math.ceil(killsMaximas(d.oleada) * LIMITES_SQUAD.factorKillsMaximas(d.tamano));
+  if (d.kills > maxKillsOleada) return { ok: false, motivo: 'DEMASIADAS_BAJAS_PARA_LA_OLEADA' };
+
+  const minimo = duracionMinimaS(d.oleada) * LIMITES_SQUAD.margenTiempo;
+  if (d.duracion_s < minimo) return { ok: false, motivo: 'OLEADA_DEMASIADO_RAPIDA', detalle: `mínimo ${Math.ceil(minimo)} s` };
+
+  const maxFichas = fichasMaximas(d.oleada, d.kills) * LIMITES_SQUAD.factorFichas(d.tamano);
+  if (d.fichas > maxFichas) return { ok: false, motivo: 'FICHAS_IMPOSIBLES' };
+
+  return { ok: true, datos: d };
+}

@@ -10,8 +10,8 @@
 //    rápido y el juego sigue.
 // =============================================================
 
-const URL_SUPABASE = (import.meta.env.VITE_SUPABASE_URL ?? '').trim();
-const CLAVE = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();
+const URL_SUPABASE = (import.meta.env?.VITE_SUPABASE_URL ?? '').trim();
+const CLAVE = (import.meta.env?.VITE_SUPABASE_ANON_KEY ?? '').trim();
 const TIMEOUT_MS = 10000;
 
 /** ¿Es una clave de servidor? (service_role JWT o sb_secret_...) */

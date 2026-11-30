@@ -64,6 +64,8 @@ export class Account {
   }
 
   get signedIn() { return this.state === 'signedIn'; }
+  get isAnonymous() { return Boolean(this.user?.is_anonymous); }
+  get hasSession() { return Boolean(this.user); }
   get enabled() { return this.state !== 'disabled'; }
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -72,7 +74,7 @@ export class Account {
   _set(state, user = this.user) {
     this.state = state;
     this.user = user;
-    this.username = user ? (user.user_metadata?.username ?? this.username) : null;
+    this.username = user && !user.is_anonymous ? (user.user_metadata?.username ?? this.username) : null;
     this._emit();
   }
 
@@ -91,6 +93,10 @@ export class Account {
         // Sin await dentro del callback (recomendación de supabase-js)
         if (event === 'PASSWORD_RECOVERY') { this._set('recovery', session?.user ?? null); return; }
         if (session?.user) {
+          if (session.user.is_anonymous) {
+            if (this.state !== 'recovery') this._set('guest', session.user);
+            return;
+          }
           if (this.state !== 'recovery') this._set('signedIn', session.user);
           if (event === 'SIGNED_IN' || event === 'USER_UPDATED') setTimeout(() => this._loadProfile(), 0);
         } else if (event === 'SIGNED_OUT') {
@@ -99,8 +105,12 @@ export class Account {
       });
       const { data } = await this.client.auth.getSession(); // lee localStorage: funciona sin internet
       if (data?.session?.user) {
-        if (this.state === 'loading') this._set('signedIn', data.session.user);
-        this._loadProfile();
+        if (data.session.user.is_anonymous) {
+          if (this.state === 'loading') this._set('guest', data.session.user);
+        } else {
+          if (this.state === 'loading') this._set('signedIn', data.session.user);
+          this._loadProfile();
+        }
       } else if (this.state === 'loading') {
         this._set(ls.get(GUEST_KEY) ? 'guest' : 'signedOut', null);
       }
@@ -113,7 +123,7 @@ export class Account {
 
   /** Nombre definitivo desde la tabla profiles (si hay red). */
   async _loadProfile() {
-    if (!this.client || !this.user) return;
+    if (!this.client || !this.user || this.user.is_anonymous) return;
     try {
       const { data, error } = await this.client.from('profiles').select('username').eq('id', this.user.id).maybeSingle();
       if (!error && data?.username && data.username !== this.username) {
@@ -220,7 +230,39 @@ export class Account {
 
   playAsGuest() {
     ls.set(GUEST_KEY, '1');
-    if (!this.signedIn) this._set(this.enabled ? 'guest' : 'disabled', null);
+    if (!this.signedIn) {
+      if (this.state !== 'guest') this._set(this.enabled ? 'guest' : 'disabled', this.user);
+      if (this.enabled && !this.user) this.ensureAnonSession().catch(() => {});
+    }
+  }
+
+  /**
+   * Garantiza una sesión válida (cuenta normal o anónima via signInAnonymously)
+   * para poder enviar informes de partidas cooperativas (SQUAD).
+   */
+  async ensureAnonSession() {
+    if (!onlineConfigurado) return { ok: false, offline: true };
+    if (this.state === 'loading') await this.init();
+    if (this.user) return { ok: true, user: this.user, isAnonymous: this.isAnonymous };
+    if (this._anonPromise) return this._anonPromise;
+    this._anonPromise = (async () => {
+      try {
+        const sb = await this._requireClient();
+        const { data, error } = await sb.auth.signInAnonymously();
+        if (error) return { ok: false, error: mensajeDeError(error), offline: esErrorDeRed(error) };
+        if (data?.user) {
+          ls.set(GUEST_KEY, '1');
+          this._set('guest', data.user);
+          return { ok: true, user: data.user, isAnonymous: true };
+        }
+        return { ok: false, error: 'No se pudo iniciar la sesión de invitado.' };
+      } catch (err) {
+        return { ok: false, error: mensajeDeError(err), offline: esErrorDeRed(err) };
+      } finally {
+        this._anonPromise = null;
+      }
+    })();
+    return this._anonPromise;
   }
 
   /** Elimina la cuenta y todos sus datos en el servidor (Edge Function eliminar-cuenta). */
