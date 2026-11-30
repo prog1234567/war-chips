@@ -438,8 +438,10 @@ export class EnemyManager {
         e.vel.y -= 20 * dt;
         e.position.addScaledVector(e.vel, dt);
         e.soldier.animate(dt, 0, false);
-        if (e.position.y <= 0) {
-          e.position.y = 0;
+        // Aterriza sobre el suelo o sobre la rampa de una duna
+        const landY = world.rampHeightAt(e.position.x, e.position.z);
+        if (e.position.y <= landY) {
+          e.position.y = landY;
           e.state = 'active';
           e.lastX = e.position.x;
           e.lastZ = e.position.z;
@@ -521,6 +523,9 @@ export class EnemyManager {
         e.position.z = Math.max(-lim, Math.min(lim, e.position.z));
       } else {
         world.resolveCircle(e.position, e.radius, 0, e.height);
+        // Subir dunas: los pies siguen la rampa (suavizado para evitar saltos)
+        const gy = world.rampHeightAt(e.position.x, e.position.z);
+        e.position.y += (gy - e.position.y) * Math.min(1, 15 * dt);
       }
 
       // Velocidad real (para que la animación de caminar encaje)
@@ -551,7 +556,7 @@ export class EnemyManager {
       const dx = p.x - e.position.x;
       const dz = p.z - e.position.z;
       const d = Math.hypot(dx, dz);
-      if (d < e.radius + player.radius + 0.15 && p.y < e.height && d > 0.001) {
+      if (d < e.radius + player.radius + 0.15 && p.y < e.position.y + e.height && d > 0.001) {
         if (e.cfg.cloak) e.revealT = e.cfg.cloak.revealTime;
         this.onPlayerContact?.(e, dx / d, dz / d);
       }
@@ -564,10 +569,14 @@ export class EnemyManager {
       c.vel.z *= Math.exp(-5 * dt);
       c.position.x += c.vel.x * dt;
       c.position.z += c.vel.z * dt;
-      // Si murió en el aire (saltando el muro o un dron), cae al suelo
-      if (c.soldier.deathT < CONFIG.enemies.corpseTime && c.position.y > 0) {
+      // Si murió en el aire (saltando el muro o un dron), cae hasta el suelo o la duna
+      const gy = world.rampHeightAt(c.position.x, c.position.z);
+      if (c.soldier.deathT < CONFIG.enemies.corpseTime && c.position.y > gy) {
         c.vel.y -= 20 * dt;
-        c.position.y = Math.max(0, c.position.y + c.vel.y * dt);
+        c.position.y = Math.max(gy, c.position.y + c.vel.y * dt);
+        if (c.position.y <= gy) c.vel.y = 0;
+      } else if (c.position.y < gy) {
+        c.position.y = gy; // arrastrado por el impacto hasta la ladera
       }
       world.resolveCircle(c.position, c.radius, 0, 0.5);
       if (c.soldier.updateDeath(dt)) {

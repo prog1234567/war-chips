@@ -1144,6 +1144,11 @@ export class World {
     return best;
   }
 
+  /** Altura de las rampas (dunas) en (x, z). Los enemigos la usan para subirlas. */
+  rampHeightAt(x, z) {
+    return this.dunes.length ? this._duneHeightAt(x, z) : 0;
+  }
+
   /** Tienda de campaña tipo A. */
   tent(x, z, ry, color = 0x6b6446) {
     const g = this.group(x, 0, z, ry);
@@ -1453,11 +1458,11 @@ export class World {
   }
 
   /** ¿Está un punto dentro de algo sólido? (para las balas enemigas) */
-  pointBlocked(p) {
+  pointBlocked(p, ignoreDunes = false) {
     if (p.y < 0 || Math.abs(p.x) > this.half || Math.abs(p.z) > this.half) {
       return p.y < CONFIG.arena.wallHeight;
     }
-    if (this.dunes.length && p.y < this._duneHeightAt(p.x, p.z)) return true;
+    if (!ignoreDunes && this.dunes.length && p.y < this._duneHeightAt(p.x, p.z)) return true;
     for (const b of this.colliders) {
       if (b.active === false) continue;
       if (p.y <= b.minY || p.y >= b.maxY) continue;
