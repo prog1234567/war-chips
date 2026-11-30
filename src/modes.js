@@ -81,7 +81,7 @@ registerMode({
 });
 
 // =============================================================
-//  COOPERATIVO ONLINE (2-4 jugadores) — Fase 1: salas, red y movimiento
+//  COOPERATIVO ONLINE (2-4 jugadores) — Fase 2: combate autoritativo
 // =============================================================
 registerMode({
   id: 'coop',
@@ -89,24 +89,39 @@ registerMode({
   name: 'COOPERATIVO ONLINE',
   subtitle: 'ESCUADRÓN · 2-4 JUGADORES',
   icon: '🛡',
-  description: 'Despliega en sala privada por código con hasta 3 aliados en tiempo real (Fase 1: movimiento y fuego aliado).',
+  description: 'Combate cooperativo por oleadas (2-4 jugadores) con escalado, derribo/reanimación, combo grupal y botín compartido.',
   status: 'available',
   onlineRanking: false,
   roulette: CONFIG.modes.arcade.roulette,
 
   start(ctx) {
-    // Fase 1: arena libre sin oleadas ni enemigos sincronizados todavía
     ctx.waves.reset();
-    ctx.waves.locked = true;
+    if (ctx.isCoopHost?.()) {
+      ctx.waves.locked = false;
+      ctx.waves.coopScale = ctx.getCoopScale?.() ?? null;
+      ctx.waves.getTargets = () => ctx.getCoopTargets?.() ?? [ctx.player];
+    } else {
+      ctx.waves.locked = true;
+    }
   },
 
-  update(_dt, ctx) {
-    const n = ctx.coopPlayerCount?.() ?? 1;
-    ctx.ui.setStatus(`COOPERATIVO · ${n} EN SALA`);
+  update(dt, ctx) {
+    const { waves, ui } = ctx;
+    if (ctx.isCoopHost?.()) {
+      waves.update(dt);
+      ctx.syncCoopWave?.(dt);
+      if (waves.state === 'intermission') {
+        ui.setStatus(waves.wave === 0
+          ? `PRIMERA OLEADA EN ${Math.ceil(waves.timer)}`
+          : `SIGUIENTE OLEADA EN ${Math.ceil(waves.timer)}`);
+      } else {
+        ui.setStatus(`HOSTILES: ${waves.remaining}`);
+      }
+    }
   },
 
   end() {
-    // Fase 1: las partidas cooperativas todavía no envían datos al ranking
+    // Fase 2: las partidas cooperativas todavía no envían datos al ranking
     return null;
   },
 });

@@ -404,7 +404,7 @@ export class ChestSystem {
   }
 
   /** Crea una caja de suministros en el suelo (enemigos, entregas desde el cielo). */
-  spawnDrop(px, pz, rarity = 'common') {
+  spawnDrop(px, pz, rarity = 'common', lootId = null) {
     const lim = this.world.half - 1.4;
     const x = Math.max(-lim, Math.min(lim, px));
     const z = Math.max(-lim, Math.min(lim, pz));
@@ -413,9 +413,23 @@ export class ChestSystem {
       this.scene,
       null
     );
+    crate.lootId = lootId;
     this.droppedChests.push(crate);
     this.effects.confetti(crate.topPos, CONFIG.chests.rarities[rarity].hex, 14);
     return crate;
+  }
+
+  findDropById(lootId) {
+    return this.droppedChests.find((c) => c.lootId === lootId) ?? null;
+  }
+
+  /** Abre visualmente una caja recogida por otro jugador en cooperativo (sin otorgar premio local). */
+  openRemoteDrop(lootId) {
+    const crate = this.findDropById(lootId);
+    if (!crate || crate.state !== 'idle') return false;
+    crate.remoteVisualOnly = true;
+    crate.startOpen();
+    return true;
   }
 
   /** Devuelve el cofre interactuable más cercano al jugador, o null si no hay ninguno en rango. */
@@ -558,12 +572,14 @@ export class ChestSystem {
         if (c.animT >= susp) {
           c.state = 'open';
           c.animT = 0;
-          const detail = this.onReward?.(c.reward, c.rarity, c) ?? '';
-          this.overlay.reveal(c.rarity, c.reward, detail);
-          sfx.chestReveal(rCfg.tier);
-          this.effects.addTrauma(0.2 + rCfg.tier * 0.15);
+          if (!c.remoteVisualOnly) {
+            const detail = this.onReward?.(c.reward, c.rarity, c) ?? '';
+            this.overlay.reveal(c.rarity, c.reward, detail);
+            sfx.chestReveal(rCfg.tier);
+            this.effects.addTrauma(0.2 + rCfg.tier * 0.15);
+            this.effects.flashLight(c.topPos, rCfg.hex, 35 + rCfg.tier * 18, 0.55);
+          }
           this.effects.confetti(c.topPos, rCfg.hex, 28 + rCfg.tier * 18);
-          this.effects.flashLight(c.topPos, rCfg.hex, 35 + rCfg.tier * 18, 0.55);
         }
         continue;
       }

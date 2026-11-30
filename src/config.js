@@ -289,6 +289,36 @@ export const CONFIG = {
     },
   },
 
+  // --- Cooperativo online (balance, escalado por equipo, derribo/reanimación y combo grupal) ---
+  coop: {
+    scaling: {
+      extraCountPerPlayer: 0.45,       // +45% de enemigos por aliado (2j=1.45x, 3j=1.9x, 4j=2.35x)
+      extraHealthPerPlayer: 0.35,      // +35% de vida en enemigos normales por aliado
+      extraBossHealthPerPlayer: 0.6,   // +60% de vida en jefes y comandantes por aliado
+      extraMaxAlivePerPlayer: 6,       // +6 enemigos vivos simultáneos por aliado
+    },
+    difficulties: {
+      easy:    { label: 'FÁCIL',   healthMul: 0.85, damageMul: 0.8,  countMul: 0.85, speedMul: 0.95 },
+      normal:  { label: 'NORMAL',  healthMul: 1.0,  damageMul: 1.0,  countMul: 1.0,  speedMul: 1.0  },
+      hard:    { label: 'DURO',    healthMul: 1.25, damageMul: 1.2,  countMul: 1.15, speedMul: 1.08 },
+      extreme: { label: 'EXTREMO', healthMul: 1.55, damageMul: 1.45, countMul: 1.3,  speedMul: 1.15 },
+    },
+    downedTime: 22,                    // segundos en el suelo antes de morir si no te reaniman
+    reviveTime: 2.6,                   // segundos manteniendo [E] cerca para reanimar
+    reviveRange: 3.0,                  // distancia máxima (m) para reanimar a un aliado
+    reviveHealthFrac: 0.45,            // fracción de vida al despertar tras ser reanimado
+    respawnHealthFrac: 0.75,           // fracción de vida al reaparecer en la siguiente oleada
+    teamCombo: {
+      window: 4.5,                     // segundos para encadenar bajas entre todo el equipo
+      killsPerBonus: 5,                // bajas por nivel de bonus grupal
+      bonusPerTier: 0.15,              // +15% fichas extra por nivel de combo de equipo
+      maxTier: 5,                      // tope de nivel (+75% fichas)
+    },
+    enemySyncHz: 18,                   // instantáneas de enemigos por segundo (15-20 Hz)
+    maxSnapshotEnemies: 48,
+    lagWarnMs: 3200,                   // aviso de lag si no llegan paquetes del anfitrión
+  },
+
   // --- Ruleta de campaña (entre oleadas, fichas virtuales) ---
   roulette: {
     openDelay: 2.0,           // segundos tras el banner "OLEADA SUPERADA"

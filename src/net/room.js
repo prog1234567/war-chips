@@ -144,6 +144,11 @@ export class RoomManager {
         pingMs: 0,
         isHost: true,
         connected: true,
+        status: 'alive',
+        health: 100,
+        maxHealth: 100,
+        shield: 0,
+        downTimer: 0,
       }];
       this.status = 'lobby';
       this._startPingSync();
@@ -268,12 +273,13 @@ export class RoomManager {
 
     this.transport.onPeerDisconnected = (peerId) => {
       if (this.isHost) {
+        const left = this.players.find((p) => p.id === peerId);
         const before = this.players.length;
         this.players = this.players.filter((p) => p.id !== peerId);
         if (this.players.length !== before) {
           this._broadcastRoomState();
           this._emit();
-          this.onPeerLeft?.(peerId);
+          this.onPeerLeft?.(peerId, left?.name ?? null);
         }
       } else if (peerId === this.hostId) {
         if (this._pendingJoinReject) {
@@ -317,6 +323,11 @@ export class RoomManager {
           pingMs: this.transport.peers.get(peerId)?.pingMs ?? null,
           isHost: false,
           connected: true,
+          status: 'alive',
+          health: 100,
+          maxHealth: 100,
+          shield: 0,
+          downTimer: 0,
         });
       }
 
@@ -335,12 +346,27 @@ export class RoomManager {
     // Solo el anfitrión reenvía STATE / FIRE del cliente al resto con el id autenticado del emisor
     if (msg.t === MSG.STATE || msg.t === MSG.FIRE) {
       if (this.status !== 'playing') return;
+      if (msg.t === MSG.STATE) {
+        const p = this.players.find((pl) => pl.id === peerId);
+        if (p) {
+          p.health = msg.health;
+          p.maxHealth = msg.maxHealth;
+          p.shield = msg.shield;
+        }
+      }
       const relayed = { ...msg, id: peerId };
       this.transport.broadcast(msg.t, relayed, {
         reliable: msg.t === MSG.FIRE,
         excludeId: peerId,
       });
       this.onGameMessage?.(peerId, relayed);
+      return;
+    }
+
+    // Solicitudes autoritativas de combate y botín hacia el anfitrión
+    if (msg.t === MSG.SHOT_REQ || msg.t === MSG.GRENADE_REQ || msg.t === MSG.LOOT_CLAIM) {
+      if (this.status !== 'playing') return;
+      this.onGameMessage?.(peerId, msg);
     }
   }
 
@@ -361,14 +387,14 @@ export class RoomManager {
         break;
 
       case MSG.ROOM_STATE: {
-        const prevIds = new Set(this.players.map((p) => p.id));
+        const prevMap = new Map(this.players.map((p) => [p.id, p]));
         this.mapId = msg.mapId;
         this.difficulty = msg.difficulty;
         this.status = msg.status;
         this.players = msg.players;
         const curIds = new Set(this.players.map((p) => p.id));
-        for (const id of prevIds) {
-          if (!curIds.has(id) && id !== this.localId) this.onPeerLeft?.(id);
+        for (const [id, oldP] of prevMap) {
+          if (!curIds.has(id) && id !== this.localId) this.onPeerLeft?.(id, oldP?.name ?? null);
         }
         this._emit();
         break;
@@ -378,6 +404,10 @@ export class RoomManager {
         this.mapId = msg.mapId;
         this.difficulty = msg.difficulty;
         this.status = 'playing';
+        for (const p of this.players) {
+          p.status = 'alive';
+          p.downTimer = 0;
+        }
         this._emit();
         this.onGameStart?.(msg);
         break;
@@ -385,7 +415,22 @@ export class RoomManager {
       case MSG.STATE:
       case MSG.FIRE:
         if (this.status === 'playing' && msg.id && msg.id !== this.localId) {
+          if (msg.t === MSG.STATE) {
+            const p = this.players.find((pl) => pl.id === msg.id);
+            if (p) {
+              p.health = msg.health;
+              p.maxHealth = msg.maxHealth;
+              p.shield = msg.shield;
+            }
+          }
           this.onGameMessage?.(msg.id, msg);
+        }
+        break;
+
+      default:
+        // Todos los mensajes autoritativos del anfitrión en partida (enemigos, daño, botín, oleadas...)
+        if (this.status === 'playing') {
+          this.onGameMessage?.(peerId, msg);
         }
         break;
     }
@@ -439,6 +484,28 @@ export class RoomManager {
     } else if (this.hostId) {
       this.transport.sendTo(this.hostId, MSG.FIRE, fireEvent, true);
     }
+  }
+
+  sendToHost(type, payload = {}, reliable = true) {
+    if (!this.inRoom || this.isHost || !this.hostId) return false;
+    return this.transport.sendTo(this.hostId, type, payload, reliable);
+  }
+
+  sendToPeer(peerId, type, payload = {}, reliable = true) {
+    if (!this.inRoom || !this.isHost) return false;
+    return this.transport.sendTo(peerId, type, payload, reliable);
+  }
+
+  broadcastHost(type, payload = {}, opts = { reliable: true }) {
+    if (!this.inRoom || !this.isHost) return;
+    this.transport.broadcast(type, payload, opts);
+  }
+
+  getHostSilenceMs() {
+    if (this.isHost || !this.hostId) return 0;
+    const peer = this.transport.peers.get(this.hostId);
+    if (!peer) return 0;
+    return Math.max(0, Date.now() - peer.lastSeen);
   }
 
   getDebugStats() {

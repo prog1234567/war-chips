@@ -47,7 +47,8 @@ import { PerfPanel } from './perfPanel.js';
 import { AutoTest } from './autotest.js';
 import { OnlineUI } from './online/ui.js';
 import { RoomManager } from './net/room.js';
-import { CoopSync } from './net/sync.js';
+import { CoopSync, computeCoopScaling } from './net/sync.js';
+import { MSG } from './net/protocol.js';
 import { CoopLobbyUI } from './coopLobby.js';
 
 // Ocultar pantalla de carga inicial tan pronto como el módulo principal empiece a ejecutarse
@@ -200,7 +201,7 @@ const coopLobby = new CoopLobbyUI({
   },
 });
 coopRoom.onGameMessage = (senderId, msg) => coopSync.handleMessage(senderId, msg, player.position);
-coopRoom.onPeerLeft = (peerId) => coopSync.removePlayer(peerId);
+coopRoom.onPeerLeft = (peerId, name) => coopSync.removePlayer(peerId, name);
 const _onLobbyRoomError = coopRoom.onError;
 coopRoom.onError = (code, msg) => {
   if (game.modeId === 'coop' && (fsm.is(STATES.PLAYING) || fsm.is(STATES.PAUSED))) {
@@ -213,6 +214,104 @@ coopSync.onRemoteFire = ({ from, to, color, weaponId, dist }) => {
   weapons.spawnTracer(from, to, color);
   if (dist < 45) sfx.shot(weaponId);
 };
+coopSync.onRemoteHitResult = ({ dealt, x, y, z, kind, killed }) => {
+  ui.damageNumber(new THREE.Vector3(x, y, z), dealt, kind);
+  ui.hitMarker(killed);
+  sfx.hit(kind === 'head' || kind === 'crit');
+};
+coopSync.onRemoteEnemyKill = () => {
+  game.kills++;
+  sfx.kill(1);
+  player.punchFov(CONFIG.combo.killFovPunch);
+  if (perks.hasFlag('killHeal')) healPlayer(5);
+  if (perks.hasFlag('killDash')) player.dashCooldown = Math.max(0, player.dashCooldown - 1);
+  const c = combo.registerKill();
+  const color = comboColor(c.level);
+  ui.comboPulse(c.levelUp);
+  if (c.levelUp) {
+    ui.comboFlash(color, CONFIG.combo.levelUpFlash);
+    effects.addTrauma(CONFIG.combo.levelUpTrauma);
+    sfx.comboUp(c.level);
+    fx.spike = 1;
+  }
+  if (c.streak) {
+    ui.streak(c.streak, color, c.streakIndex);
+    sfx.streak(c.streakIndex);
+  }
+};
+coopSync.onPlayerDamage = (amount, kx, kz, kforce) => hurtPlayer(amount, kx, kz, kforce);
+coopSync.onLocalDowned = () => {
+  player.health = 0;
+  player.downed = true;
+  ui.setHealth(0, player.maxHealth);
+  ui.toast('⚠ ESTÁS DERRIBADO · Espera reanimación', '#ff6e61');
+};
+coopSync.onLocalRevived = (healthFrac, reviverName) => {
+  player.downed = false;
+  player.health = Math.max(1, Math.round(player.maxHealth * healthFrac));
+  player.invulnerable = 2.0;
+  weapons.root.visible = true;
+  ui.setHealth(player.health, player.maxHealth);
+  ui.screenFlash('#7dff6a', 0.45, 500);
+  ui.toast(`✚ Reanimado por ${reviverName}`, '#7dff6a');
+  sfx.revive();
+};
+coopSync.onLocalDied = () => {
+  player.downed = false;
+  player.health = 0;
+  weapons.root.visible = false;
+  ui.setHealth(0, player.maxHealth);
+  ui.toast('☠ HAS CAÍDO · Modo espectador hasta la siguiente oleada', '#ff4d4d');
+};
+coopSync.onLocalRespawn = ({ x, z, yaw, healthFrac }) => {
+  player.downed = false;
+  player.placeAt({ x, z, yaw });
+  player.health = Math.max(1, Math.round(player.maxHealth * healthFrac));
+  player.invulnerable = 2.5;
+  weapons.root.visible = true;
+  ui.setHealth(player.health, player.maxHealth);
+  ui.screenFlash('#7dff6a', 0.5, 600);
+  ui.toast('★ ¡DESPLIEGUE DE REFUERZO!', '#7dff6a');
+};
+coopSync.onCoinGrant = (amount) => { addCoins(amount); sfx.coin(); };
+coopSync.onLootGrant = ({ rarity, rewardType }) => {
+  const pool = CONFIG.chests.rewards[rarity] ?? CONFIG.chests.rewards.common;
+  const reward = pool.find((r) => r.type === rewardType) ?? pool[0];
+  const detail = chests.onReward?.(reward, rarity, { isPaid: false }) ?? '';
+  sfx.chestReveal(CONFIG.chests.rarities[rarity]?.tier ?? 0);
+  ui.toast(`📦 ${reward.label}${detail ? ` · ${detail}` : ''}`, CONFIG.chests.rarities[rarity]?.color ?? '#ffd23a');
+};
+coopSync.onWaveSync = (msg) => {
+  const prevWave = waves.wave;
+  waves.wave = msg.wave;
+  waves.state = msg.state;
+  waves.timer = msg.timer;
+  ui.setWave(msg.wave);
+  ui.setWaveModifier(msg.labels ?? []);
+  if (msg.wave > prevWave && msg.state === 'spawning') {
+    const sub = msg.hasBoss ? '⚠ ALERTA: JEFE COMANDANTE EN EL SECTOR' : (msg.wave === 1 ? 'Contacto en el perímetro' : 'Refuerzos enemigos en camino');
+    ui.showBanner(`OLEADA ${msg.wave}`, sub);
+    sfx.waveStart();
+    music.setWave(msg.wave);
+    music.setCombat(true);
+  } else if (msg.state === 'intermission' && prevWave > 0 && msg.wave === prevWave && msg.timer > CONFIG.waves.intermission - 0.6) {
+    ui.showBanner('OLEADA SUPERADA', `Oleada ${msg.wave} completada`);
+    sfx.waveClear();
+    music.setCombat(false);
+    coins.attractAllCoins();
+  }
+  ui.setStatus(msg.state === 'intermission'
+    ? (msg.wave === 0 ? `PRIMERA OLEADA EN ${Math.ceil(msg.timer)}` : `SIGUIENTE OLEADA EN ${Math.ceil(msg.timer)}`)
+    : `HOSTILES: ${msg.remaining}`);
+};
+coopSync.onTeamMessage = (text, color) => ui.pushCoopFeed(text, color);
+coopSync.onGameOver = ({ reason }) => {
+  if (fsm.is(STATES.PLAYING)) finishRun(reason || 'squad_down');
+};
+coopSync.bindSystems({
+  enemies, bullets, enemyGrenades, grenades, coins, chests, effects, world, waves, sfx,
+  getRunTime: () => game.runTime,
+});
 
 function applyLoadoutToSystems() {
   const mods = progression.getLoadoutModifiers();
@@ -697,7 +796,9 @@ weapons.onHits = (hits, dir, inst, { charge = 1 } = {}) => {
   const st = perks.stats;
   // Gatillo dorado: la última bala del cargador hace triple daño
   const mul = damageMul() * (perks.hasFlag('lastBullet') && inst.mag === 0 ? 3 : 1);
+  const isCoopClient = game.modeId === 'coop' && !coopRoom.isHost;
   const perEnemy = new Map(); // agrupa perdigones: un número de daño por enemigo
+  const remoteHits = [];
   for (const hit of hits) {
     const data = hit.object.userData;
     if (!data.enemy) {
@@ -712,10 +813,17 @@ weapons.onHits = (hits, dir, inst, { charge = 1 } = {}) => {
       if (barrel && !barrel.exploded && world.detonateExplosive(barrel)) {
         explode(barrel.pos, barrel.radius, barrel.damage, true);
       }
-      if (inst.def.splash) explode(hit.point, inst.def.splash.radius, inst.def.damage * inst.def.splash.factor * mul, false);
+      if (!isCoopClient && inst.def.splash) explode(hit.point, inst.def.splash.radius, inst.def.damage * inst.def.splash.factor * mul, false);
       continue;
     }
     const head = data.part === 'head';
+    if (isCoopClient) {
+      if (data.remoteEid) {
+        remoteHits.push({ eid: data.remoteEid, part: head ? 'head' : 'body', point: hit.point });
+        effects.impact(hit.point, data.enemy.cfg.armor > 0 ? 'armor' : 'soldier', data.enemy.cfg.uniform);
+      }
+      continue;
+    }
     const { damage, crit } = weapons.rollDamage(inst, head, mul, charge);
     const agg = perEnemy.get(data.enemy) || { damage: 0, head: false, crit: false, point: hit.point };
     agg.damage += damage;
@@ -724,12 +832,26 @@ weapons.onHits = (hits, dir, inst, { charge = 1 } = {}) => {
     perEnemy.set(data.enemy, agg);
     effects.impact(hit.point, data.enemy.cfg.armor > 0 ? 'armor' : 'soldier', data.enemy.cfg.uniform);
   }
+  if (isCoopClient) {
+    if (remoteHits.length) {
+      coopSync.sendShotHits({
+        origin: player.position,
+        dir,
+        weaponId: inst.id,
+        hits: remoteHits,
+        charge,
+        lastBullet: perks.hasFlag('lastBullet') && inst.mag === 0,
+      });
+    }
+    return;
+  }
   let dealtTotal = 0;
   for (const [enemy, a] of perEnemy) {
     if (!enemy.alive) continue; // lo mató una explosión anterior de este mismo disparo
     let dmg = a.damage;
     if (st.executeBonus > 0 && enemy.health / enemy.maxHealth < 0.3) dmg *= 1 + st.executeBonus;
     const { killed, dealt, blocked } = enemies.damage(enemy, dmg, dir.x, dir.z);
+    if (game.modeId === 'coop') enemies.recordPeerDamage(enemy, coopRoom.localId, dealt);
     dealtTotal += dealt;
     ui.damageNumber(a.point, dealt, blocked ? 'blocked' : a.head ? 'head' : a.crit ? 'crit' : 'normal');
     if (blocked) effects.impact(a.point, 'armor', 0x2b3440);
@@ -792,7 +914,13 @@ function chainLightning(start, fromPoint, jumps, range, damage, falloff, stun) {
   if (hit.size > 1) sfx.zap();
 }
 
-weapons.onLaunch = (origin, dir, inst) => grenades.launch(origin, dir, inst);
+weapons.onLaunch = (origin, dir, inst) => {
+  if (game.modeId === 'coop' && !coopRoom.isHost) {
+    coopSync.sendLaunchGrenade({ origin, dir, weaponId: inst.id });
+    return;
+  }
+  grenades.launch(origin, dir, inst);
+};
 weapons.onChange = () => ui.setWeapons(weapons.inventory, weapons.index);
 weapons.onEmpty = () => sfx.empty();
 weapons.onReload = () => sfx.reload();
@@ -817,17 +945,36 @@ function explode(pos, radius, damage, big, skip = null, playerDamage = 0) {
   if (damage > 0) enemies.hearNoise(pos.x, pos.z, 45);
   effects.explosion(pos, radius, big);
   sfx.explosion(big);
+  if (game.modeId === 'coop' && coopRoom.isHost) {
+    coopRoom.broadcastHost(MSG.ENEMY_EXPLODE, {
+      x: Number(pos.x.toFixed(2)), y: Number(pos.y.toFixed(2)), z: Number(pos.z.toFixed(2)),
+      radius: Number(radius.toFixed(2)), big: Boolean(big),
+    }, { reliable: true });
+  }
   if (big) {
     const dP = player.position.distanceTo(pos);
     effects.addTrauma(Math.max(0.1, 0.9 - dP / 25));
   }
   if (playerDamage > 0) {
-    _tmp.set(player.position.x, player.position.y + 1, player.position.z);
-    const d = _tmp.distanceTo(pos);
-    if (d < radius) {
-      const dx = player.position.x - pos.x, dz = player.position.z - pos.z;
-      const len = Math.hypot(dx, dz) || 1;
-      hurtPlayer(playerDamage * (1 - 0.6 * (d / radius)), dx / len, dz / len, 6);
+    if (game.modeId === 'coop' && coopRoom.isHost) {
+      for (const tgt of coopSync.getAliveTargets(player)) {
+        _tmp.set(tgt.position.x, tgt.position.y + 1, tgt.position.z);
+        const d = _tmp.distanceTo(pos);
+        if (d >= radius) continue;
+        const dx = tgt.position.x - pos.x, dz = tgt.position.z - pos.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const amt = playerDamage * (1 - 0.6 * (d / radius));
+        if (tgt.isLocal) hurtPlayer(amt, dx / len, dz / len, 6);
+        else coopRoom.sendToPeer(tgt.id, MSG.PLAYER_DAMAGE, { targetId: tgt.id, amount: amt, kx: dx / len, kz: dz / len, kforce: 6 }, true);
+      }
+    } else if (game.modeId !== 'coop') {
+      _tmp.set(player.position.x, player.position.y + 1, player.position.z);
+      const d = _tmp.distanceTo(pos);
+      if (d < radius) {
+        const dx = player.position.x - pos.x, dz = player.position.z - pos.z;
+        const len = Math.hypot(dx, dz) || 1;
+        hurtPlayer(playerDamage * (1 - 0.6 * (d / radius)), dx / len, dz / len, 6);
+      }
     }
   }
   if (damage <= 0) return; // solo daña al jugador (granada enemiga)
@@ -859,7 +1006,66 @@ enemies.onKill = (enemy, rewarded = true) => {
     explode(_arcFrom.clone(), xb.radius, xb.enemyDamage, true, enemy,
       Math.round(xb.damage * enemy.damageScale * (enemy.detonated ? 1 : 0.6)));
   }
-  if (!rewarded) return; // se ha inmolado: sin fichas, combo ni XP
+  if (!rewarded) {
+    if (game.modeId === 'coop' && coopRoom.isHost) {
+      coopRoom.broadcastHost(MSG.ENEMY_KILL, { eid: enemy.netId, killerId: null, dx: 0, dz: 0, rewarded: false }, { reliable: true });
+    }
+    return; // se ha inmolado: sin fichas, combo ni XP
+  }
+
+  if (game.modeId === 'coop' && coopRoom.isHost) {
+    const killerId = coopSync._currentKillerId ?? coopRoom.localId;
+    coopSync.registerHostKill(killerId);
+    coopRoom.broadcastHost(MSG.ENEMY_KILL, {
+      eid: enemy.netId,
+      killerId,
+      dx: Number((enemy.vel.x / 3).toFixed(2)),
+      dz: Number((enemy.vel.z / 3).toFixed(2)),
+      rewarded: true,
+    }, { reliable: true });
+
+    _tmp.set(enemy.position.x, Math.max(1.0 * s, enemy.position.y + 0.3), enemy.position.z);
+    const [min, max] = enemy.cfg.coins;
+    const baseCoins = min + Math.floor(Math.random() * (max - min + 1));
+    const n = Math.max(1, Math.round(baseCoins * coopSync.getTeamCoinBonusMul()));
+    const mult = killerId === coopRoom.localId ? combo.multiplier : 1;
+    const cid = coopSync.nextCoinGroupId();
+    coins.drop(_tmp, n, mult, cid);
+    coopRoom.broadcastHost(MSG.COIN_DROP, {
+      cid, x: Number(_tmp.x.toFixed(2)), y: Number(_tmp.y.toFixed(2)), z: Number(_tmp.z.toFixed(2)), count: n, value: mult,
+    }, { reliable: true });
+
+    const lid = coopSync.nextLootId();
+    const chance = CONFIG.chests.dropChances[enemy.type];
+    if (chance && Math.random() <= chance) {
+      const weights = CONFIG.chests.dropRarityWeights[enemy.type] ?? CONFIG.chests.dropRarityWeights.elite;
+      const entries = Object.entries(weights);
+      const tot = entries.reduce((sum, [, w]) => sum + w, 0);
+      let r = Math.random() * tot;
+      let rarity = entries[0][0];
+      for (const [k, w] of entries) { r -= w; if (r <= 0) { rarity = k; break; } }
+      chests.spawnDrop(enemy.position.x, enemy.position.z, rarity, lid);
+      coopRoom.broadcastHost(MSG.LOOT_SPAWN, {
+        lid, x: Number(enemy.position.x.toFixed(2)), z: Number(enemy.position.z.toFixed(2)), rarity,
+      }, { reliable: true });
+    }
+
+    if (killerId !== coopRoom.localId) return;
+    effects.addTrauma(CONFIG.effects.killTrauma * Math.min(2, s));
+    game.hitStop = CONFIG.effects.hitStopTime;
+    game.kills++;
+    sfx.kill(s);
+    player.punchFov(CONFIG.combo.killFovPunch);
+    if (perks.hasFlag('killHeal')) healPlayer(5);
+    if (perks.hasFlag('killDash')) player.dashCooldown = Math.max(0, player.dashCooldown - 1);
+    const c = combo.registerKill();
+    const color = comboColor(c.level);
+    ui.comboPulse(c.levelUp);
+    if (c.levelUp) { ui.comboFlash(color, CONFIG.combo.levelUpFlash); effects.addTrauma(CONFIG.combo.levelUpTrauma); sfx.comboUp(c.level); fx.spike = 1; }
+    if (c.streak) { ui.streak(c.streak, color, c.streakIndex); sfx.streak(c.streakIndex); }
+    return;
+  }
+
   effects.addTrauma(CONFIG.effects.killTrauma * Math.min(2, s));
   game.hitStop = CONFIG.effects.hitStopTime;
   game.kills++;
@@ -901,10 +1107,18 @@ enemies.onKill = (enemy, rewarded = true) => {
 
 enemies.onLand = (enemy) => effects.landDust(enemy.position, enemy.cfg.scale);
 
-enemies.onShoot = (origin, dir, speed, damage, style) => {
+enemies.onShoot = (origin, dir, speed, damage, style, enemy = null) => {
   bullets.fire(origin, dir, speed, damage, style);
   effects.flashLight(origin, style === 'drone' ? 0x60c0ff : 0xffa040, style === 'sniper' ? 14 : 6, 0.06);
   sfx.enemyShot(origin.distanceTo(player.position));
+  if (game.modeId === 'coop' && coopRoom.isHost) {
+    coopRoom.broadcastHost(MSG.ENEMY_SHOOT, {
+      eid: enemy?.netId ?? 1,
+      ox: Number(origin.x.toFixed(2)), oy: Number(origin.y.toFixed(2)), oz: Number(origin.z.toFixed(2)),
+      dx: Number(dir.x.toFixed(4)), dy: Number(dir.y.toFixed(4)), dz: Number(dir.z.toFixed(4)),
+      speed: Number(speed), damage: Math.round(damage), style: style ?? 'normal',
+    }, { reliable: false });
+  }
 };
 
 enemies.onTelegraph = (e, kind) => {
@@ -924,6 +1138,13 @@ enemies.onThrowGrenade = (e, tx, tz, cfg) => {
   e.soldier.muzzle.getWorldPosition(_gFrom);
   enemyGrenades.throw(_gFrom, tx, tz, cfg, world);
   sfx.throwGrenade();
+  if (game.modeId === 'coop' && coopRoom.isHost) {
+    const tidx = Math.max(0, Object.keys(CONFIG.enemies.types).indexOf(e.type));
+    coopRoom.broadcastHost(MSG.ENEMY_GRENADE, {
+      ox: Number(_gFrom.x.toFixed(2)), oy: Number(_gFrom.y.toFixed(2)), oz: Number(_gFrom.z.toFixed(2)),
+      tx: Number(tx.toFixed(2)), tz: Number(tz.toFixed(2)), typeIdx: tidx,
+    }, { reliable: true });
+  }
 };
 enemyGrenades.onExplode = (pos, cfg) => {
   const scale = 1 + Math.max(0, waves.wave - 1) * CONFIG.waves.damageScalePerWave;
@@ -961,6 +1182,7 @@ enemies.onStatusFx = (e, kind) => {
  */
 function hurtPlayer(amount, knockX = 0, knockZ = 0, knockForce = 0) {
   if (!fsm.is(STATES.PLAYING) || player.isDead) return;
+  if (game.modeId === 'coop' && coopSync.localStatus !== 'alive') return;
   // No recibes daño mientras juegas a la tragaperras o eliges mejora (el juego está "pausado")
   if (slots.busy || perkPicker.isOpen) return;
   if (game.godMode || buffs.has('invuln') || player.invulnerable > 0) return;
@@ -1001,15 +1223,41 @@ function hurtPlayer(amount, knockX = 0, knockZ = 0, knockForce = 0) {
       explode(_arcFrom.clone(), 6, 200, true);
       return;
     }
+    if (game.modeId === 'coop') {
+      if (coopRoom.isHost) {
+        coopSync.hostDownPlayer(coopRoom.localId);
+      } else {
+        coopSync.localStatus = 'downed';
+        coopSync.downTimer = CONFIG.coop.downedTime;
+        player.downed = true;
+        ui.toast('⚠ ESTÁS DERRIBADO · Espera reanimación', '#ff6e61');
+      }
+      return;
+    }
     finishRun('death');
   }
 }
 
-enemies.onPlayerContact = (enemy, dirX, dirZ) => {
-  hurtPlayer(enemy.meleeDamage, dirX, dirZ, CONFIG.player.knockbackForce * enemy.cfg.scale);
+enemies.onPlayerContact = (enemy, dirX, dirZ, target = null) => {
+  const kf = CONFIG.player.knockbackForce * enemy.cfg.scale;
+  if (target && !target.isLocal && game.modeId === 'coop' && coopRoom.isHost) {
+    coopRoom.sendToPeer(target.id, MSG.PLAYER_DAMAGE, {
+      targetId: target.id, amount: enemy.meleeDamage, kx: dirX, kz: dirZ, kforce: kf,
+    }, true);
+    return;
+  }
+  hurtPlayer(enemy.meleeDamage, dirX, dirZ, kf);
 };
 
-bullets.onHitPlayer = (damage) => hurtPlayer(damage);
+bullets.onHitPlayer = (damage, vel, target = null) => {
+  if (target && !target.isLocal && game.modeId === 'coop' && coopRoom.isHost) {
+    coopRoom.sendToPeer(target.id, MSG.PLAYER_DAMAGE, {
+      targetId: target.id, amount: damage, kx: 0, kz: 0, kforce: 0,
+    }, true);
+    return;
+  }
+  hurtPlayer(damage);
+};
 bullets.onImpact = (pos) => effects.impact(pos, 'world');
 
 // =============================================================
@@ -1049,7 +1297,20 @@ director.onLightning = () => {
 };
 director.onWeather = (overlay, k) => ui.setWeather(overlay, k);
 
-coins.onCollect = (value) => {
+coins.onCollect = (value, _pos, collectorTarget = null, netId = null) => {
+  if (game.modeId === 'coop' && coopRoom.isHost) {
+    const cidTarget = collectorTarget?.id ?? coopRoom.localId;
+    if (netId != null) {
+      coopRoom.broadcastHost(MSG.COIN_COLLECTED, { cid: netId, collectorId: cidTarget }, { reliable: false });
+    }
+    if (!collectorTarget || collectorTarget.isLocal) {
+      addCoins(value);
+      sfx.coin();
+    } else {
+      coopRoom.sendToPeer(collectorTarget.id, MSG.COIN_GRANT, { targetId: collectorTarget.id, amount: Math.max(1, Math.round(value)) }, true);
+    }
+    return;
+  }
   addCoins(value);
   sfx.coin();
 };
@@ -1279,6 +1540,10 @@ roulette.onClose = () => {
 //  Oleadas
 // =============================================================
 waves.onWaveStart = (n, hasBoss = false) => {
+  if (game.modeId === 'coop' && coopRoom.isHost) {
+    coopSync.hostRespawnDeadPlayers(world.getPlayerSpawn());
+    coopSync.broadcastWaveState(waves);
+  }
   ui.setWave(n);
   const mods = waves.activeModifiers?.labels ?? [];
   ui.setWaveModifier(mods);
@@ -1312,6 +1577,10 @@ waves.onWaveCleared = (n) => {
   }
   game.pendingRouletteWave = n;
   game.intermissionPending = true;
+  if (game.modeId === 'coop') {
+    if (coopRoom.isHost) coopSync.broadcastWaveState(waves);
+    return;
+  }
   waves.locked = true;
   if (game.mode?.roulette) {
     later(CONFIG.roulette.openDelay, () => {
@@ -1340,10 +1609,27 @@ waves.getPersistentModifiers = () => ({
   countMul: perks.stats.enemyCountMul,
 });
 
+let coopWaveSyncT = 0;
+let coopSpectateIdx = 0;
+let coopReviveHoldT = 0;
+let coopLastReviveTarget = null;
+const _specCamPos = new THREE.Vector3();
+const _specLookAt = new THREE.Vector3();
+
 const modeCtx = {
   world, player, weapons, enemies, bullets, grenades, coins, slots, chests, combo, buffs, effects, waves, ui,
   stats: game,
   coopPlayerCount: () => coopRoom.players.length,
+  isCoopHost: () => game.modeId === 'coop' && coopRoom.isHost,
+  getCoopScale: () => computeCoopScaling(coopRoom.players.length, coopRoom.difficulty),
+  getCoopTargets: () => coopSync.getAliveTargets(player),
+  syncCoopWave: (dt) => {
+    coopWaveSyncT += dt;
+    if (coopWaveSyncT >= 1.0) {
+      coopWaveSyncT = 0;
+      coopSync.broadcastWaveState(waves);
+    }
+  },
   endRun: (reason) => finishRun(reason),
 };
 
@@ -1661,6 +1947,8 @@ fsm.on(STATES.GAMEOVER, {
     ui.setRouletteMode(false);
     ui.setScope(false);
     ui.setHudMode('dim');
+    ui.clearCoopHud();
+    if (game.modeId === 'coop' && coopRoom.inRoom) coopRoom.leaveRoom();
     sfx.gameOver();
     music.stop();
     menu.showGameOver(result, { ...recordInfo, progressionSummary });
@@ -1682,6 +1970,11 @@ menu.onResume = () => {
 };
 menu.onRetry = () => {
   initAudio();
+  if (game.modeId === 'coop') {
+    fsm.set(STATES.MENU);
+    coopLobby.open('main');
+    return;
+  }
   fsm.set(STATES.PLAYING, { modeId: game.modeId, restart: true });
 };
 menu.onQuitToMenu = () => {
@@ -1867,18 +2160,42 @@ function updatePlaying(dt) {
     return;
   }
 
-  // Mientras juegas a la tragaperras, la ruleta, eliges mejora o cambias de mapa: no te mueves ni disparas
+  // Mientras juegas a la tragaperras, la ruleta, eliges mejora, cambias de mapa o estás caído/muerto: no te mueves ni disparas
+  const isCoop = game.modeId === 'coop';
+  const isCoopHost = isCoop && coopRoom.isHost;
+  const isCoopClient = isCoop && !coopRoom.isHost;
+  const coopStatus = isCoop ? coopSync.localStatus : 'alive';
   const busy = slots.busy || roulette.isOpen || game.transitioning || perkPicker.isOpen;
-  // Mundo congelado (enemigos y balas quietos)
-  const frozen = slots.busy || perkPicker.isOpen;
-  player.inputEnabled = !busy;
-  player.regenBlocked = busy;
+  const cantAct = busy || coopStatus !== 'alive';
+  // Mundo congelado (solo en solitario; en cooperativo el mundo sigue vivo)
+  const frozen = !isCoop && (slots.busy || perkPicker.isOpen);
+  player.inputEnabled = !cantAct;
+  player.downed = isCoop && coopStatus === 'downed';
+  player.regenBlocked = busy || coopStatus !== 'alive';
   player.focus = slots.focusPoint;
   player.zoomFov = slots.busy ? 50 : weapons.zoomFov;
   player.speedMul = (buffs.has('speed') ? CONFIG.buffs.speed.multiplier : 1) * perks.stats.moveSpeedMul;
   player.regenBonus = perks.stats.regen + (buffs.has('regenBoost') ? CONFIG.buffs.regenBoost.regen : 0);
 
   player.update(gameDt, world);
+
+  // Cámara de espectador si el jugador murió en cooperativo
+  let spectateName = '';
+  if (isCoop && coopStatus === 'dead') {
+    const specs = coopSync.getSpectateTargets();
+    if (specs.length) {
+      if (input.consumeClick() || input.consumePress('KeyD')) coopSpectateIdx = (coopSpectateIdx + 1) % specs.length;
+      if (input.consumePress('KeyA')) coopSpectateIdx = (coopSpectateIdx - 1 + specs.length) % specs.length;
+      const target = specs[coopSpectateIdx % specs.length];
+      spectateName = target.name;
+      const backX = Math.sin(target.curYaw) * 3.4;
+      const backZ = Math.cos(target.curYaw) * 3.4;
+      _specCamPos.set(target.curPos.x + backX, target.curPos.y + 2.1, target.curPos.z + backZ);
+      _specLookAt.set(target.curPos.x, target.curPos.y + 1.3, target.curPos.z);
+      camera.position.lerp(_specCamPos, Math.min(1, 10 * dt));
+      camera.lookAt(_specLookAt);
+    }
+  }
 
   // Agachado: más precisión y menos retroceso
   const crouch = CONFIG.movement.crouch;
@@ -1896,50 +2213,116 @@ function updatePlaying(dt) {
   }
 
   _rayTargets.length = 0;
-  for (let i = 0; i < enemies.bodies.length; i++) _rayTargets.push(enemies.bodies[i]);
+  const enemyHitboxes = isCoopClient ? coopSync.getRemoteEnemyBodies() : enemies.bodies;
+  for (let i = 0; i < enemyHitboxes.length; i++) _rayTargets.push(enemyHitboxes[i]);
   for (let i = 0; i < world.solidMeshes.length; i++) _rayTargets.push(world.solidMeshes[i]);
-  weapons.update(gameDt, input, _rayTargets, player, !busy);
+  weapons.update(gameDt, input, _rayTargets, player, !cantAct);
   if (!fsm.is(STATES.PLAYING)) return; // una explosión propia puede haber matado al jugador
-  if (game.modeId === 'coop') coopSync.update(dt, player, weapons.current?.id ?? 'rifle');
-  enemies.sightMul = director.sightMul;
-  enemies.hearMul = director.hearMul ?? 1;
-  if (!frozen) enemies.update(gameDt, player, world);
-  aiDebug.update(enemies);
-  if (!fsm.is(STATES.PLAYING)) return; // el contacto puede haber matado al jugador
-  if (!frozen) bullets.update(gameDt, player, world);
+
+  // Reanimación en cooperativo (mantener E cerca de un aliado derribado)
+  let revivingId = null;
+  let reviveUi = null;
+  if (isCoop && coopStatus === 'alive' && !busy) {
+    const revCand = coopSync.getReviveCandidate(player);
+    if (revCand) {
+      if (input.isDown('KeyE')) {
+        revivingId = revCand.player.id;
+        coopReviveHoldT = coopLastReviveTarget === revivingId ? coopReviveHoldT + dt : dt;
+        coopLastReviveTarget = revivingId;
+        reviveUi = { name: revCand.player.name, progress: Math.min(1, coopReviveHoldT / CONFIG.coop.reviveTime) };
+      } else {
+        coopReviveHoldT = 0;
+        coopLastReviveTarget = null;
+      }
+    } else {
+      coopReviveHoldT = 0;
+      coopLastReviveTarget = null;
+    }
+  } else {
+    coopReviveHoldT = 0;
+    coopLastReviveTarget = null;
+  }
+
+  if (isCoop) {
+    coopSync.update(dt, player, weapons.current?.id ?? 'rifle', { shieldVal: shield.value, revivingId });
+    // El anfitrión detecta cuando un cliente cae a 0 de vida
+    if (isCoopHost) {
+      for (const p of coopRoom.players) {
+        if (!p.isHost && p.status === 'alive' && p.health <= 0) {
+          coopSync.hostDownPlayer(p.id);
+        }
+      }
+    }
+  }
+
+  const coopTargets = isCoop ? coopSync.getAliveTargets(player) : null;
+  if (!isCoopClient) {
+    enemies.sightMul = director.sightMul;
+    enemies.hearMul = director.hearMul ?? 1;
+    if (!frozen) enemies.update(gameDt, isCoopHost ? coopTargets : player, world);
+    aiDebug.update(enemies);
+    if (!fsm.is(STATES.PLAYING)) return;
+  }
+  if (!frozen) bullets.update(gameDt, isCoopHost ? coopTargets : player, world, isCoopClient);
   if (!fsm.is(STATES.PLAYING)) return;
   if (!frozen) grenades.update(gameDt, world, enemies);
   if (!frozen) enemyGrenades.update(gameDt, world);
   if (!fsm.is(STATES.PLAYING)) return;
-  if (!frozen && !roulette.isOpen && !game.transitioning) {
+  if (!isCoopClient && !frozen && !roulette.isOpen && !game.transitioning) {
     director.update(gameDt, { waveActive: waves.state !== 'intermission', wave: waves.wave, player, world });
-    if (!fsm.is(STATES.PLAYING)) return; // un ataque aéreo puede haber matado al jugador
+    if (!fsm.is(STATES.PLAYING)) return;
   }
-  coins.update(gameDt, player);
+  coins.update(gameDt, isCoop ? coopTargets : player, isCoopClient);
   game.mode?.update(gameDt, modeCtx);
   slots.update(dt, player, input, { managePrompt: false });
   chests.update(dt);
   roulette.update(dt);
-  // Los potenciadores no se gastan dentro del casino ni en la pantalla de carga
-  // (un potenciador ganado en la ruleta caducaba antes de volver a combatir)
   if (!roulette.isOpen && !game.transitioning) buffs.update(gameDt);
 
-  // Interacción unificada con [E]: elige el cofre o tragaperras más cercano
-  if (!busy) {
-    const chestInfo = chests.nearestInteractable(player);
-    const slotInfo = slots.nearestInteractable(player);
-    const useChest = chestInfo && (!slotInfo || chestInfo.dist <= slotInfo.dist);
-    const activePrompt = useChest ? chestInfo : slotInfo;
-    ui.showPrompt(activePrompt?.text ?? null, activePrompt?.bad ?? false);
-    if (activePrompt && input.consumePress('KeyE')) {
-      if (useChest) {
-        if (!chests.interact(chestInfo)) ui.shakePrompt();
-      } else {
-        slots.interact(slotInfo);
+  // Interacción unificada con [E]: prioridad a reanimar en cooperativo, luego cofre o tragaperras
+  if (!cantAct) {
+    const revCand = isCoop ? coopSync.getReviveCandidate(player) : null;
+    if (revCand && !reviveUi) {
+      ui.showPrompt(`[E] Mantener para reanimar a ${revCand.player.name}`, false);
+    } else if (!reviveUi) {
+      const chestInfo = chests.nearestInteractable(player);
+      const slotInfo = slots.nearestInteractable(player);
+      const useChest = chestInfo && (!slotInfo || chestInfo.dist <= slotInfo.dist);
+      const activePrompt = useChest ? chestInfo : slotInfo;
+      ui.showPrompt(activePrompt?.text ?? null, activePrompt?.bad ?? false);
+      if (activePrompt && input.consumePress('KeyE')) {
+        if (useChest) {
+          if (isCoopClient && !chestInfo.chest.isPaid && chestInfo.chest.lootId != null) {
+            coopSync.sendClaimLoot(chestInfo.chest.lootId);
+          } else {
+            const ok = chests.interact(chestInfo);
+            if (!ok) ui.shakePrompt();
+            else if (isCoopHost && !chestInfo.chest.isPaid && chestInfo.chest.lootId != null) {
+              coopRoom.broadcastHost(MSG.LOOT_CLAIMED, { lid: chestInfo.chest.lootId, claimerId: coopRoom.localId }, { reliable: true });
+            }
+          }
+        } else {
+          slots.interact(slotInfo);
+        }
       }
+    } else {
+      ui.showPrompt(null);
     }
   } else if (!roulette.isOpen) {
     ui.showPrompt(null);
+  }
+
+  if (isCoop) {
+    ui.updateCoopHud({
+      squad: coopSync.getSquadHudList(player, shield.value),
+      teamCombo: coopSync.teamCombo,
+      localStatus: coopStatus,
+      downTimer: coopSync.downTimer,
+      spectateName,
+      reviveInfo: reviveUi,
+      lagged: isCoopClient && coopRoom.getHostSilenceMs() > CONFIG.coop.lagWarnMs,
+      camera,
+    });
   }
 
   for (let i = timers.length - 1; i >= 0; i--) {
@@ -2174,6 +2557,8 @@ perf = new PerfPanel(renderer, () => {
     RED_SALAS: net.active ? `${net.role} · ${net.players}/4 jugadores (${net.peers} P2P)` : 'desconectado',
     RED_PING: net.pingMs != null ? `${net.pingMs} ms` : '—',
     RED_TRAFICO: `${net.msgPerSec} msg/s · ${net.bytesPerSec} B/s`,
+    RED_ENEMIGOS: net.active ? `${coopSync.enemyCount} sincronizados` : '—',
+    RED_COMBO_EQ: net.active ? `x${coopSync.teamCombo.count} (nivel ${coopSync.teamCombo.tier})` : '—',
   };
 });
 

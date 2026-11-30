@@ -61,54 +61,88 @@ export class CoinManager {
    * Suelta `count` fichas en `pos` con un estallido aleatorio.
    * @param {number} value fichas que vale cada una (multiplicador de combo)
    */
-  drop(pos, count, value = 1) {
+  drop(pos, count, value = 1, seedCid = null) {
     const cfg = CONFIG.coins;
     const tier = Math.max(1, Math.min(this.tierMaterials.length, value));
     let overflow = 0;
+    let rng = seedCid != null ? (seedCid >>> 0) || 1 : null;
+    const rnd = () => {
+      if (rng == null) return Math.random();
+      rng = (rng * 1664525 + 1013904223) >>> 0;
+      return rng / 4294967296;
+    };
     for (let i = 0; i < count; i++) {
+      const netId = seedCid != null ? seedCid + i : null;
       if (this.active.length >= MAX_COINS) { overflow += value * cfg.value; continue; }
       const c = this.pool.pop() || { pos: new THREE.Vector3(), vel: new THREE.Vector3() };
+      c.netId = netId;
       c.pos.set(
-        pos.x + (Math.random() - 0.5) * 0.4,
+        pos.x + (rnd() - 0.5) * 0.4,
         Math.max(pos.y, 0.5),
-        pos.z + (Math.random() - 0.5) * 0.4
+        pos.z + (rnd() - 0.5) * 0.4
       );
-      const a = Math.random() * Math.PI * 2;
-      const s = cfg.burstSpeed * (0.5 + Math.random() * 0.7);
-      c.vel.set(Math.cos(a) * s, cfg.burstSpeed * (0.8 + Math.random() * 0.6), Math.sin(a) * s);
+      const a = rnd() * Math.PI * 2;
+      const s = cfg.burstSpeed * (0.5 + rnd() * 0.7);
+      c.vel.set(Math.cos(a) * s, cfg.burstSpeed * (0.8 + rnd() * 0.6), Math.sin(a) * s);
       c.age = 0;
       c.magnet = false;
       c.magnetTime = 0;
-      c.seed = Math.random() * 10;
+      c.seed = rnd() * 10;
       c.value = value * cfg.value;
       c.tier = tier - 1;
-      c.rotY = Math.random() * Math.PI;
+      c.rotY = rnd() * Math.PI;
       c.size = 1 + (tier - 1) * 0.08; // las fichas valiosas son algo más grandes
       this.active.push(c);
     }
     // Demasiadas fichas en el suelo: el excedente se cobra directamente
-    if (overflow > 0) this.onCollect?.(overflow, pos);
+    if (overflow > 0) this.onCollect?.(overflow, pos, null, seedCid);
   }
 
-  update(dt, player) {
+  removeByNetId(netId) {
+    const idx = this.active.findIndex((c) => c.netId === netId);
+    if (idx < 0) return false;
+    const c = this.active[idx];
+    this.active.splice(idx, 1);
+    this.pool.push(c);
+    return true;
+  }
+
+  update(dt, playerOrTargets, visualOnly = false) {
     const cfg = CONFIG.coins;
-    // Las monedas apuntan al pecho del jugador
-    this._target.set(player.position.x, player.position.y + CONFIG.player.eyeHeight * 0.6, player.position.z);
+    const targets = Array.isArray(playerOrTargets) ? playerOrTargets : [playerOrTargets];
+    const magnetR = cfg.magnetRadius * (this.magnetMul ?? 1);
 
     for (let i = this.active.length - 1; i >= 0; i--) {
       const c = this.active[i];
       const pos = c.pos;
       c.age += dt;
 
-      this._to.subVectors(this._target, pos);
-      const dist = this._to.length();
+      let bestTgt = null;
+      let dist = Infinity;
+      for (const tgt of targets) {
+        const tx = tgt.position.x;
+        const ty = tgt.position.y + CONFIG.player.eyeHeight * 0.6;
+        const tz = tgt.position.z;
+        const d = Math.hypot(tx - pos.x, ty - pos.y, tz - pos.z);
+        if (d < dist) {
+          dist = d;
+          bestTgt = tgt;
+          this._target.set(tx, ty, tz);
+        }
+      }
+
+      if (bestTgt) {
+        this._to.subVectors(this._target, pos);
+      } else {
+        this._to.set(0, 0, 0);
+      }
 
       // Activar el imán
-      if (!c.magnet && c.age > cfg.magnetDelay && (dist < cfg.magnetRadius * (this.magnetMul ?? 1) || this.attractAll)) {
+      if (bestTgt && !c.magnet && c.age > cfg.magnetDelay && (dist < magnetR || this.attractAll)) {
         c.magnet = true;
       }
 
-      if (c.magnet) {
+      if (c.magnet && bestTgt) {
         // Cada vez más rápido: sensación de "succión"
         c.magnetTime += dt;
         const speed = cfg.magnetSpeed * (0.6 + c.magnetTime * 2.5);
@@ -116,7 +150,7 @@ export class CoinManager {
         c.vel.lerp(this._to, Math.min(1, cfg.magnetAccel * dt));
         // Si este frame llegaría a pasarse, recogemos directamente
         if (dist < cfg.pickupRadius || dist < c.vel.length() * dt) {
-          this.collect(i);
+          this.collect(i, bestTgt, visualOnly);
           continue;
         }
       } else {
@@ -164,13 +198,13 @@ export class CoinManager {
     }
   }
 
-  collect(index) {
+  collect(index, collectorTarget = null, visualOnly = false) {
     const c = this.active[index];
     // Quitar sin desplazar el array (el orden no importa)
     const last = this.active.pop();
     if (index < this.active.length) this.active[index] = last;
     this.pool.push(c);
-    this.onCollect?.(c.value, c.pos);
+    if (!visualOnly) this.onCollect?.(c.value, c.pos, collectorTarget, c.netId);
   }
 
   /** Atrae todas las monedas del suelo (se usa al terminar una oleada). */

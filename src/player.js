@@ -50,6 +50,7 @@ export class Player {
     this.bobTime = 0;
     this.bobAmount = 0;
     this.inputEnabled = true; // false mientras juegas a la tragaperras
+    this.downed = false;      // true cuando estás derribado en cooperativo
     this.focus = null;        // Vector3: si existe, la cámara gira hacia ese punto
     this.zoomFov = null;      // FOV forzado (apuntar con mira / acercarse a la máquina)
     this.speedMul = 1;        // multiplicador de velocidad (potenciador)
@@ -167,7 +168,7 @@ export class Player {
 
     // --- Mirar con el ratón ---
     const md = input.consumeMouseDelta();
-    if (on) {
+    if (on || this.downed) {
       // Con zoom, la sensibilidad baja en proporción al FOV
       const sens = cfg.mouseSensitivity * this.sensitivityMul * (this.camera.fov / this.baseFov);
       this.yaw -= md.x * sens;
@@ -221,7 +222,7 @@ export class Player {
       this.startSlide(horizSpeed);
     }
 
-    if (this.crouchWanted || this.sliding) {
+    if (this.crouchWanted || this.sliding || this.downed) {
       this.crouching = true;
     } else if (this.crouching) {
       // Solo se levanta si no hay nada encima

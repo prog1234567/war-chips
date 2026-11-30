@@ -45,10 +45,11 @@ export class EnemyBullets {
     this.active.push(b);
   }
 
-  update(dt, player, world) {
-    const p = player.position;
+  update(dt, playerOrTargets, world, visualOnly = false) {
+    const targets = Array.isArray(playerOrTargets) ? playerOrTargets : [playerOrTargets];
     const pc = CONFIG.player;
     const hitR = pc.radius + CONFIG.enemyBullets.hitRadius;
+    const hitR2 = hitR * hitR;
 
     for (let i = this.active.length - 1; i >= 0; i--) {
       const b = this.active[i];
@@ -64,13 +65,19 @@ export class EnemyBullets {
       for (let s = 0; s < steps && !done; s++) {
         pos.addScaledVector(b.vel, sub);
 
-        // Distancia al "cilindro" del jugador
-        const py = Math.max(p.y + 0.1, Math.min(pos.y, p.y + (player.bodyHeight ?? pc.bodyHeight)));
-        const dx = pos.x - p.x, dy = pos.y - py, dz = pos.z - p.z;
-        if (dx * dx + dy * dy + dz * dz < hitR * hitR) {
-          this.onHitPlayer?.(b.damage, b.vel);
-          done = true;
-        } else if (world.pointBlocked(pos)) {
+        if (!visualOnly) {
+          for (const tgt of targets) {
+            const p = tgt.position;
+            const py = Math.max(p.y + 0.1, Math.min(pos.y, p.y + (tgt.bodyHeight ?? pc.bodyHeight)));
+            const dx = pos.x - p.x, dy = pos.y - py, dz = pos.z - p.z;
+            if (dx * dx + dy * dy + dz * dz < hitR2) {
+              this.onHitPlayer?.(b.damage, b.vel, tgt);
+              done = true;
+              break;
+            }
+          }
+        }
+        if (!done && world.pointBlocked(pos)) {
           this.onImpact?.(pos);
           done = true;
         }

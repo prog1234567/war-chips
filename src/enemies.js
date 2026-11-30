@@ -37,9 +37,12 @@ class Enemy {
     const t = CONFIG.enemies.types[typeKey];
     const w = CONFIG.waves;
     const k = wave - 1;
-    const healthMul = modifiers?.healthMul ?? 1;
+    const isBoss = typeKey === 'boss' || typeKey === 'commander';
+    const healthMul = (modifiers?.healthMul ?? 1) * (isBoss ? (modifiers?.bossHealthMul ?? 1) : 1);
     const speedMul = modifiers?.speedMul ?? 1;
     const damageMul = modifiers?.damageMul ?? 1;
+    this.netId = 0;
+    this.damageByPeer = new Map();
     this.type = typeKey;
     this.cfg = t;
     this.wave = wave;
@@ -167,6 +170,8 @@ export class EnemyManager {
     this.onStatusFx = null;       // (enemy, kind) => void
     this.pool = new Map();        // tipo -> modelos reutilizables (evita crear mallas en combate)
     this.maxPoolPerType = 16;
+    this._nextNetId = 1;
+    this.byNetId = new Map();     // netId -> Enemy
     this.lodDistance = 26;        // más lejos: se ocultan las piezas pequeñas
     this.shadowDistance = 30;     // más lejos: no proyectan sombra
     this.sightMul = 1;            // la niebla y la tormenta reducen la visión
@@ -318,6 +323,8 @@ export class EnemyManager {
   spawn(typeKey, x, z, wave, inX, inZ, modifiers = null) {
     if (!CONFIG.enemies.types[typeKey]) typeKey = 'grunt';
     const e = new Enemy(typeKey, wave, modifiers, this.acquireSoldier(typeKey));
+    e.netId = this._nextNetId++;
+    this.byNetId.set(e.netId, e);
     e.position.set(x, e.flying ? e.cfg.hover.height : CONFIG.enemies.spawnDropHeight, z);
     e.vel.set(inX * 2.5, 1.5, inZ * 2.5);
     e.yaw = Math.atan2(inX, inZ);
@@ -332,15 +339,40 @@ export class EnemyManager {
     return e;
   }
 
-  /** Punto de aparición del mapa activo, lejos del jugador. */
-  randomEdgePosition(world, player, boss = false) {
+  getByNetId(netId) {
+    return this.byNetId.get(netId) ?? null;
+  }
+
+  recordPeerDamage(enemy, peerId, dealt) {
+    if (!enemy || !peerId || dealt <= 0) return;
+    enemy.damageByPeer.set(peerId, (enemy.damageByPeer.get(peerId) ?? 0) + dealt);
+  }
+
+  /** Elige objetivo entre jugadores vivos: el más cercano o quien más daño le hizo. */
+  pickTarget(enemy, targets) {
+    if (!targets?.length) return null;
+    let best = targets[0];
+    let bestScore = Infinity;
+    for (const t of targets) {
+      const d = Math.hypot(t.position.x - enemy.position.x, t.position.z - enemy.position.z);
+      const threat = Math.min(20, (enemy.damageByPeer.get(t.id) ?? 0) * 0.04);
+      const score = d - threat;
+      if (score < bestScore) { bestScore = score; best = t; }
+    }
+    return best;
+  }
+
+  /** Punto de aparición del mapa activo, lejos del jugador o jugadores. */
+  randomEdgePosition(world, playerOrTargets, boss = false) {
+    const targets = Array.isArray(playerOrTargets) ? playerOrTargets : [playerOrTargets];
+    const farEnough = (x, z) => targets.every((t) =>
+      Math.hypot(x - t.position.x, z - t.position.z) >= CONFIG.enemies.minSpawnDistance
+    );
     const spawns = boss
       ? world.currentMap?.spawns?.bosses
       : world.currentMap?.spawns?.enemies;
     if (spawns?.length) {
-      const valid = spawns.filter((s) =>
-        Math.hypot(s.x - player.position.x, s.z - player.position.z) >= CONFIG.enemies.minSpawnDistance
-      );
+      const valid = spawns.filter((s) => farEnough(s.x, s.z));
       const pool = valid.length ? valid : spawns;
       const s = pool[Math.floor(Math.random() * pool.length)];
       return { x: s.x, z: s.z, inX: s.inX ?? 0, inZ: s.inZ ?? 1 };
@@ -355,8 +387,7 @@ export class EnemyManager {
         case 2: r = { x: -lim, z: along, inX: 1, inZ: 0 }; break;
         default: r = { x: lim, z: along, inX: -1, inZ: 0 };
       }
-      const d = Math.hypot(r.x - player.position.x, r.z - player.position.z);
-      if (d >= CONFIG.enemies.minSpawnDistance) break;
+      if (farEnough(r.x, r.z)) break;
     }
     return r;
   }
@@ -415,6 +446,7 @@ export class EnemyManager {
   kill(enemy, dirX, dirZ, rewarded = true) {
     if (!enemy.alive) return;
     enemy.alive = false;
+    this.byNetId.delete(enemy.netId);
     const i = this.list.indexOf(enemy);
     if (i >= 0) this.list.splice(i, 1);
     if (enemy.role === 'rush') this.rolesDirty = true; // repone la carga sin esperar a la histéresis
@@ -502,15 +534,17 @@ export class EnemyManager {
     });
   }
 
-  update(dt, player, world) {
-    const p = player.position;
+  update(dt, playerOrTargets, world) {
+    const targets = Array.isArray(playerOrTargets) ? playerOrTargets : null;
+    const fallbackPlayer = targets ? (targets[0] ?? this._player) : playerOrTargets;
+    const p = fallbackPlayer.position;
     const list = this.list;
-    this._player = player;
+    this._player = fallbackPlayer;
     this._world = world;
     this.time += dt;
     this.pathBudget = aiv('pathsPerFrame');
     // Apuntan a la altura actual del jugador: agachado tras los sacos estás a cubierto
-    _target.set(p.x, p.y + player.eyeHeight * 0.9, p.z);
+    _target.set(p.x, p.y + (fallbackPlayer.eyeHeight ?? 1.6) * 0.9, p.z);
     const sight = CONFIG.enemies.ai.sightRange * this.sightMul;
 
     this.updateStatus(dt);
@@ -525,7 +559,7 @@ export class EnemyManager {
     // Flow field: raíz = última posición del jugador vista por alguien del grupo
     if (this.nav && this.intel) this.nav.setGoal(this.intel.x, this.intel.z, this.time);
 
-    const ctx = { m: this, player, world, nav: this.nav, dt, px: p.x, pz: p.z, dist: 0, nx: 0, nz: 0 };
+    const ctx = { m: this, player: fallbackPlayer, world, nav: this.nav, dt, px: p.x, pz: p.z, dist: 0, nx: 0, nz: 0 };
 
     // --- IA y movimiento deseado ---
     for (const e of list) {
@@ -546,11 +580,17 @@ export class EnemyManager {
         continue;
       }
 
+      const tgt = targets ? (this.pickTarget(e, targets) ?? fallbackPlayer) : fallbackPlayer;
+      const tp = tgt.position;
+      ctx.player = tgt;
+      this._player = tgt;
+      _target.set(tp.x, tp.y + (tgt.eyeHeight ?? 1.6) * 0.9, tp.z);
+
       // Posición REAL del jugador (la IA la recibe sustituida por la creída tras perceive)
-      const dx = p.x - e.position.x;
-      const dz = p.z - e.position.z;
+      const dx = tp.x - e.position.x;
+      const dz = tp.z - e.position.z;
       const dist = Math.hypot(dx, dz) || 0.001;
-      ctx.px = p.x; ctx.pz = p.z;
+      ctx.px = tp.x; ctx.pz = tp.z;
       ctx.dist = dist; ctx.nx = dx / dist; ctx.nz = dz / dist;
       e.dist = dist; // distancia real: updateRoles, anti-atasco y revelado del infiltrado
 
@@ -645,7 +685,7 @@ export class EnemyManager {
         e.stuckT = 0;
         e.path = null;
         e.navPt = null;
-        const s = this.randomEdgePosition(world, player, e.type === 'boss');
+        const s = this.randomEdgePosition(world, targets ?? fallbackPlayer, e.type === 'boss');
         e.position.set(s.x, CONFIG.enemies.spawnDropHeight, s.z);
         e.vel.set(s.inX * 2.5, 1.5, s.inZ * 2.5);
         e.state = 'dropping';
@@ -658,12 +698,26 @@ export class EnemyManager {
 
       // Contacto cuerpo a cuerpo (los drones no)
       if (e.flying || e.meleeDamage <= 0 || e.stunT > 0) continue;
-      const dx = p.x - e.position.x;
-      const dz = p.z - e.position.z;
-      const d = Math.hypot(dx, dz);
-      if (d < e.radius + player.radius + 0.15 && p.y < e.position.y + e.height && d > 0.001) {
-        if (e.cfg.cloak) e.revealT = e.cfg.cloak.revealTime;
-        this.onPlayerContact?.(e, dx / d, dz / d);
+      if (targets) {
+        for (const tgt of targets) {
+          const tp = tgt.position;
+          const dx = tp.x - e.position.x;
+          const dz = tp.z - e.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < e.radius + (tgt.radius ?? CONFIG.player.radius) + 0.15 && tp.y < e.position.y + e.height && d > 0.001) {
+            if (e.cfg.cloak) e.revealT = e.cfg.cloak.revealTime;
+            this.onPlayerContact?.(e, dx / d, dz / d, tgt);
+            break;
+          }
+        }
+      } else {
+        const dx = p.x - e.position.x;
+        const dz = p.z - e.position.z;
+        const d = Math.hypot(dx, dz);
+        if (d < e.radius + fallbackPlayer.radius + 0.15 && p.y < e.position.y + e.height && d > 0.001) {
+          if (e.cfg.cloak) e.revealT = e.cfg.cloak.revealTime;
+          this.onPlayerContact?.(e, dx / d, dz / d, fallbackPlayer);
+        }
       }
     }
 
@@ -840,7 +894,7 @@ export class EnemyManager {
     e.soldier.fire();
     if (e.cfg.cloak) e.revealT = e.cfg.cloak.revealTime;
     const dmg = Math.round(r.damage * e.damageScale * (e.aura?.damageMul ?? 1));
-    this.onShoot?.(_origin, _dir, r.bulletSpeed, dmg, r.style ?? 'normal');
+    this.onShoot?.(_origin, _dir, r.bulletSpeed, dmg, r.style ?? 'normal', e);
   }
 
   clear() {
@@ -848,6 +902,7 @@ export class EnemyManager {
     for (const c of this.corpses) this.releaseSoldier(c.soldier);
     this.list.length = 0;
     this.corpses.length = 0;
+    this.byNetId.clear();
     this.intel = null;
   }
 }
@@ -884,6 +939,8 @@ export class WaveManager {
     this.spawnTimer = 0;
     // Si `locked` es true, la intermisión no avanza (ruleta de campaña activa).
     this.locked = false;
+    this.coopScale = null; // null en solitario; objeto de escalado en cooperativo
+    this.getTargets = null; // opcional: () => Array de objetivos vivos en coop
     this.nextModifiers = emptyMods();
     this.activeModifiers = emptyMods();
   }
@@ -917,6 +974,14 @@ export class WaveManager {
       a.damageMul *= pm.damageMul ?? 1;
       a.speedMul *= pm.speedMul ?? 1;
       a.countMul *= pm.countMul ?? 1;
+    }
+    if (this.coopScale) {
+      const a = this.activeModifiers;
+      a.healthMul *= this.coopScale.healthMul ?? 1;
+      a.bossHealthMul = (a.bossHealthMul ?? 1) * (this.coopScale.bossHealthMul ?? 1);
+      a.damageMul *= this.coopScale.damageMul ?? 1;
+      a.speedMul *= this.coopScale.speedMul ?? 1;
+      a.countMul *= this.coopScale.countMul ?? 1;
     }
     const base = w.baseCount + (this.wave - 1) * w.countPerWave;
     this.toSpawn = Math.max(1, Math.round(base * this.activeModifiers.countMul) + this.activeModifiers.extraEnemies);
@@ -970,11 +1035,13 @@ export class WaveManager {
         if (this.timer <= 0) this.startNextWave();
         break;
 
-      case 'spawning':
+      case 'spawning': {
         this.spawnTimer -= dt;
-        if (this.spawnTimer <= 0 && this.enemies.count < CONFIG.waves.maxAlive) {
+        const maxAlive = this.coopScale?.maxAlive ?? CONFIG.waves.maxAlive;
+        if (this.spawnTimer <= 0 && this.enemies.count < maxAlive) {
           const isBoss = this.bossPending && this.toSpawn <= 1;
-          const s = this.enemies.randomEdgePosition(this.world, this.player, isBoss);
+          const targets = this.getTargets?.() ?? this.player;
+          const s = this.enemies.randomEdgePosition(this.world, targets, isBoss);
           const type = isBoss ? 'boss' : this.pickType();
           if (type === 'boss') this.bossPending = false;
           this.enemies.spawn(type, s.x, s.z, this.wave, s.inX, s.inZ, this.activeModifiers);
@@ -983,6 +1050,7 @@ export class WaveManager {
           if (this.toSpawn <= 0) this.state = 'fighting';
         }
         break;
+      }
 
       case 'fighting':
         if (this.enemies.count === 0) {

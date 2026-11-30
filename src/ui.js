@@ -701,6 +701,117 @@ export class UI {
     this.setBuffs([]);
     this.showPrompt(null);
     this.setScope(false);
+    this.clearCoopHud();
+  }
+
+  // ---------- HUD Cooperativo (Fase 2) ----------
+  clearCoopHud() {
+    const ids = ['coop-hud', 'coop-team-combo', 'coop-feed', 'coop-markers', 'coop-revive-bar', 'coop-state-banner', 'coop-lag-banner'];
+    for (const id of ids) $(id)?.classList.add('hidden');
+    if ($('coop-feed')) $('coop-feed').innerHTML = '';
+    if ($('coop-hud')) $('coop-hud').innerHTML = '';
+    if ($('coop-markers')) $('coop-markers').innerHTML = '';
+    this._lastCoopHudKey = '';
+  }
+
+  pushCoopFeed(text, color = '#ffd23a') {
+    const box = $('coop-feed');
+    if (!box) return;
+    box.classList.remove('hidden');
+    const item = document.createElement('div');
+    item.className = 'cf-item';
+    item.style.borderLeftColor = color;
+    item.textContent = text;
+    box.appendChild(item);
+    while (box.children.length > 5) box.firstChild.remove();
+    setTimeout(() => {
+      item.remove();
+      if (!box.children.length) box.classList.add('hidden');
+    }, 4500);
+  }
+
+  updateCoopHud({ squad, teamCombo, localStatus, downTimer, spectateName, reviveInfo, lagged, camera }) {
+    const hud = $('coop-hud');
+    if (hud) {
+      const allies = squad.filter((p) => !p.isLocal);
+      hud.classList.toggle('hidden', allies.length === 0);
+      const key = allies.map((a) => `${a.id}:${a.status}:${a.health}:${Math.round(a.downTimer)}`).join('|');
+      if (key !== this._lastCoopHudKey) {
+        this._lastCoopHudKey = key;
+        hud.innerHTML = allies.map((a) => {
+          const pct = Math.max(0, Math.min(100, Math.round((a.health / Math.max(1, a.maxHealth)) * 100)));
+          const stTxt = a.status === 'downed'
+            ? `DERRIBADO ${Math.ceil(a.downTimer)}s`
+            : a.status === 'dead'
+              ? 'MUERTO'
+              : `${a.health}/${a.maxHealth}`;
+          return `<div class="ch-ally ${a.status}" style="--ac:${a.color}">
+            <div class="ch-row"><span class="ch-name">${a.name}</span><span class="ch-hp">${stTxt}</span></div>
+            <div class="ch-bar"><div class="ch-fill" style="width:${a.status === 'downed' ? 100 : pct}%"></div></div>
+          </div>`;
+        }).join('');
+      }
+    }
+
+    // Combo de equipo
+    const tcBox = $('coop-team-combo');
+    if (tcBox) {
+      const active = teamCombo && teamCombo.count > 0 && teamCombo.timer > 0;
+      tcBox.classList.toggle('hidden', !active);
+      if (active) {
+        const pctBonus = Math.round((teamCombo.tier ?? 0) * CONFIG.coop.teamCombo.bonusPerTier * 100);
+        const barPct = Math.max(0, Math.min(100, (teamCombo.timer / Math.max(0.1, teamCombo.maxTimer)) * 100));
+        tcBox.innerHTML = `<div class="ctc-title">COMBO EQUIPO x${teamCombo.count}</div>
+          <div class="ctc-sub">${pctBonus > 0 ? `+${pctBonus}% FICHAS DE EQUIPO` : 'MANTENED EL RITMO'}</div>
+          <div class="ctc-track"><div class="ctc-fill" style="width:${barPct.toFixed(1)}%"></div></div>`;
+      }
+    }
+
+    // Marcadores 3D de aliados derribados
+    const markers = $('coop-markers');
+    if (markers && camera) {
+      const downed = squad.filter((a) => !a.isLocal && a.status === 'downed' && a.position);
+      markers.classList.toggle('hidden', downed.length === 0);
+      if (downed.length) {
+        const w = window.innerWidth, h = window.innerHeight;
+        markers.innerHTML = downed.map((a) => {
+          this._v.set(a.position.x, a.position.y + 1.4, a.position.z).project(camera);
+          let sx = (this._v.x * 0.5 + 0.5) * w;
+          let sy = (-this._v.y * 0.5 + 0.5) * h;
+          if (this._v.z > 1) { sx = w - sx; sy = h - 40; }
+          sx = Math.max(80, Math.min(w - 80, sx));
+          sy = Math.max(44, Math.min(h - 40, sy));
+          return `<div class="cm-down" style="left:${sx.toFixed(0)}px;top:${sy.toFixed(0)}px">✚ REANIMAR ${a.name} (${Math.ceil(a.downTimer)}s)</div>`;
+        }).join('');
+      }
+    }
+
+    // Barra de progreso de reanimación
+    const revBox = $('coop-revive-bar');
+    if (revBox) {
+      revBox.classList.toggle('hidden', !reviveInfo);
+      if (reviveInfo) {
+        $('coop-revive-label').textContent = `REANIMANDO A ${reviveInfo.name.toUpperCase()}…`;
+        $('coop-revive-fill').style.width = `${Math.min(100, Math.round(reviveInfo.progress * 100))}%`;
+      }
+    }
+
+    // Banner derribado / espectador
+    const stBanner = $('coop-state-banner');
+    if (stBanner) {
+      const show = localStatus === 'downed' || localStatus === 'dead';
+      stBanner.classList.toggle('hidden', !show);
+      stBanner.classList.toggle('dead', localStatus === 'dead');
+      if (localStatus === 'downed') {
+        stBanner.textContent = `ESTÁS DERRIBADO · Esperando reanimación (${Math.ceil(downTimer)}s)`;
+      } else if (localStatus === 'dead') {
+        stBanner.textContent = spectateName
+          ? `CAÍDO EN COMBATE · Observando a ${spectateName} · Reapareces en la siguiente oleada (A/D o Clic)`
+          : 'CAÍDO EN COMBATE · Reapareces en la siguiente oleada';
+      }
+    }
+
+    $('coop-lag-banner')?.classList.toggle('hidden', !lagged);
   }
 
   // ---------- Actualización por frame ----------
