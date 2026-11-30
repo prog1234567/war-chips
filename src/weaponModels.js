@@ -34,6 +34,7 @@ const M = {
 /** Pequeño ayudante para añadir piezas a un grupo. */
 function builder(group) {
   return {
+    group,
     box(w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
       m.position.set(x, y, z);
@@ -62,12 +63,107 @@ function builder(group) {
   };
 }
 
-/** Manos y mangas. gripZ = mano derecha, foreZ = mano izquierda. */
+// ---------- Brazos y manos ----------
+// Materiales propios de los brazos (mangas suaves, piel, correas y protecciones)
+const ARM = {
+  sleeve: new THREE.MeshStandardMaterial({ color: 0x5b6b3a, roughness: 1.0, normalMap: clothPBR.normalMap, roughnessMap: clothPBR.roughnessMap }),
+  sleeveDark: new THREE.MeshStandardMaterial({ color: 0x46532c, roughness: 1.0, normalMap: clothPBR.normalMap, roughnessMap: clothPBR.roughnessMap }),
+  skin: new THREE.MeshStandardMaterial({ color: 0xb98c68, roughness: 0.78 }),
+  cuff: new THREE.MeshStandardMaterial({ color: 0x1c1a17, roughness: 0.9, normalMap: clothPBR.normalMap }),
+  pad: new THREE.MeshStandardMaterial({ color: 0x3b362d, roughness: 0.75, normalMap: clothPBR.normalMap }),
+  plate: new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.6, roughness: 0.55 }),
+};
+const _UP = new THREE.Vector3(0, 1, 0);
+const _FWD = new THREE.Vector3(0, 0, 1);
+
+/** Segmento cónico entre dos puntos: antebrazos, mangas, puños. */
+function limb(group, from, to, r0, r1, mat, seg = 12) {
+  const a = new THREE.Vector3(...from);
+  const c = new THREE.Vector3(...to);
+  const dir = c.clone().sub(a);
+  const len = dir.length();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, len, seg), mat);
+  m.position.copy(a).add(c).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(_UP, dir.normalize());
+  m.scale.set(1, 1, 0.88); // sección ligeramente ovalada
+  group.add(m);
+  return m;
+}
+
+/**
+ * Brazo: guante → correa de velcro → antebrazo con la piel al aire → manga remangada
+ * (dos dobleces) → manga hasta el codo, que sale por abajo de la pantalla.
+ */
+function arm(b, wrist, elbow, rW, rE, { watch = false } = {}) {
+  const g = b.group;
+  const w = new THREE.Vector3(...wrist);
+  const e = new THREE.Vector3(...elbow);
+  const at = (t) => w.clone().lerp(e, t).toArray();
+  limb(g, wrist, at(0.1), rW * 0.95, rW * 1.04, M.glove);              // muñeca del guante
+  limb(g, at(0.055), at(0.125), rW * 1.1, rW * 1.12, ARM.cuff);        // correa de velcro
+  limb(g, at(0.12), at(0.4), rW * 0.92, rW * 1.12, ARM.skin);          // antebrazo
+  limb(g, at(0.38), at(0.46), rW * 1.38, rW * 1.32, ARM.sleeveDark);   // 1.er doblez de la manga
+  limb(g, at(0.45), at(0.53), rW * 1.5, rW * 1.42, ARM.sleeve);        // 2.º doblez
+  limb(g, at(0.52), at(0.85), rE * 0.9, rE * 0.98, ARM.sleeve);        // manga
+  limb(g, at(0.8), at(1.0), rE, rE * 1.02, ARM.sleeveDark);            // zona del codo
+  if (watch) {
+    const d = e.clone().sub(w).normalize();
+    const p = new THREE.Vector3(...at(0.2));
+    limb(g, at(0.16), at(0.25), rW * 1.1, rW * 1.12, ARM.cuff);        // correa del reloj
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.014, 0.045), M.darkMetal);
+    body.position.copy(p); body.position.y += rW * 1.05;
+    body.quaternion.setFromUnitVectors(_FWD, d);
+    g.add(body);
+    const face = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.004, 0.032), M.glass);
+    face.position.copy(body.position); face.position.y += 0.009;
+    face.quaternion.copy(body.quaternion);
+    g.add(face);
+  }
+}
+
+/** Mano derecha: agarra la empuñadura (dedos de dos falanges, pulgar por la izquierda). */
+function gripHand(b, z) {
+  const y = -0.095;
+  b.box(0.072, 0.095, 0.045, M.glove, 0.0, y, z + 0.04);                         // palma
+  b.box(0.074, 0.05, 0.11, M.glove, 0.004, y + 0.032, z + 0.085, -0.3);          // dorso de la mano
+  b.box(0.07, 0.016, 0.05, ARM.cuff, 0.004, y + 0.055, z + 0.1, -0.3);           // correa sobre el dorso
+  for (let i = 0; i < 4; i++) {
+    const fy = y + 0.034 - i * 0.024;
+    const wdt = 0.064 - i * 0.002;
+    b.box(0.022, 0.02, 0.062, M.glove, 0.036, fy, z + 0.0);                      // falange 1 (lado derecho)
+    b.box(wdt, 0.02, 0.026, M.glove, 0.003, fy, z - 0.04);                       // falange 2 (rodea por delante)
+    b.box(0.02, 0.017, 0.03, M.glove, -0.032, fy, z - 0.022, 0, -0.2, 0);        // yema
+    b.box(0.024, 0.006, 0.016, ARM.pad, 0.036, fy + 0.012, z - 0.015);           // junta
+  }
+  for (let i = 0; i < 3; i++) b.box(0.016, 0.012, 0.012, ARM.plate, 0.018 - i * 0.017, y + 0.07, z + 0.0); // nudilleras
+  b.box(0.066, 0.016, 0.05, ARM.plate, 0.0, y + 0.058, z + 0.03);                // protector de nudillos
+  b.box(0.024, 0.024, 0.055, M.glove, -0.042, y + 0.03, z + 0.03, 0, 0.1, 0);    // pulgar: base
+  b.box(0.02, 0.02, 0.045, M.glove, -0.044, y + 0.038, z - 0.012, 0.15, 0.2, 0); // pulgar: punta
+}
+
+/** Mano izquierda: sujeta el guardamanos desde abajo. */
+function supportHand(b, z, y) {
+  b.box(0.074, 0.034, 0.1, M.glove, 0.0, y - 0.012, z);                          // palma
+  b.box(0.072, 0.045, 0.1, M.glove, -0.006, y - 0.018, z + 0.085, 0.28);         // dorso
+  b.box(0.068, 0.014, 0.05, ARM.cuff, -0.006, y - 0.0, z + 0.09, 0.28);          // correa
+  for (let i = 0; i < 4; i++) {
+    const fz = z - 0.037 + i * 0.025;
+    b.box(0.032, 0.02, 0.022, M.glove, 0.026, y - 0.01, fz);                     // falange 1 (sale a la derecha)
+    b.box(0.02, 0.05, 0.022, M.glove, 0.05, y + 0.014, fz, 0, 0, -0.1);          // falange 2 (sube)
+    b.box(0.026, 0.016, 0.022, M.glove, 0.04, y + 0.042, fz, 0, 0, 0.2);         // yema (se curva)
+    b.box(0.006, 0.02, 0.016, ARM.pad, 0.06, y + 0.012, fz);                     // junta
+  }
+  b.box(0.022, 0.046, 0.026, M.glove, -0.045, y + 0.008, z - 0.008, 0, 0, 0.18); // pulgar: base
+  b.box(0.026, 0.016, 0.022, M.glove, -0.036, y + 0.036, z - 0.018, 0, 0, -0.2); // pulgar: punta
+  b.box(0.05, 0.012, 0.035, ARM.plate, 0.0, y + 0.0, z + 0.07, 0.28);            // protector de muñeca
+}
+
+/** Manos y brazos. gripZ = mano derecha, foreZ = mano izquierda. */
 function addHands(b, gripZ, foreZ, foreY = -0.06) {
-  b.box(0.08, 0.08, 0.11, M.glove, 0.005, -0.1, gripZ);
-  b.box(0.1, 0.1, 0.38, M.sleeve, 0.06, -0.16, gripZ + 0.22, 0.35, -0.15);
-  b.box(0.09, 0.07, 0.12, M.glove, -0.02, foreY, foreZ);
-  b.box(0.1, 0.1, 0.42, M.sleeve, -0.14, foreY - 0.07, foreZ + 0.2, 0.2, 0.6);
+  gripHand(b, gripZ);
+  arm(b, [0.012, -0.1, gripZ + 0.14], [0.17, -0.34, gripZ + 0.62], 0.03, 0.047);
+  supportHand(b, foreZ, foreY);
+  arm(b, [-0.03, foreY - 0.03, foreZ + 0.14], [-0.21, foreY - 0.3, foreZ + 0.62], 0.03, 0.047, { watch: true });
 }
 
 /** Material emisivo propio (cada arma con calor necesita el suyo). */
