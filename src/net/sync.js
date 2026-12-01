@@ -15,6 +15,7 @@ import {
   ENEMY_TYPES,
   ENEMY_TYPE_TO_IDX,
 } from './protocol.js';
+import { SquadTracker, computeCoopTeamScore } from './squadReport.js';
 
 const SEND_INTERVAL_S = 1 / SEND_RATE_HZ;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -552,6 +553,11 @@ export class CoopSync {
     this.mapTransition = { active: false, mapId: null, nextWaveTimer: 4, loadedPeers: new Set(), waitT: 0 };
     this._perkReqsByPeer = new Map();
     this._perkFreeRerollsByPeer = new Map();
+    this.squadTracker = new SquadTracker();
+    this.lastSquadResult = null;
+    this.totalKills = 0;
+    this.totalCoins = 0;
+    this.totalCoinsLost = 0;
   }
 
   bindSystems(sys) {
@@ -565,7 +571,12 @@ export class CoopSync {
     this.reviveProgress = 0;
     this.revivingTargetId = null;
     this._gameOverSent = false;
+    this.lastSquadResult = null;
+    this.totalKills = 0;
+    this.totalCoins = 0;
+    this.totalCoinsLost = 0;
     this.teamCombo = { count: 0, tier: 0, timer: 0, maxTimer: CONFIG.coop.teamCombo.window, best: 0 };
+    this.squadTracker.reset(this.room.currentRunId, this.room.players);
 
     for (const p of this.room.players) {
       p.status = 'alive';
@@ -600,6 +611,7 @@ export class CoopSync {
     this._perkReqsByPeer.delete(peerId);
     this._perkFreeRerollsByPeer.delete(peerId);
     this._lastPingByPeer.delete(peerId);
+    this.squadTracker.markLeft(peerId);
   }
 
   clear() {
@@ -855,6 +867,7 @@ export class CoopSync {
       const { killed, dealt, blocked } = enemiesMgr.damage(enemy, a.damage, msg.dx, msg.dz);
       this._currentKillerId = null;
       enemiesMgr.recordPeerDamage(enemy, peerId, dealt);
+      this.squadTracker.recordStats(peerId, { damage: dealt });
       const kind = blocked ? 'blocked' : a.head ? 'head' : a.crit ? 'crit' : 'normal';
       this.room.sendToPeer(peerId, MSG.HIT_RESULT, {
         targetId: peerId,
@@ -907,6 +920,8 @@ export class CoopSync {
   /** Anfitrión: registra baja del equipo (combo grupal con bonus en CONFIG.coop.teamCombo). */
   registerHostKill(killerId) {
     if (!this.room.isHost) return 0;
+    this.totalKills++;
+    if (killerId) this.squadTracker.recordStats(killerId, { kills: 1 });
     const tc = CONFIG.coop.teamCombo;
     this.teamCombo.count = this.teamCombo.timer > 0 ? this.teamCombo.count + 1 : 1;
     this.teamCombo.best = Math.max(this.teamCombo.best, this.teamCombo.count);
@@ -968,6 +983,7 @@ export class CoopSync {
       if (rp) rp.status = 'alive';
     }
     this.room.broadcastHost(MSG.PLAYER_REVIVED, { targetId, reviverId, healthFrac: frac }, { reliable: true });
+    this.squadTracker.recordStats(reviverId, { revives: 1 });
     const msgTxt = `${rev?.name ?? 'Un aliado'} reanimó a ${p.name}`;
     this.onTeamMessage?.(msgTxt, '#7dff6a');
     this.room.broadcastHost(MSG.TEAM_MSG, { text: msgTxt, color: '#7dff6a' }, { reliable: true });
@@ -1007,12 +1023,36 @@ export class CoopSync {
     const anyAlive = this.room.players.some((p) => p.status === 'alive');
     if (!anyAlive) {
       this._gameOverSent = true;
+      const wave = this.sys?.waves?.wave ?? 0;
+      const durationS = Math.max(1, Math.round(this.sys?.getRunTime?.() ?? 0));
+      const kills = this.totalKills;
+      const coins = this.totalCoins;
+      const coinsLost = this.totalCoinsLost;
+      const teamBestCombo = Math.min(kills, this.teamCombo.best);
+      const score = computeCoopTeamScore({ kills, wave, bestCombo: teamBestCombo, coins });
+      const peakPlayers = Math.min(4, Math.max(1, this.squadTracker.peakPlayers));
+      const activePlayersAtEnd = this.room.players.length;
+      const tamano = Math.min(4, Math.max(2, peakPlayers));
+      const timeWithTwoPlus = Math.round(this.squadTracker.timeWithTwoPlus);
+      const contributions = this.squadTracker.getContributions();
       const payload = {
-        wave: this.sys?.waves?.wave ?? 0,
-        durationS: Math.round(this.sys?.getRunTime?.() ?? 0),
+        runId: this.room.currentRunId,
+        wave,
+        durationS,
         reason: 'squad_down',
-        teamBestCombo: this.teamCombo.best,
+        teamBestCombo,
+        kills,
+        coins,
+        coinsLost,
+        score,
+        peakPlayers,
+        activePlayersAtEnd,
+        timeWithTwoPlus,
+        tamano,
+        mapa: this.sys?.getMapKey?.() ?? 'outpost',
+        contributions,
       };
+      this.lastSquadResult = { ...payload, bestCombo: teamBestCombo };
       this.room.broadcastHost(MSG.GAME_OVER, payload, { reliable: true });
       this.onGameOver?.(payload);
     }
@@ -1088,6 +1128,7 @@ export class CoopSync {
     }
 
     // Ruleta de equipo (temporizador de apuestas o espera tras el giro)
+    this.squadTracker.tick(dt, this.room.players.length);
     const rs = this.rouletteState;
     if (rs.open) {
       if (rs.phase === 'bet') {
@@ -1119,6 +1160,21 @@ export class CoopSync {
     if (!this.room.isHost) return;
     const cur = this.peerCoins.get(peerId) ?? 0;
     this.peerCoins.set(peerId, Math.max(0, cur + delta));
+    if (delta > 0) {
+      this.totalCoins += Math.round(delta);
+      this.squadTracker.recordStats(peerId, { coinsEarned: delta });
+    }
+  }
+
+  hostRecordDamage(peerId, damage) {
+    if (!this.room.isHost || damage <= 0) return;
+    this.squadTracker.recordStats(peerId, { damage });
+  }
+
+  hostRecordCoinLoss(peerId, lost) {
+    if (!this.room.isHost || lost <= 0) return;
+    this.totalCoinsLost += Math.round(lost);
+    this.squadTracker.recordStats(peerId, { coinsLost: lost });
   }
 
   _getHostCoins(peerId) {
@@ -1128,10 +1184,15 @@ export class CoopSync {
 
   _spendHostCoins(peerId, amount) {
     if (amount <= 0) return true;
-    if (peerId === this.room.localId) return this.sys?.spendCoins?.(amount) ?? false;
+    if (peerId === this.room.localId) {
+      const ok = this.sys?.spendCoins?.(amount) ?? false;
+      if (ok) this.hostRecordCoinLoss(peerId, amount);
+      return ok;
+    }
     const cur = this.peerCoins.get(peerId) ?? 0;
     if (cur < amount) return false;
     this.peerCoins.set(peerId, cur - amount);
+    this.hostRecordCoinLoss(peerId, amount);
     return true;
   }
 
@@ -1487,10 +1548,12 @@ export class CoopSync {
     const startChips = CONFIG.coop.lateJoinChips;
     this.peerCoins.set(peerId, startChips);
     const p = this.room.players.find((pl) => pl.id === peerId);
-    if (p && !this.remotes.has(peerId)) {
-      this.remotes.set(peerId, new RemotePlayer(this.scene, p));
+    if (p) {
+      this.squadTracker.addMember(p);
+      if (!this.remotes.has(peerId)) this.remotes.set(peerId, new RemotePlayer(this.scene, p));
     }
     this.room.sendToPeer(peerId, MSG.LATE_JOIN_STATE, {
+      runId: this.room.currentRunId,
       mapId,
       difficulty: this.room.difficulty,
       wave,
@@ -1823,6 +1886,7 @@ export class CoopSync {
         break;
 
       case MSG.GAME_OVER:
+        this.lastSquadResult = { ...msg, bestCombo: msg.teamBestCombo ?? 0 };
         this.onGameOver?.(msg);
         break;
 

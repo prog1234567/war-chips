@@ -287,6 +287,14 @@ export const CONFIG = {
         perCoin: 2,           // por ficha ganada
       },
     },
+    coop: {
+      score: {
+        perKill: 100,
+        perWave: 1000,
+        perComboKill: 50,
+        perCoin: 2,
+      },
+    },
   },
 
   // --- Cooperativo online (balance, escalado por equipo, derribo/reanimación y combo grupal) ---

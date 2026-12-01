@@ -149,9 +149,11 @@ export class OnlineUI {
       initAudio(); sfx.uiClick();
       if (b.dataset.tab === 'squad') {
         this.lb.tab = 'squad';
+        if (this.lb.modo === 'arcade') this.lb.modo = 'coop';
       } else if (b.dataset.period) {
         this.lb.tab = b.dataset.period;
         this.lb.periodo = b.dataset.period;
+        if (this.lb.modo === 'coop') this.lb.modo = 'arcade';
       } else {
         return;
       }

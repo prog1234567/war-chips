@@ -979,6 +979,29 @@ export class Menu {
     const badge = $('go-new-best');
     if (badge) badge.classList.toggle('hidden', !newBest);
 
+    const contribBox = $('go-coop-contrib');
+    if (contribBox) {
+      const list = result?.contributions;
+      if (Array.isArray(list) && list.length) {
+        const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        contribBox.classList.remove('hidden');
+        contribBox.innerHTML = `<div class="gcc-head">CONTRIBUCIÓN DEL ESCUADRÓN</div>
+          <div class="gcc-grid">
+            ${list.map((m) => `<div class="gcc-row ${m.left ? 'left' : ''}">
+              <span class="gcc-name">${esc(m.name)}${m.left ? ' <small>(salió)</small>' : ''}</span>
+              <span>💥 ${m.damage ?? 0} daño</span>
+              <span>☠ ${m.kills ?? 0} bajas</span>
+              <span>✚ ${m.revives ?? 0} rean.</span>
+              <span class="chip-pos">+${m.coinsEarned ?? 0}</span>
+              <span class="chip-neg">${m.coinsLost ? `-${m.coinsLost}` : '0'}</span>
+            </div>`).join('')}
+          </div>`;
+      } else {
+        contribBox.classList.add('hidden');
+        contribBox.innerHTML = '';
+      }
+    }
+
     this.show('gameover');
     this.animateGameOverXp(progressionSummary);
   }

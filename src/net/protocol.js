@@ -249,6 +249,7 @@ export function decodeAndValidateMessage(raw) {
     case MSG.START_GAME: {
       if (typeof obj.mapId !== 'string' || obj.mapId.length > 48) return null;
       if (!DIFFICULTIES.includes(obj.difficulty)) return null;
+      const runId = typeof obj.runId === 'string' && obj.runId.length <= 48 ? obj.runId : null;
       const spawns = Array.isArray(obj.spawns) && obj.spawns.length <= MAX_PLAYERS
         ? obj.spawns.filter((s) => s && typeof s.id === 'string' && ID_RE.test(s.id) &&
             isFiniteNum(s.x, -250, 250) && isFiniteNum(s.z, -250, 250) && isFiniteNum(s.yaw, -100, 100))
@@ -257,6 +258,7 @@ export function decodeAndValidateMessage(raw) {
       return {
         v: PROTOCOL_VERSION,
         t: MSG.START_GAME,
+        runId,
         mapId: obj.mapId,
         difficulty: obj.difficulty,
         spawns,
@@ -547,7 +549,48 @@ export function decodeAndValidateMessage(raw) {
       if (!isIntInRange(obj.wave, 0, 10000) || !isIntInRange(obj.durationS, 0, 86400)) return null;
       const reason = typeof obj.reason === 'string' ? obj.reason.slice(0, 32) : 'death';
       const teamBestCombo = isIntInRange(obj.teamBestCombo, 0, 100000) ? obj.teamBestCombo : 0;
-      return { v: PROTOCOL_VERSION, t: MSG.GAME_OVER, wave: obj.wave, durationS: obj.durationS, reason, teamBestCombo };
+      const runId = typeof obj.runId === 'string' && obj.runId.length <= 48 ? obj.runId : null;
+      const kills = isIntInRange(obj.kills, 0, 1_000_000) ? obj.kills : 0;
+      const coins = isIntInRange(obj.coins, 0, 1_000_000) ? obj.coins : 0;
+      const coinsLost = isIntInRange(obj.coinsLost, 0, 1_000_000) ? obj.coinsLost : 0;
+      const score = isIntInRange(obj.score, 0, 100_000_000) ? obj.score : 0;
+      const peakPlayers = isIntInRange(obj.peakPlayers, 1, 4) ? obj.peakPlayers : 1;
+      const activePlayersAtEnd = isIntInRange(obj.activePlayersAtEnd, 1, 4) ? obj.activePlayersAtEnd : 1;
+      const timeWithTwoPlus = isFiniteNum(obj.timeWithTwoPlus, 0, 86400) ? Math.round(obj.timeWithTwoPlus) : 0;
+      const tamano = isIntInRange(obj.tamano, 2, 4) ? obj.tamano : 2;
+      const mapa = typeof obj.mapa === 'string' && obj.mapa.length <= 48 ? obj.mapa : 'outpost';
+      const contributions = Array.isArray(obj.contributions)
+        ? obj.contributions.slice(0, 4).filter((c) => c && typeof c.name === 'string').map((c) => ({
+            id: typeof c.id === 'string' ? c.id.slice(0, 48) : '',
+            name: sanitizeName(c.name),
+            isGuest: Boolean(c.isGuest),
+            damage: isIntInRange(c.damage, 0, 100_000_000) ? c.damage : 0,
+            kills: isIntInRange(c.kills, 0, 100_000) ? c.kills : 0,
+            revives: isIntInRange(c.revives, 0, 1000) ? c.revives : 0,
+            coinsEarned: isIntInRange(c.coinsEarned, 0, 1_000_000) ? c.coinsEarned : 0,
+            coinsLost: isIntInRange(c.coinsLost, 0, 1_000_000) ? c.coinsLost : 0,
+            left: Boolean(c.left),
+          }))
+        : [];
+      return {
+        v: PROTOCOL_VERSION,
+        t: MSG.GAME_OVER,
+        runId,
+        wave: obj.wave,
+        durationS: obj.durationS,
+        reason,
+        teamBestCombo,
+        kills,
+        coins,
+        coinsLost,
+        score,
+        peakPlayers,
+        activePlayersAtEnd,
+        timeWithTwoPlus,
+        tamano,
+        mapa,
+        contributions,
+      };
     }
 
     case MSG.PING:
@@ -572,9 +615,11 @@ export function decodeAndValidateMessage(raw) {
       if (!sp || !isFiniteNum(sp.x, -250, 250) || !isFiniteNum(sp.z, -250, 250) || !isFiniteNum(sp.yaw, -100, 100)) return null;
       const activeEvents = Array.isArray(obj.activeEvents) ? obj.activeEvents.slice(0, 8).map((e) => String(e).slice(0, 32)) : [];
       const paidChestsUsed = Array.isArray(obj.paidChestsUsed) ? obj.paidChestsUsed.slice(0, 16).filter((x) => isIntInRange(x, 0, 31)) : [];
+      const runId = typeof obj.runId === 'string' && obj.runId.length <= 48 ? obj.runId : null;
       return {
         v: PROTOCOL_VERSION,
         t: MSG.LATE_JOIN_STATE,
+        runId,
         mapId: obj.mapId,
         difficulty: obj.difficulty,
         wave: obj.wave,

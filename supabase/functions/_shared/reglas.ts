@@ -1,12 +1,13 @@
 // =============================================================
 //  ARCHIVO GENERADO por scripts/generar-reglas-ranking.mjs — no lo edites a mano.
 //  Regenerar: npm run ranking:reglas  (y vuelve a desplegar la función)
-//  1 modo(s) jugable(s) · 343 mapas + "rotation"
+//  2 modo(s) jugable(s) · 343 mapas + "rotation"
 // =============================================================
 
 export const REGLAS = {
   "modos": [
-    "arcade"
+    "arcade",
+    "coop"
   ],
   "mapas": [
     "rotation",
@@ -356,6 +357,12 @@ export const REGLAS = {
   ],
   "puntuacion": {
     "arcade": {
+      "porBaja": 100,
+      "porOleada": 1000,
+      "porBajaCombo": 50,
+      "porFicha": 2
+    },
+    "coop": {
       "porBaja": 100,
       "porOleada": 1000,
       "porBajaCombo": 50,

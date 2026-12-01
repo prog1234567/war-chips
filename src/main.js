@@ -43,6 +43,7 @@ import { Menu } from './menu.js';
 import { applyI18n } from './i18n/index.js';
 import { getMap, nextMapId, unlockedMaps, pickStartMap } from './maps.js';
 import { ErrorReporter } from './errors.js';
+import { buildSquadReportPayload } from './net/squadReport.js';
 import { PerfPanel } from './perfPanel.js';
 import { AutoTest } from './autotest.js';
 import { OnlineUI } from './online/ui.js';
@@ -223,6 +224,9 @@ coopRoom.onError = (code, msg) => {
   if (game.modeId === 'coop' && (fsm.is(STATES.PLAYING) || fsm.is(STATES.PAUSED))) {
     fsm.set(STATES.MENU);
     coopLobby.open('main');
+    if (code === 'ANFITRION_DESCONECTADO') {
+      ui.toast('⚠ El anfitrión se desconectó: la partida no puntúa para el ranking Squad.', '#ff6e61');
+    }
   }
   _onLobbyRoomError?.(code, msg);
 };
@@ -435,6 +439,7 @@ coopSync.bindSystems({
   slots, roulette, player,
   getCoins: () => game.coins,
   spendCoins: (c) => spendCoins(c),
+  getMapKey: () => (game.mapMode === 'fixed' ? game.startMapId : 'rotation'),
   getRunTime: () => game.runTime,
 });
 
@@ -987,7 +992,10 @@ weapons.onHits = (hits, dir, inst, { charge = 1 } = {}) => {
     let dmg = a.damage;
     if (st.executeBonus > 0 && enemy.health / enemy.maxHealth < 0.3) dmg *= 1 + st.executeBonus;
     const { killed, dealt, blocked } = enemies.damage(enemy, dmg, dir.x, dir.z);
-    if (game.modeId === 'coop') enemies.recordPeerDamage(enemy, coopRoom.localId, dealt);
+    if (game.modeId === 'coop' && coopRoom.isHost) {
+      enemies.recordPeerDamage(enemy, coopRoom.localId, dealt);
+      coopSync.hostRecordDamage(coopRoom.localId, dealt);
+    }
     dealtTotal += dealt;
     ui.damageNumber(a.point, dealt, blocked ? 'blocked' : a.head ? 'head' : a.crit ? 'crit' : 'normal');
     if (blocked) effects.impact(a.point, 'armor', 0x2b3440);
@@ -1464,6 +1472,7 @@ coins.onCollect = (value, _pos, collectorTarget = null, netId = null) => {
       coopRoom.broadcastHost(MSG.COIN_COLLECTED, { cid: netId, collectorId: cidTarget }, { reliable: false });
     }
     if (!collectorTarget || collectorTarget.isLocal) {
+      coopSync.hostAddPeerCoins(coopRoom.localId, value);
       addCoins(value);
       sfx.coin();
     } else {
@@ -1815,6 +1824,7 @@ const modeCtx = {
   isCoopHost: () => game.modeId === 'coop' && coopRoom.isHost,
   getCoopScale: () => computeCoopScaling(coopRoom.players.length, coopRoom.difficulty),
   getCoopTargets: () => coopSync.getAliveTargets(player),
+  getCoopSquadResult: () => coopSync.lastSquadResult,
   syncCoopWave: (dt) => {
     coopWaveSyncT += dt;
     if (coopWaveSyncT >= 1.0) {
@@ -1946,7 +1956,7 @@ function startRun(modeId, options = null) {
         const mode = getMode(modeId) ?? getMode(CONFIG.modes.defaultMode);
         game.mode = mode;
         game.modeId = mode.id;
-        game.runId = online.newRunId(); // identifica la partida en el ranking (reintentos sin duplicar)
+        game.runId = (mode.id === 'coop' && coopRoom.currentRunId) ? coopRoom.currentRunId : online.newRunId(); // identifica la partida en el ranking
         director.remoteOnly = mode.id === 'coop' && !coopRoom.isHost;
         mode.start(modeCtx);
         if (mode.id === 'coop') {
@@ -2009,20 +2019,25 @@ function submitOnlineResult(result) {
 
   const squad = result?.squad ?? game.squad ?? null;
   if (squad) {
-    const payload = motivo ? null : {
-      run_id: squad.runId ?? game.runId,
-      modo: game.modeId,
-      mapa: game.mapMode === 'fixed' ? game.startMapId : 'rotation',
-      tamano: Math.round(squad.size ?? squad.tamano ?? 2),
-      oleada: Math.round(result.wave),
-      kills: Math.round(result.kills),
-      puntuacion: Math.round(result.score),
-      mejor_combo: Math.round(result.bestCombo ?? 0),
-      fichas: Math.round(result.coins ?? 0),
-      duracion_s: Math.max(1, Math.floor(game.runTime)),
-      tiempo_con_2plus_s: Math.max(0, Math.round(squad.timeWithTwoPlus ?? game.runTime)),
-      jugadores_pico: Math.round(squad.peakPlayers ?? squad.size ?? squad.tamano ?? 2),
-    };
+    let payload = null;
+    if (!motivo) {
+      const built = buildSquadReportPayload({
+        runId: squad.runId ?? game.runId,
+        modo: game.modeId,
+        mapa: squad.mapa ?? (game.mapMode === 'fixed' ? game.startMapId : 'rotation'),
+        teamResult: {
+          ...squad,
+          wave: result.wave,
+          kills: result.kills,
+          bestCombo: result.bestCombo ?? 0,
+          coins: result.coins ?? 0,
+          durationS: squad.durationS ?? Math.max(1, Math.floor(game.runTime)),
+        },
+        hostDisconnected: false,
+      });
+      payload = built.payload;
+      if (!payload && built.motivo) motivo = built.motivo;
+    }
     online.handleSquadRunEnd(payload, motivo).catch((err) => console.warn('[online] envío squad:', err));
     return;
   }

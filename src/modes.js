@@ -91,7 +91,7 @@ registerMode({
   icon: '🛡',
   description: 'Combate cooperativo por oleadas (2-4 jugadores) con escalado, derribo/reanimación, combo grupal y botín compartido.',
   status: 'available',
-  onlineRanking: false,
+  onlineRanking: true,
   roulette: CONFIG.modes.arcade.roulette,
 
   start(ctx) {
@@ -120,9 +120,28 @@ registerMode({
     }
   },
 
-  end() {
-    // Fase 2: las partidas cooperativas todavía no envían datos al ranking
-    return null;
+  end(ctx) {
+    const sq = ctx.getCoopSquadResult?.();
+    const s = CONFIG.modes.coop.score;
+    const wave = sq?.wave ?? ctx.waves.wave;
+    const kills = sq?.kills ?? ctx.stats.kills;
+    const bestCombo = sq?.bestCombo ?? ctx.combo.best;
+    const coins = sq?.coins ?? ctx.stats.coinsEarned;
+    const coinsLost = sq?.coinsLost ?? ctx.stats.coinsLost;
+    const score = sq?.score ?? (
+      kills * s.perKill + Math.max(0, wave - 1) * s.perWave
+      + bestCombo * s.perComboKill + coins * s.perCoin
+    );
+    return {
+      score,
+      wave,
+      kills,
+      coins,
+      coinsLost,
+      bestCombo,
+      squad: sq ?? null,
+      contributions: sq?.contributions ?? null,
+    };
   },
 });
 

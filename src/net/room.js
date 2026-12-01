@@ -5,6 +5,7 @@
 // =============================================================
 
 import { NetworkTransport } from './network.js';
+import { newRunUuid } from './squadReport.js';
 import {
   APP_VERSION,
   MAX_PLAYERS,
@@ -61,6 +62,7 @@ export class RoomManager {
     this.mapId = defaultMapId;
     this.difficulty = 'normal';
     this.allowLateJoin = true;
+    this.currentRunId = null;
     this.players = []; // [{ id, name, isGuest, color, pingMs, isHost, connected }]
     this._pingSyncTimer = null;
     this._pendingJoinResolve = null;
@@ -248,6 +250,8 @@ export class RoomManager {
   startGame(baseSpawn = { x: 0, z: 0, yaw: 0 }) {
     if (!this.isHost || this.status !== 'lobby') return false;
     this.status = 'playing';
+    const runId = newRunUuid();
+    this.currentRunId = runId;
     const spawns = this.players.map((p, i) => {
       if (i === 0) return { id: p.id, x: baseSpawn.x ?? 0, z: baseSpawn.z ?? 0, yaw: baseSpawn.yaw ?? 0 };
       const ang = ((i - 1) * Math.PI * 2) / Math.max(1, this.players.length - 1);
@@ -259,7 +263,7 @@ export class RoomManager {
         yaw: baseSpawn.yaw ?? 0,
       };
     });
-    const payload = { mapId: this.mapId, difficulty: this.difficulty, spawns };
+    const payload = { runId, mapId: this.mapId, difficulty: this.difficulty, spawns };
     this._broadcastRoomState();
     this.transport.broadcast(MSG.START_GAME, payload, { reliable: true });
     this._emit();
@@ -438,6 +442,7 @@ export class RoomManager {
       }
 
       case MSG.LATE_JOIN_STATE:
+        this.currentRunId = msg.runId ?? this.currentRunId;
         this.mapId = msg.mapId;
         this.difficulty = msg.difficulty;
         this.status = 'playing';
@@ -446,6 +451,7 @@ export class RoomManager {
         break;
 
       case MSG.START_GAME:
+        this.currentRunId = msg.runId ?? null;
         this.mapId = msg.mapId;
         this.difficulty = msg.difficulty;
         this.status = 'playing';
