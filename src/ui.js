@@ -704,9 +704,9 @@ export class UI {
     this.clearCoopHud();
   }
 
-  // ---------- HUD Cooperativo (Fase 2) ----------
+  // ---------- HUD Cooperativo (Fase 2 + Fase 3) ----------
   clearCoopHud() {
-    const ids = ['coop-hud', 'coop-team-combo', 'coop-feed', 'coop-markers', 'coop-revive-bar', 'coop-state-banner', 'coop-lag-banner'];
+    const ids = ['coop-hud', 'coop-team-combo', 'coop-feed', 'coop-markers', 'coop-revive-bar', 'coop-state-banner', 'coop-lag-banner', 'coop-quick-bar'];
     for (const id of ids) $(id)?.classList.add('hidden');
     if ($('coop-feed')) $('coop-feed').innerHTML = '';
     if ($('coop-hud')) $('coop-hud').innerHTML = '';
@@ -730,7 +730,8 @@ export class UI {
     }, 4500);
   }
 
-  updateCoopHud({ squad, teamCombo, localStatus, downTimer, spectateName, reviveInfo, lagged, camera }) {
+  updateCoopHud({ squad, teamCombo, localStatus, downTimer, spectateName, reviveInfo, lagged, camera, slotUsers = [], pings = [] }) {
+    $('coop-quick-bar')?.classList.remove('hidden');
     const hud = $('coop-hud');
     if (hud) {
       const allies = squad.filter((p) => !p.isLocal);
@@ -767,22 +768,41 @@ export class UI {
       }
     }
 
-    // Marcadores 3D de aliados derribados
+    // Marcadores 3D de aliados derribados, máquinas en uso y pings rápidos
     const markers = $('coop-markers');
     if (markers && camera) {
       const downed = squad.filter((a) => !a.isLocal && a.status === 'downed' && a.position);
-      markers.classList.toggle('hidden', downed.length === 0);
-      if (downed.length) {
+      const anyMarkers = downed.length > 0 || slotUsers.length > 0 || pings.length > 0;
+      markers.classList.toggle('hidden', !anyMarkers);
+      if (anyMarkers) {
         const w = window.innerWidth, h = window.innerHeight;
-        markers.innerHTML = downed.map((a) => {
-          this._v.set(a.position.x, a.position.y + 1.4, a.position.z).project(camera);
+        const html = [];
+        const proj = (pos, clampEdge = true) => {
+          this._v.set(pos.x, pos.y, pos.z).project(camera);
+          if (!clampEdge && this._v.z > 1) return null;
           let sx = (this._v.x * 0.5 + 0.5) * w;
           let sy = (-this._v.y * 0.5 + 0.5) * h;
           if (this._v.z > 1) { sx = w - sx; sy = h - 40; }
-          sx = Math.max(80, Math.min(w - 80, sx));
-          sy = Math.max(44, Math.min(h - 40, sy));
-          return `<div class="cm-down" style="left:${sx.toFixed(0)}px;top:${sy.toFixed(0)}px">✚ REANIMAR ${a.name} (${Math.ceil(a.downTimer)}s)</div>`;
-        }).join('');
+          return {
+            sx: Math.max(80, Math.min(w - 80, sx)),
+            sy: Math.max(44, Math.min(h - 40, sy)),
+          };
+        };
+        for (const a of downed) {
+          const p = proj({ x: a.position.x, y: a.position.y + 1.4, z: a.position.z }, true);
+          html.push(`<div class="cm-down" style="left:${p.sx.toFixed(0)}px;top:${p.sy.toFixed(0)}px">✚ REANIMAR ${a.name} (${Math.ceil(a.downTimer)}s)</div>`);
+        }
+        for (const su of slotUsers) {
+          const p = proj(su.pos, false);
+          if (!p) continue;
+          html.push(`<div class="cm-slot-user" style="left:${p.sx.toFixed(0)}px;top:${p.sy.toFixed(0)}px">🎰 ${su.userName}</div>`);
+        }
+        for (const pg of pings) {
+          const p = proj({ x: pg.x, y: pg.y + 0.8, z: pg.z }, true);
+          const icon = pg.kind === 'enemy' ? '🎯' : pg.kind === 'loot' ? '📦' : '📍';
+          html.push(`<div class="cm-ping" style="left:${p.sx.toFixed(0)}px;top:${p.sy.toFixed(0)}px;--pc:${pg.color}"><b>${icon} ${pg.senderName}</b> · ${pg.label}</div>`);
+        }
+        markers.innerHTML = html.join('');
       }
     }
 

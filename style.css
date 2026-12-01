@@ -3035,3 +3035,91 @@ html, body {
   letter-spacing: 1.5px;
   pointer-events: none;
 }
+
+/* =============================================================
+   FASE 3 COOPERATIVO: RULETA EN EQUIPO, PINGS Y LOBBY
+   ============================================================= */
+.coop-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #dcd6c2;
+  cursor: pointer;
+}
+.coop-check input { accent-color: var(--amber); width: 15px; height: 15px; }
+.coop-quick-bar {
+  position: absolute;
+  left: 16px;
+  bottom: 12px;
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: rgba(236, 230, 207, 0.72);
+  background: rgba(10, 12, 9, 0.65);
+  border: 1px solid rgba(169, 189, 122, 0.22);
+  padding: 4px 8px;
+  pointer-events: none;
+}
+.coop-quick-bar.hidden { display: none; }
+.cm-slot-user {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  padding: 2px 7px;
+  background: rgba(12, 16, 22, 0.86);
+  border: 1px solid #ffd23a;
+  color: #ffd23a;
+  font-size: 10px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+.cm-ping {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  padding: 3px 8px;
+  background: rgba(10, 14, 18, 0.88);
+  border: 1px solid var(--pc, #4fb4ff);
+  color: #f0ecdc;
+  font-size: 11px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.55);
+}
+.cm-ping b { color: var(--pc, #4fb4ff); }
+
+.rl-coop-bar {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  background: rgba(8, 10, 8, 0.78);
+  border: 1px solid rgba(255, 180, 58, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rl-coop-bar.hidden { display: none; }
+.rl-coop-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: var(--green-dim);
+}
+.rl-coop-head b { color: var(--amber); font-size: 13px; }
+.rl-coop-bets { display: flex; flex-wrap: wrap; gap: 5px; }
+.rl-coop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  font-size: 11px;
+  background: rgba(18, 20, 16, 0.9);
+  border: 1px solid rgba(169, 189, 122, 0.25);
+  color: #ece6cf;
+}
+.rl-coop-pill.ready { border-color: #7dff6a; }
+.rl-coop-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pc, #4fb4ff);
+}

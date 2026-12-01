@@ -113,6 +113,9 @@ class SlotMachine {
     this.celebrateLevel = 0;
     this.leverT = 0;
     this.smokeT = 0;
+    this.remoteUserId = null;
+    this.remoteUserName = '';
+    this.remoteAnim = null;
     this.color = new THREE.Color(cfg.color);
 
     const g = (this.group = new THREE.Group());
@@ -295,6 +298,24 @@ class SlotMachine {
     // Rodillos 3D
     for (let i = 0; i < 3; i++) {
       if (this.spinning[i]) this.reelTex[i].offset.y += (CONFIG.slots.spinSpeed * dt) / this.symKeys.length;
+    }
+    if (this.remoteAnim) {
+      const ra = this.remoteAnim;
+      ra.t += dt;
+      for (let i = 0; i < 3; i++) {
+        if (!ra.stopped[i] && ra.t >= CONFIG.slots.reelStopTimes[i] + 0.35 * i) {
+          ra.stopped[i] = true;
+          this.stopReel(i, ra.symbols[i]);
+        }
+      }
+      if (ra.stopped.every(Boolean)) {
+        const prize = this.theme.prizes[ra.prizeId];
+        if (prize && prize.match > 0 && prize.rarity !== 'trap') {
+          const level = { common: 1, uncommon: 2, rare: 3, legendary: 4 }[prize.rarity] ?? 1;
+          this.celebrate(level, prize.rarity === 'legendary' ? 6 : 1.2 + level * 0.4);
+        }
+        this.remoteAnim = null;
+      }
     }
 
     // Palanca: baja rápido y vuelve despacio
@@ -522,7 +543,38 @@ export class SlotSystem {
     for (const m of this.machines) {
       m.usesLeft = m.cfg.usesPerWave;
       m.jammed = false;
+      m.remoteUserId = null;
+      m.remoteUserName = '';
+      m.remoteAnim = null;
     }
+  }
+
+  findById(id) {
+    return this.machines.find((m) => m.cfg.id === id) ?? null;
+  }
+
+  startRemoteSpin(machineId, { userId, userName, usesLeft, jammed, prizeId, symbols }) {
+    const m = this.findById(machineId);
+    if (!m) return null;
+    m.remoteUserId = userId;
+    m.remoteUserName = userName || 'Aliado';
+    if (typeof usesLeft === 'number') m.usesLeft = usesLeft;
+    if (typeof jammed === 'boolean') m.jammed = jammed;
+    m.startSpin();
+    m.remoteAnim = {
+      t: 0,
+      prizeId: prizeId || 'nothing',
+      symbols: symbols || [m.symKeys[0], m.symKeys[1] ?? m.symKeys[0], m.symKeys[0]],
+      stopped: [false, false, false],
+    };
+    return m;
+  }
+
+  clearRemoteUser(machineId) {
+    const m = this.findById(machineId);
+    if (!m) return;
+    m.remoteUserId = null;
+    m.remoteUserName = '';
   }
 
   reset() {
@@ -582,7 +634,8 @@ export class SlotSystem {
     const dist = Math.hypot(player.position.x - m.front.x, player.position.z - m.front.z);
     const cost = this.costOf(m);
     let text, bad = false, canPlay = false;
-    if (m.jammed) { text = `${m.cfg.name} — ATASCADA hasta la próxima oleada`; bad = true; }
+    if (m.remoteUserId) { text = `${m.cfg.name} — EN USO POR ${m.remoteUserName}`; bad = true; }
+    else if (m.jammed) { text = `${m.cfg.name} — ATASCADA hasta la próxima oleada`; bad = true; }
     else if (m.usesLeft <= 0) { text = `${m.cfg.name} — sin tiradas en esta oleada`; bad = true; }
     else {
       const enough = this.getCoins() >= cost;
@@ -702,15 +755,18 @@ export class SlotSystem {
   // =============================================================
   //  Tirada
   // =============================================================
-  start(machine) {
-    machine.usesLeft--;
-    const prizeId = this.rollPrize(machine);
+  start(machine, forced = null) {
+    if (forced && typeof forced.usesLeft === 'number') machine.usesLeft = forced.usesLeft;
+    else machine.usesLeft--;
+    const prizeId = forced?.prizeId && machine.theme.prizes[forced.prizeId] ? forced.prizeId : this.rollPrize(machine);
     const prize = machine.theme.prizes[prizeId];
-    const { symbols, tease, win } = this.buildSymbols(prize, machine);
+    const { symbols, tease, win } = forced?.symbols
+      ? { symbols: forced.symbols, tease: forced.tease ?? null, win: forced.win ?? [] }
+      : this.buildSymbols(prize, machine);
     const keys = machine.symKeys;
 
     const makeReel = (i) => {
-      const seed = (Math.random() * 1e9) | 0;
+      const seed = forced?.seeds?.[i] ?? ((Math.random() * 1e9) | 0);
       const reel = {
         p: Math.random() * 20, phase: 'spin', forced: new Map(), seed,
         from: 0, to: 0, dur: 0, k: 0, f: 0, teasing: false, holdT: 0, lastIdx: 0,
@@ -738,8 +794,10 @@ export class SlotSystem {
     if (s.phase === 'result') {
       s.resultT -= dt;
       if (s.resultT <= 0) {
+        const doneMachine = s.machine;
         this.overlay.close();
         this.spin = null;
+        this.onSpinDone?.(doneMachine);
       }
       return;
     }

@@ -432,6 +432,23 @@ export class ChestSystem {
     return true;
   }
 
+  /** Abre visualmente un cofre de pago abierto por otro jugador en cooperativo. */
+  openRemotePaid(chestIdx, rarity, usesLeft) {
+    const crate = this.paidChests[chestIdx];
+    if (!crate || crate.state !== 'idle') return false;
+    crate.remoteVisualOnly = true;
+    if (typeof usesLeft === 'number') crate.usesLeft = usesLeft;
+    if (rarity && CONFIG.chests.rarities[rarity]) crate.setRarityColor(rarity);
+    crate.startOpen();
+    const rCfg = CONFIG.chests.rarities[crate.rarity];
+    this.effects.flashLight(crate.topPos, rCfg.hex, 14, 0.3);
+    return true;
+  }
+
+  paidChestIndexOf(chest) {
+    return this.paidChests.indexOf(chest);
+  }
+
   /** Devuelve el cofre interactuable más cercano al jugador, o null si no hay ninguno en rango. */
   nearestInteractable(player) {
     const maxD = CONFIG.chests.interactRange;
@@ -472,7 +489,7 @@ export class ChestSystem {
   }
 
   /** Intenta abrir un cofre interactuable. */
-  interact(info) {
+  interact(info, forced = null) {
     const chest = info.chest;
     if (!info.canOpen) {
       sfx.denied();
@@ -483,14 +500,19 @@ export class ChestSystem {
         sfx.denied();
         return false;
       }
-      chest.usesLeft--;
-      const weights = CONFIG.chests.paidRarityWeights[chest.paidCfg.profile] ?? CONFIG.chests.paidRarityWeights.tactical;
-      chest.setRarityColor(pickWeighted(Object.entries(weights)));
+      if (forced && typeof forced.usesLeft === 'number') chest.usesLeft = forced.usesLeft;
+      else chest.usesLeft--;
+      const rarity = forced?.rarity && CONFIG.chests.rarities[forced.rarity]
+        ? forced.rarity
+        : pickWeighted(Object.entries(CONFIG.chests.paidRarityWeights[chest.paidCfg.profile] ?? CONFIG.chests.paidRarityWeights.tactical));
+      chest.setRarityColor(rarity);
     }
 
     const rCfg = CONFIG.chests.rarities[chest.rarity];
     const pool = CONFIG.chests.rewards[chest.rarity];
-    chest.reward = pickWeighted(pool.map((item) => [item, item.weight]));
+    chest.reward = forced?.rewardType
+      ? (pool.find((item) => item.type === forced.rewardType) ?? pool[0])
+      : pickWeighted(pool.map((item) => [item, item.weight]));
     chest.startOpen();
 
     sfx.chestOpen(rCfg.tier, CONFIG.chests.suspenseTime);

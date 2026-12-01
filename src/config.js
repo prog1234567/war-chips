@@ -317,6 +317,19 @@ export const CONFIG = {
     enemySyncHz: 18,                   // instantáneas de enemigos por segundo (15-20 Hz)
     maxSnapshotEnemies: 48,
     lagWarnMs: 3200,                   // aviso de lag si no llegan paquetes del anfitrión
+    rouletteBetWindow: 15,             // segundos comunes para apostar en la ruleta de equipo
+    roulettePostSpinTime: 4.5,         // tiempo tras girar para confirmar "Listo"
+    mapLoadTimeout: 10,                // tiempo máximo de espera al cambiar de mapa
+    lateJoinChips: 30,                 // fichas iniciales al entrar a mitad de partida (entre oleadas)
+    pingKey: 'KeyT',                   // marcador rápido en el punto apuntado
+    pingDuration: 6.0,                 // duración del marcador rápido en pantalla
+    pingCooldown: 0.7,                 // tiempo mínimo entre pings
+    quickChats: [
+      { id: 'help', key: 'KeyZ', label: 'Z', text: 'Necesito ayuda', color: '#ff6e61' },
+      { id: 'cover', key: 'KeyX', label: 'X', text: 'Cubridme', color: '#ffd23a' },
+      { id: 'thanks', key: 'KeyV', label: 'V', text: 'Gracias', color: '#7dff6a' },
+      { id: 'push', key: 'KeyB', label: 'B', text: '¡Vamos!', color: '#4fb4ff' },
+    ],
   },
 
   // --- Ruleta de campaña (entre oleadas, fichas virtuales) ---

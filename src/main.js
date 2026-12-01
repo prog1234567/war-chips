@@ -202,6 +202,22 @@ const coopLobby = new CoopLobbyUI({
 });
 coopRoom.onGameMessage = (senderId, msg) => coopSync.handleMessage(senderId, msg, player.position);
 coopRoom.onPeerLeft = (peerId, name) => coopSync.removePlayer(peerId, name);
+coopRoom.isLateJoinAllowed = () => waves.state === 'intermission' && !game.transitioning && !coopSync.rouletteState.open;
+coopRoom.onLateJoinPeer = (peerId) => {
+  coopSync.hostSendLateJoinState(peerId, {
+    mapId: world.currentMap.id,
+    wave: waves.wave,
+    waveState: waves.state,
+    timer: waves.timer,
+    spawn: world.getPlayerSpawn(),
+    activeEvents: director.active.map((e) => e.id),
+    paidChestsUsed: chests.paidChests.map((c, i) => (c.usesLeft <= 0 ? i : -1)).filter((i) => i >= 0),
+  });
+};
+coopRoom.onLateJoinStart = (lateMsg) => {
+  initAudio();
+  fsm.set(STATES.PLAYING, { modeId: 'coop', restart: true, coopLateJoin: lateMsg });
+};
 const _onLobbyRoomError = coopRoom.onError;
 coopRoom.onError = (code, msg) => {
   if (game.modeId === 'coop' && (fsm.is(STATES.PLAYING) || fsm.is(STATES.PAUSED))) {
@@ -308,8 +324,117 @@ coopSync.onTeamMessage = (text, color) => ui.pushCoopFeed(text, color);
 coopSync.onGameOver = ({ reason }) => {
   if (fsm.is(STATES.PLAYING)) finishRun(reason || 'squad_down');
 };
+
+// Fase 3: Tragaperras, Ruleta, Cofres, Perks, Eventos, Mapas, Pings/QuickChat
+coopSync.onSlotPrizeEvent = (msg) => {
+  if (msg.jackpot) {
+    ui.toast(`🎰 ¡JACKPOT DE ${msg.userName}: ${msg.label}!`, '#ffd23a');
+    ui.pushCoopFeed(`🎰 ¡JACKPOT! ${msg.userName} ganó ${msg.label}`, '#ffd23a');
+    sfx.jackpot();
+  } else if (msg.teamTrap) {
+    ui.pushCoopFeed(`⚠ ${msg.userName} activó trampa: ${msg.label}`, '#ff6e61');
+  } else if (msg.rarity === 'rare' || msg.rarity === 'uncommon') {
+    ui.pushCoopFeed(`🎰 ${msg.userName}: ${msg.label}`, '#ffd23a');
+  }
+};
+coopSync.onSlotTeamTrap = (prizeId, machine) => {
+  if (prizeId === 'ambush') ambush(machine, CONFIG.slots.prizes.ambush?.count ?? 4);
+};
+coopSync.onRouletteOpen = (msg) => {
+  ui.setRouletteMode(true);
+  input.exitLock();
+  roulette.openCoop(msg);
+};
+coopSync.onRouletteBetsSync = (msg) => roulette.updateCoopBets(msg);
+coopSync.onRouletteSpin = (msg) => {
+  roulette.startForcedSpin(msg);
+  if (coopRoom.isHost) {
+    const betRes = roulette.computeCoopPayouts?.(msg.slotIndex);
+    if (betRes) {
+      for (const [pid, winAmt] of betRes) {
+        if (pid !== coopRoom.localId && winAmt > 0) coopSync.hostAddPeerCoins(pid, winAmt);
+      }
+    }
+  }
+};
+coopSync.onRouletteClose = () => {
+  roulette.closeCoop();
+  ui.setRouletteMode(false);
+  if (coopRoom.isHost) finishIntermission(game.pendingRouletteWave || waves.wave);
+};
+coopSync.onPaidChestOpened = ({ chestIdx, claimerId, rarity, rewardType, usesLeft }) => {
+  if (claimerId === coopRoom.localId) {
+    const chest = chests.paidChests[chestIdx];
+    if (chest) {
+      chests.interact({ chest, canOpen: true, dist: 0 }, { rarity, rewardType, usesLeft });
+    }
+    return;
+  }
+  chests.openRemotePaid(chestIdx, rarity, usesLeft);
+  if (rarity === 'epic' || rarity === 'legendary') {
+    const claimer = coopRoom.players.find((p) => p.id === claimerId);
+    ui.pushCoopFeed(`📦 ${claimer?.name ?? 'Aliado'} abrió un cofre ${CONFIG.chests.rarities[rarity]?.label ?? rarity}`, CONFIG.chests.rarities[rarity]?.color ?? '#ffd23a');
+  }
+};
+coopSync.onRollPerksForPeer = (_peerId, req) => ({
+  offers: rollOffers(req),
+  curse: req.curse && Math.random() < CONFIG.perks.picker.curseChance ? perks.rollCurse() : null,
+  freeRerolls: perks.hasFlag('freeReroll') ? 1 : 0,
+});
+coopSync.onPerkOffers = (msg) => {
+  const build = (ref) => {
+    if (!ref) return null;
+    const def = ref.kind === 'perk' ? CONFIG.perks.list[ref.id]
+      : ref.kind === 'relic' ? CONFIG.relics[ref.id]
+      : CONFIG.curses[ref.id];
+    if (!def) return null;
+    return { kind: ref.kind, id: ref.id, def, stacks: ref.kind === 'perk' ? perks.stacks(ref.id) : 0 };
+  };
+  const offers = msg.offers.map(build).filter(Boolean);
+  const curse = build(msg.curse);
+  if (!offers.length) return;
+  game.pickReq = { title: msg.title, subtitle: msg.subtitle };
+  game.freeRerolls = msg.freeRerolls ?? 0;
+  input.exitLock();
+  ui.showPrompt(null);
+  perkPicker.open({ title: msg.title, subtitle: msg.subtitle, offers, curse, rerollText: rerollText() });
+};
+coopSync.onEventStart = (id, data) => director.startRemote(id, data);
+coopSync.onEventEnd = (id) => director.endById(id);
+coopSync.onEventLightning = () => director.onLightning?.();
+coopSync.onBossTelegraph = (msg) => director.showGroundWarning(msg.x, msg.z, msg.radius, msg.duration);
+coopSync.onMapChange = ({ mapId, nextWaveTimer }) => {
+  const map = getMap(mapId);
+  const tr = CONFIG.maps.transition;
+  game.transitioning = true;
+  waves.locked = true;
+  ui.showMapLoading(map, tr);
+  later(tr.loadDelay, () => {
+    rebuildArena(mapId);
+    waves.timer = nextWaveTimer;
+    coopSync.sendMapLoaded();
+  });
+};
+coopSync.onMapResume = () => {
+  ui.hideMapLoading();
+  game.transitioning = false;
+  waves.locked = false;
+  if (coopRoom.isHost) coopSync.broadcastWaveState(waves);
+  if (fsm.is(STATES.PLAYING) && !roulette.isOpen) input.requestLock();
+};
+coopSync.onQuickChat = (msg, senderName, color) => {
+  const def = CONFIG.coop.quickChats.find((c) => c.id === msg.chatId);
+  if (def) {
+    ui.pushCoopFeed(`💬 ${senderName}: "${def.text}"`, color);
+    sfx.uiClick();
+  }
+};
+
 coopSync.bindSystems({
   enemies, bullets, enemyGrenades, grenades, coins, chests, effects, world, waves, sfx,
+  slots, roulette, player,
+  getCoins: () => game.coins,
+  spendCoins: (c) => spendCoins(c),
   getRunTime: () => game.runTime,
 });
 
@@ -569,6 +694,10 @@ function beginPendingTransition() {
   later(tr.loadDelay, () => {
     rebuildArena(mapId);
     waves.timer = CONFIG.maps.rotation.nextWaveCountdown;
+    if (game.modeId === 'coop' && coopRoom.isHost) {
+      coopSync.hostStartMapChange(mapId, CONFIG.maps.rotation.nextWaveCountdown);
+      return;
+    }
     later(tr.holdTime, () => {
       ui.hideMapLoading();
       game.transitioning = false;
@@ -722,11 +851,18 @@ function openNextPerkPick() {
 }
 
 perkPicker.onReroll = () => {
+  if (game.modeId === 'coop' && !coopRoom.isHost) {
+    coopSync.sendPerkRerollReq();
+    return null;
+  }
   if (game.freeRerolls > 0) game.freeRerolls--;
   else if (!spendCoins(CONFIG.perks.picker.rerollCost)) return null;
   return { offers: rollOffers(game.pickReq ?? {}), rerollText: rerollText() };
 };
-perkPicker.onPick = (offer) => grantOffer(offer);
+perkPicker.onPick = (offer) => {
+  grantOffer(offer);
+  if (game.modeId === 'coop' && !coopRoom.isHost) coopSync.sendPerkPick(offer.kind, offer.id);
+};
 perkPicker.onClose = () => {
   // El clic o la tecla son un gesto del usuario: se puede volver a capturar el ratón
   if (fsm.is(STATES.PLAYING) && !roulette.isOpen && !slots.busy && game.pendingPicks.length === 0) input.requestLock();
@@ -1123,6 +1259,9 @@ enemies.onShoot = (origin, dir, speed, damage, style, enemy = null) => {
 
 enemies.onTelegraph = (e, kind) => {
   if (kind === 'burst') sfx.sniperAim();   // o un sonido propio más corto
+  if (game.modeId === 'coop' && coopRoom.isHost && (e.type === 'boss' || e.cfg.aura || e.cfg.explosion)) {
+    coopSync.hostBroadcastBossTelegraph(kind, e.position.x, e.position.z, e.type === 'boss' ? 3.2 : 2.0, 0.65);
+  }
 };
 
 // Aviso la primera vez que aparece cada tipo especial en la partida
@@ -1263,7 +1402,7 @@ bullets.onImpact = (pos) => effects.impact(pos, 'world');
 // =============================================================
 //  Eventos del mapa
 // =============================================================
-director.onStart = (id, cfg) => {
+director.onStart = (id, cfg, ev) => {
   ui.pushNotification({ kind: 'event', icon: cfg.icon, title: cfg.name, subtitle: cfg.banner ?? '', color: cfg.color });
   if (cfg.kind === 'airstrike') sfx.siren();
   else if (cfg.kind === 'jackpotHour') {
@@ -1271,29 +1410,50 @@ director.onStart = (id, cfg) => {
     slots.setOddsBoost(cfg.slotOdds);
     roulette.setJackpotMul(cfg.rouletteJackpotMul);
   } else sfx.eventStart();
+  if (game.modeId === 'coop' && coopRoom.isHost && !ev?.remote) {
+    coopSync.hostBroadcastEventStart(id, director.serializeEvent(ev));
+  }
 };
-director.onEnd = (_id, cfg) => {
+director.onEnd = (id, cfg) => {
   if (cfg.kind === 'jackpotHour') {
     slots.setOddsBoost(null);
     roulette.setJackpotMul(1);
+  }
+  if (game.modeId === 'coop' && coopRoom.isHost) {
+    coopSync.hostBroadcastEventEnd(id);
   }
 };
 director.onAirstrikeImpact = (pos, cfg) => explode(pos, cfg.radius, cfg.enemyDamage, true, null, cfg.damage);
 director.onShellIncoming = () => sfx.whistle();
 director.onSupplyLanded = (x, z, rarity) => {
-  chests.spawnDrop(x, z, rarity);
+  const lid = game.modeId === 'coop' && coopRoom.isHost ? coopSync.nextLootId() : null;
+  chests.spawnDrop(x, z, rarity, lid);
+  if (game.modeId === 'coop' && coopRoom.isHost && lid != null) {
+    coopRoom.broadcastHost(MSG.LOOT_SPAWN, { lid, x: Number(x.toFixed(2)), z: Number(z.toFixed(2)), rarity }, { reliable: true });
+  }
   _gFrom.set(x, 0, z);
   effects.landDust(_gFrom, 1.4);
   effects.addTrauma(0.15);
   sfx.supplyLand();
   ui.toast('🪂 SUMINISTROS ENTREGADOS', '#7dff6a');
 };
-director.onChipDrop = (pos) => coins.drop(pos, 1, 1);
+director.onChipDrop = (pos) => {
+  if (game.modeId === 'coop' && coopRoom.isHost) {
+    const cid = coopSync.nextCoinGroupId();
+    coins.drop(pos, 1, 1, cid);
+    coopRoom.broadcastHost(MSG.COIN_DROP, {
+      cid, x: Number(pos.x.toFixed(2)), y: Number(pos.y.toFixed(2)), z: Number(pos.z.toFixed(2)), count: 1, value: 1,
+    }, { reliable: true });
+    return;
+  }
+  coins.drop(pos, 1, 1);
+};
 director.onLightning = () => {
   ui.lightning();
   sfx.thunder();
   _gFrom.set(player.position.x + (Math.random() - 0.5) * 40, 30, player.position.z + (Math.random() - 0.5) * 40);
   effects.flashLight(_gFrom, 0xcfe0ff, 260, 0.35);
+  if (game.modeId === 'coop' && coopRoom.isHost) coopSync.hostBroadcastLightning();
 };
 director.onWeather = (overlay, k) => ui.setWeather(overlay, k);
 
@@ -1307,7 +1467,9 @@ coins.onCollect = (value, _pos, collectorTarget = null, netId = null) => {
       addCoins(value);
       sfx.coin();
     } else {
-      coopRoom.sendToPeer(collectorTarget.id, MSG.COIN_GRANT, { targetId: collectorTarget.id, amount: Math.max(1, Math.round(value)) }, true);
+      const amt = Math.max(1, Math.round(value));
+      coopSync.hostAddPeerCoins(collectorTarget.id, amt);
+      coopRoom.sendToPeer(collectorTarget.id, MSG.COIN_GRANT, { targetId: collectorTarget.id, amount: amt }, true);
     }
     return;
   }
@@ -1377,6 +1539,7 @@ function chipShower(machine, total, bursts = 5) {
 
 /** Trampa: soldados caen alrededor de la máquina. */
 function ambush(machine, n) {
+  if (game.modeId === 'coop' && !coopRoom.isHost) return;
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2;
     const r = 5 + Math.random() * 3;
@@ -1396,10 +1559,16 @@ const rewards = createRewards({
 
 /** Aplica el premio de una tirada (según su `effect`). Devuelve el detalle para la vista de la máquina. */
 slots.onPrize = (id, prize, machine) => {
+  machine._lastPrizeId = id;
   const lostBet = rewards.isLoss(prize);
   if (lostBet) game.coinsLost += machine.lastCost ?? machine.cfg.cost;
   progression.recordGambleOutcome({ won: !lostBet, jackpot: prize.rarity === 'legendary' });
   return rewards.applySlotPrize(id, prize, machine);
+};
+slots.onSpinDone = (machine) => {
+  if (game.modeId === 'coop' && coopRoom.isHost) {
+    coopSync.hostFinishSlot(machine.cfg.id, coopRoom.localId, machine._lastPrizeId ?? 'nothing');
+  }
 };
 
 // =============================================================
@@ -1531,8 +1700,11 @@ roulette.onTrap = (trap) => {
   ui.toast(`☣ TRAMPA: ${trap.label}`, '#b8ff3a');
 };
 roulette.onHistoryChange = (h) => ui.setRouletteHistory(h);
+roulette.onCoopBet = (bet) => coopSync.sendRouletteBet(bet);
+roulette.onCoopReady = () => coopSync.sendRouletteReady();
 roulette.onClose = () => {
   ui.setRouletteMode(false);
+  if (game.modeId === 'coop') return;
   finishIntermission(game.pendingRouletteWave || waves.wave);
 };
 
@@ -1570,15 +1742,35 @@ waves.onWaveCleared = (n) => {
   records.submitMapWave(game.currentMapId, n); // "mejor oleada" en la selección de mapa
   // Tras cada jefe: elige una mejora (y a veces un pacto maldito)
   if (CONFIG.perks.picker.afterBoss && CONFIG.waves.bossEvery > 0 && n % CONFIG.waves.bossEvery === 0) {
-    queuePerkPick({
-      title: 'JEFE ABATIDO', subtitle: 'Elige una mejora para el resto de la partida',
-      rarityBoost: CONFIG.perks.picker.bossRarityBoost, curse: true,
-    });
+    if (game.modeId === 'coop') {
+      if (coopRoom.isHost) {
+        coopSync.hostStartPerkPicks({
+          title: 'JEFE ABATIDO',
+          subtitle: 'Elige una mejora para el resto de la partida',
+          rarityBoost: CONFIG.perks.picker.bossRarityBoost,
+          curse: true,
+        });
+      }
+    } else {
+      queuePerkPick({
+        title: 'JEFE ABATIDO', subtitle: 'Elige una mejora para el resto de la partida',
+        rarityBoost: CONFIG.perks.picker.bossRarityBoost, curse: true,
+      });
+    }
   }
   game.pendingRouletteWave = n;
   game.intermissionPending = true;
   if (game.modeId === 'coop') {
-    if (coopRoom.isHost) coopSync.broadcastWaveState(waves);
+    if (coopRoom.isHost) {
+      coopSync.broadcastWaveState(waves);
+      waves.locked = true;
+      later(CONFIG.roulette.openDelay, () => {
+        if (fsm.is(STATES.PLAYING) && waves.state === 'intermission' && waves.locked && !roulette.isOpen) {
+          game.waitingRoulette = true;
+          game.rouletteWaitT = 0;
+        }
+      });
+    }
     return;
   }
   waves.locked = true;
@@ -1704,7 +1896,8 @@ function cleanArena({ keepLoading = false } = {}) {
 
 function startRun(modeId, options = null) {
   const coopStart = modeId === 'coop' ? options?.coopStart : null;
-  const startMapId = coopStart?.mapId ?? selectedStartMapId();
+  const coopLateJoin = modeId === 'coop' ? options?.coopLateJoin : null;
+  const startMapId = coopLateJoin?.mapId ?? coopStart?.mapId ?? selectedStartMapId();
   game.startMapId = startMapId;
   const startMap = getMap(startMapId);
   const tr = CONFIG.maps.transition;
@@ -1718,8 +1911,11 @@ function startRun(modeId, options = null) {
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       try {
-        game.mapMode = coopStart ? 'fixed' : (settings.get('mapMode') ?? 'rotation');
-        game.fixedMapId = coopStart ? startMapId : (settings.get('mapId') ?? CONFIG.maps.defaultId);
+        const hostCoop = modeId === 'coop' && coopRoom.isHost;
+        game.mapMode = modeId === 'coop'
+          ? (hostCoop ? (settings.get('mapMode') ?? 'rotation') : 'fixed')
+          : (settings.get('mapMode') ?? 'rotation');
+        game.fixedMapId = (coopStart || coopLateJoin) ? startMapId : (settings.get('mapId') ?? CONFIG.maps.defaultId);
 
         // keepLoading: el loading ya está en pantalla, no hay que ocultarlo ni mostrarlo de nuevo
         cleanArena({ keepLoading: true });
@@ -1730,7 +1926,7 @@ function startRun(modeId, options = null) {
 
         applyMap(startMapId, { teleport: false });
 
-        const spawn = (coopStart ? coopRoom.spawnForSelf(coopStart) : null) ?? world.getPlayerSpawn();
+        const spawn = coopLateJoin?.spawn ?? (coopStart ? coopRoom.spawnForSelf(coopStart) : null) ?? world.getPlayerSpawn();
         player.reset(mods, spawn);
         game.baseMaxHealth = player.maxHealth;
         game.baseDashCooldown = player.dashCooldownMax;
@@ -1738,7 +1934,9 @@ function startRun(modeId, options = null) {
         weapons.reset(mods.startWeapon);
         progression.beginRun();
 
-        const startChips = mods.bonusStartChips + progression.consumePendingBonusChips();
+        const startChips = coopLateJoin
+          ? (coopLateJoin.startChips ?? CONFIG.coop.lateJoinChips)
+          : (mods.bonusStartChips + progression.consumePendingBonusChips());
         if (startChips > 0) {
           addCoins(startChips);
           later(0.6, () => ui.toast('+' + startChips + ' FICHAS INICIALES', '#f2c14e'));
@@ -1749,8 +1947,23 @@ function startRun(modeId, options = null) {
         game.mode = mode;
         game.modeId = mode.id;
         game.runId = online.newRunId(); // identifica la partida en el ranking (reintentos sin duplicar)
+        director.remoteOnly = mode.id === 'coop' && !coopRoom.isHost;
         mode.start(modeCtx);
-        if (mode.id === 'coop') coopSync.initPlayers();
+        if (mode.id === 'coop') {
+          coopSync.initPlayers(startChips);
+          if (coopLateJoin) {
+            waves.wave = coopLateJoin.wave ?? 0;
+            waves.state = coopLateJoin.waveState ?? 'intermission';
+            waves.timer = coopLateJoin.timer ?? 4;
+            ui.setWave(waves.wave);
+            for (const idx of coopLateJoin.paidChestsUsed ?? []) {
+              if (chests.paidChests[idx]) chests.paidChests[idx].usesLeft = 0;
+            }
+            for (const evId of coopLateJoin.activeEvents ?? []) {
+              director.startRemote(evId);
+            }
+          }
+        }
         initAudio();
         music.start();
 
@@ -2145,9 +2358,14 @@ function updatePlaying(dt) {
       enemies.count === 0 && bullets.active.length === 0) {
       game.waitingRoulette = false;
       game.intermissionPending = false;
-      ui.setRouletteMode(true);
-      input.exitLock();
-      roulette.open(game.pendingRouletteWave);
+      if (game.modeId === 'coop' && coopRoom.isHost) {
+        if (game.mode?.roulette) coopSync.hostOpenRoulette(game.pendingRouletteWave);
+        else finishIntermission(game.pendingRouletteWave || waves.wave);
+      } else {
+        ui.setRouletteMode(true);
+        input.exitLock();
+        roulette.open(game.pendingRouletteWave);
+      }
     }
   }
 
@@ -2268,7 +2486,7 @@ function updatePlaying(dt) {
   if (!frozen) grenades.update(gameDt, world, enemies);
   if (!frozen) enemyGrenades.update(gameDt, world);
   if (!fsm.is(STATES.PLAYING)) return;
-  if (!isCoopClient && !frozen && !roulette.isOpen && !game.transitioning) {
+  if (!frozen && !roulette.isOpen && !game.transitioning) {
     director.update(gameDt, { waveActive: waves.state !== 'intermission', wave: waves.wave, player, world });
     if (!fsm.is(STATES.PLAYING)) return;
   }
@@ -2292,7 +2510,9 @@ function updatePlaying(dt) {
       ui.showPrompt(activePrompt?.text ?? null, activePrompt?.bad ?? false);
       if (activePrompt && input.consumePress('KeyE')) {
         if (useChest) {
-          if (isCoopClient && !chestInfo.chest.isPaid && chestInfo.chest.lootId != null) {
+          if (isCoop && chestInfo.chest.isPaid) {
+            coopSync.sendPaidChestReq(chests.paidChestIndexOf(chestInfo.chest));
+          } else if (isCoopClient && !chestInfo.chest.isPaid && chestInfo.chest.lootId != null) {
             coopSync.sendClaimLoot(chestInfo.chest.lootId);
           } else {
             const ok = chests.interact(chestInfo);
@@ -2301,6 +2521,8 @@ function updatePlaying(dt) {
               coopRoom.broadcastHost(MSG.LOOT_CLAIMED, { lid: chestInfo.chest.lootId, claimerId: coopRoom.localId }, { reliable: true });
             }
           }
+        } else if (isCoop) {
+          coopSync.sendSlotReq(slotInfo.machine.cfg.id);
         } else {
           slots.interact(slotInfo);
         }
@@ -2313,6 +2535,31 @@ function updatePlaying(dt) {
   }
 
   if (isCoop) {
+    if (!busy) {
+      if (input.consumePress(CONFIG.coop.pingKey)) {
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+        const hits = ray.intersectObjects(_rayTargets, false);
+        if (hits.length) {
+          const h = hits[0];
+          const data = h.object.userData;
+          if (data?.enemy) {
+            coopSync.sendPingMarker({
+              kind: 'enemy',
+              x: h.point.x, y: h.point.y, z: h.point.z,
+              eid: data.remoteEid ?? data.enemy.netId ?? null,
+              label: data.enemy.cfg?.name ?? 'Enemigo',
+            });
+          } else {
+            coopSync.sendPingMarker({ kind: 'place', x: h.point.x, y: h.point.y, z: h.point.z, label: 'AQUÍ' });
+          }
+          sfx.uiClick();
+        }
+      }
+      for (const qc of CONFIG.coop.quickChats) {
+        if (input.consumePress(qc.key)) coopSync.sendQuickChat(qc.id);
+      }
+    }
     ui.updateCoopHud({
       squad: coopSync.getSquadHudList(player, shield.value),
       teamCombo: coopSync.teamCombo,
@@ -2322,6 +2569,8 @@ function updatePlaying(dt) {
       reviveInfo: reviveUi,
       lagged: isCoopClient && coopRoom.getHostSilenceMs() > CONFIG.coop.lagWarnMs,
       camera,
+      slotUsers: coopSync.getSlotUsersHud(),
+      pings: coopSync.pings,
     });
   }
 

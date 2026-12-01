@@ -143,6 +143,10 @@ export class CoopLobbyUI {
       initAudio(); sfx.uiClick();
       this.room.setDifficulty(e.target.value);
     });
+    $('coop-late-join')?.addEventListener('change', (e) => {
+      initAudio(); sfx.uiClick();
+      this.room.setAllowLateJoin(e.target.checked);
+    });
 
     click('btn-coop-start', () => {
       const spawn = this.getDefaultSpawn?.(this.room.mapId) ?? { x: 0, z: 0, yaw: 0 };
@@ -253,13 +257,17 @@ export class CoopLobbyUI {
     if (host) {
       const mapSel = $('coop-map');
       const diffSel = $('coop-diff');
+      const lateChk = $('coop-late-join');
       if (mapSel) mapSel.value = this.room.mapId;
       if (diffSel) diffSel.value = this.room.difficulty;
+      if (lateChk) lateChk.checked = this.room.allowLateJoin !== false;
     } else {
       const roMap = $('coop-ro-map');
       const roDiff = $('coop-ro-diff');
+      const roLate = $('coop-ro-late');
       if (roMap) roMap.textContent = mapName;
       if (roDiff) roDiff.textContent = diffName;
+      if (roLate) roLate.textContent = this.room.allowLateJoin !== false ? 'PERMITIDA' : 'BLOQUEADA';
     }
   }
 }

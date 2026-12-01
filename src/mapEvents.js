@@ -21,11 +21,13 @@ export class EventDirector {
     this.scene = scene;
     this.effects = effects;
     this.active = [];
+    this.groundWarnings = [];
+    this.remoteOnly = false;
     this.cooldowns = {};
     this.checkT = CONFIG.events.firstCheckDelay;
     this.fogBase = null;
     // Callbacks que conecta main.js
-    this.onStart = null;          // (id, cfg) => void
+    this.onStart = null;          // (id, cfg, ev) => void
     this.onEnd = null;            // (id, cfg) => void
     this.onAirstrikeImpact = null;// (pos, cfg) => void
     this.onShellIncoming = null;  // (pos) => void
@@ -66,6 +68,19 @@ export class EventDirector {
    * @param {{waveActive: boolean, wave: number, player: object, world: object}} ctx
    */
   update(dt, ctx) {
+    for (let i = this.groundWarnings.length - 1; i >= 0; i--) {
+      const w = this.groundWarnings[i];
+      w.t += dt;
+      const u = Math.min(1, w.t / w.dur);
+      w.disc.scale.setScalar(Math.max(0.05, w.radius * u));
+      w.marker.material.opacity = 0.35 + 0.55 * (Math.sin(w.t * 18) * 0.5 + 0.5);
+      if (w.t >= w.dur) {
+        this.scene.remove(w.marker, w.disc);
+        w.marker.material.dispose();
+        w.disc.material.dispose();
+        this.groundWarnings.splice(i, 1);
+      }
+    }
     for (const k of Object.keys(this.cooldowns)) this.cooldowns[k] -= dt;
     for (let i = this.active.length - 1; i >= 0; i--) {
       const ev = this.active[i];
@@ -73,7 +88,7 @@ export class EventDirector {
       const done = this.updateEvent(ev, dt, ctx);
       if (done) this.end(i);
     }
-    if (!ctx.waveActive) return;
+    if (this.remoteOnly || !ctx.waveActive) return;
     this.checkT -= dt;
     if (this.checkT > 0) return;
     this.checkT = CONFIG.events.checkInterval;
@@ -110,8 +125,80 @@ export class EventDirector {
     }
     this.cooldowns[id] = cfg.cooldown ?? 60;
     this.active.push(ev);
-    this.onStart?.(id, cfg);
+    this.onStart?.(id, cfg, ev);
     return true;
+  }
+
+  /** Serializa un evento recién iniciado por el anfitrión para replicarlo en clientes. */
+  serializeEvent(ev) {
+    if (!ev) return {};
+    if (ev.supply) return { x: Number(ev.supply.x.toFixed(2)), z: Number(ev.supply.z.toFixed(2)), rarity: ev.supply.rarity };
+    if (ev.strikes) return { strikes: ev.strikes.map((s) => ({ x: Number(s.x.toFixed(2)), z: Number(s.z.toFixed(2)), at: Number(s.at.toFixed(2)) })) };
+    return {};
+  }
+
+  /** Inicia un evento visual en cliente cooperativo con los datos del anfitrión. */
+  startRemote(id, data = {}) {
+    const cfg = CONFIG.events.types[id];
+    if (!cfg || this.has(id)) return false;
+    const ev = { id, cfg, t: 0, k: 0, duration: cfg.duration ?? 0, remote: true };
+    switch (cfg.kind) {
+      case 'supplyDrop': {
+        const pt = { x: data.x ?? 0, z: data.z ?? 0 };
+        this._buildSupplyMeshes(ev, pt, data.rarity ?? 'rare');
+        break;
+      }
+      case 'airstrike': {
+        const strikes = Array.isArray(data.strikes) ? data.strikes : [];
+        ev.strikes = [];
+        for (const st of strikes) {
+          const marker = this.makeMarker(st.x, st.z, cfg.radius, [4, 0.3, 0.2]);
+          const disc = new THREE.Mesh(this.discGeo, new THREE.MeshBasicMaterial({
+            color: new THREE.Color(2.5, 0.15, 0.1), toneMapped: false, transparent: true, opacity: 0.15,
+            blending: THREE.AdditiveBlending, depthWrite: false,
+          }));
+          disc.position.set(st.x, 0.06, st.z);
+          disc.scale.setScalar(0.01);
+          disc.userData.noSSAO = true;
+          this.scene.add(disc);
+          ev.strikes.push({ x: st.x, z: st.z, at: st.at ?? cfg.warnTime, marker, disc, shell: null, done: false, whistled: false });
+        }
+        ev.duration = cfg.warnTime + strikes.length * cfg.stagger + 0.6;
+        break;
+      }
+      case 'weather':
+        if (!this.fogBase && this.scene.fog) {
+          this.fogBase = { density: this.scene.fog.density, color: this.scene.fog.color.clone() };
+        }
+        ev.fogColor = new THREE.Color(cfg.fogColor);
+        ev.nextBolt = Infinity; // los rayos los sincroniza el anfitrión
+        break;
+      case 'chipRain':
+        ev.dropT = 0;
+        break;
+    }
+    this.active.push(ev);
+    this.onStart?.(id, cfg, ev);
+    return true;
+  }
+
+  endById(id) {
+    const idx = this.active.findIndex((e) => e.id === id);
+    if (idx >= 0) this.end(idx);
+  }
+
+  /** Muestra un marcador de aviso en el suelo (ataques de jefe / telegrafía). */
+  showGroundWarning(x, z, radius = 2.4, duration = 0.6, rgb = [4, 0.5, 0.2]) {
+    const marker = this.makeMarker(x, z, radius, rgb);
+    const disc = new THREE.Mesh(this.discGeo, new THREE.MeshBasicMaterial({
+      color: new THREE.Color(...rgb), toneMapped: false, transparent: true, opacity: 0.18,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    disc.position.set(x, 0.06, z);
+    disc.scale.setScalar(0.05);
+    disc.userData.noSSAO = true;
+    this.scene.add(disc);
+    this.groundWarnings.push({ marker, disc, radius, dur: duration, t: 0 });
   }
 
   end(i) {
@@ -155,6 +242,13 @@ export class EventDirector {
     const cfg = ev.cfg;
     const pt = this.openPoint(ctx, cfg.minDistance, cfg.maxDistance);
     if (!pt) return false;
+    const rarity = pickWeighted(Object.entries(cfg.rarityWeights));
+    this._buildSupplyMeshes(ev, pt, rarity);
+    return true;
+  }
+
+  _buildSupplyMeshes(ev, pt, rarity) {
+    const cfg = ev.cfg;
     const g = new THREE.Group();
     const crate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), new THREE.MeshStandardMaterial({ color: 0x4f5a34, roughness: 0.8 }));
     crate.castShadow = true;
@@ -177,11 +271,9 @@ export class EventDirector {
     g.add(crate, band, chute, lines);
     g.position.set(pt.x, cfg.dropHeight, pt.z);
     this.scene.add(g);
-    // Marca en el suelo
     const marker = this.makeMarker(pt.x, pt.z, 1.4, [0.4, 2.6, 0.5]);
-    ev.supply = { g, marker, x: pt.x, z: pt.z, chute };
+    ev.supply = { g, marker, x: pt.x, z: pt.z, chute, rarity };
     ev.duration = cfg.dropHeight / cfg.fallSpeed + 0.5;
-    return true;
   }
 
   updateSupply(ev, dt) {
@@ -195,8 +287,7 @@ export class EventDirector {
       this.effects.confetti(_v, 0x60ff70, 2); // bengala verde
     }
     if (s.g.position.y <= 0.45) {
-      const rarity = pickWeighted(Object.entries(ev.cfg.rarityWeights));
-      this.onSupplyLanded?.(s.x, s.z, rarity);
+      if (!ev.remote) this.onSupplyLanded?.(s.x, s.z, s.rarity);
       return true;
     }
     return false;
@@ -259,7 +350,7 @@ export class EventDirector {
       if (left <= 0) {
         s.done = true;
         this.removeStrikeMeshes(s);
-        this.onAirstrikeImpact?.(_v.set(s.x, 0.4, s.z).clone(), cfg);
+        if (!ev.remote) this.onAirstrikeImpact?.(_v.set(s.x, 0.4, s.z).clone(), cfg);
       }
     }
     return ev.t >= ev.duration;
@@ -286,7 +377,7 @@ export class EventDirector {
       fog.color.copy(this.fogBase.color).lerp(ev.fogColor, ev.k);
     }
     this.onWeather?.(cfg.overlay, ev.k);
-    if (cfg.lightning && ev.t >= ev.nextBolt && ev.k > 0.5) {
+    if (cfg.lightning && !ev.remote && ev.t >= ev.nextBolt && ev.k > 0.5) {
       const [a, b] = cfg.lightning;
       ev.nextBolt = ev.t + a + Math.random() * (b - a);
       this.onLightning?.();
@@ -303,6 +394,7 @@ export class EventDirector {
 
   // ---------- Lluvia de fichas ----------
   updateChipRain(ev, dt, ctx) {
+    if (ev.remote) return ev.t >= ev.duration;
     const cfg = ev.cfg;
     ev.dropT -= dt;
     while (ev.dropT <= 0) {
@@ -347,6 +439,12 @@ export class EventDirector {
   /** Termina todo al instante (cambio de mapa, fin de partida). */
   clear() {
     for (let i = this.active.length - 1; i >= 0; i--) this.end(i);
+    for (const w of this.groundWarnings) {
+      this.scene.remove(w.marker, w.disc);
+      w.marker.material.dispose();
+      w.disc.material.dispose();
+    }
+    this.groundWarnings.length = 0;
     this.restoreFog();
   }
 

@@ -520,13 +520,45 @@ export class CoopSync {
     this.onWaveSync = null;
     this.onTeamMessage = null;
     this.onGameOver = null;
+
+    // Callbacks Fase 3 (gambling, perks, eventos, mapas, entrada tardía, pings)
+    this.onSlotPrizeEvent = null;     // (msg) => void
+    this.onSlotApplyReward = null;    // (prizeId, machine) => void
+    this.onSlotTeamTrap = null;       // (prizeId, machine) => void
+    this.onRouletteOpen = null;       // (msg) => void
+    this.onRouletteBetsSync = null;   // (msg) => void
+    this.onRouletteSpin = null;       // (msg) => void
+    this.onRouletteClose = null;      // () => void
+    this.onPaidChestOpened = null;    // (msg) => void
+    this.onPerkOffers = null;         // (msg) => void
+    this.onRollPerksForPeer = null;   // (peerId, req) => { offers, curse, freeRerolls }
+    this.onEventStart = null;         // (id, data) => void
+    this.onEventEnd = null;           // (id) => void
+    this.onEventLightning = null;     // () => void
+    this.onBossTelegraph = null;      // (msg) => void
+    this.onMapChange = null;          // (msg) => void
+    this.onMapResume = null;          // () => void
+    this.onQuickChat = null;          // (msg, senderName, color) => void
+
+    // Estado Fase 3
+    this.peerCoins = new Map();       // host: peerId -> fichas autoritativas
+    this.pings = [];                  // marcadores rápidos activos
+    this._lastPingByPeer = new Map(); // antispam pings/quickchat
+    this._nextPingId = 1;
+    this.rouletteState = {
+      open: false, phase: 'bet', timer: 0, syncAccum: 0,
+      bets: new Map(), readyPeers: new Set(), wave: 0,
+    };
+    this.mapTransition = { active: false, mapId: null, nextWaveTimer: 4, loadedPeers: new Set(), waitT: 0 };
+    this._perkReqsByPeer = new Map();
+    this._perkFreeRerollsByPeer = new Map();
   }
 
   bindSystems(sys) {
     this.sys = sys;
   }
 
-  initPlayers() {
+  initPlayers(startChips = 0) {
     this.clear();
     this.localStatus = 'alive';
     this.downTimer = 0;
@@ -538,6 +570,7 @@ export class CoopSync {
     for (const p of this.room.players) {
       p.status = 'alive';
       p.downTimer = 0;
+      this.peerCoins.set(p.id, startChips);
       if (p.id === this.room.localId) continue;
       this.remotes.set(p.id, new RemotePlayer(this.scene, p));
     }
@@ -560,6 +593,13 @@ export class CoopSync {
     }
     this._reviveAccumByTarget.delete(peerId);
     this._shotRate.delete(peerId);
+    this.peerCoins.delete(peerId);
+    this.rouletteState.bets.delete(peerId);
+    this.rouletteState.readyPeers.delete(peerId);
+    this.mapTransition.loadedPeers.delete(peerId);
+    this._perkReqsByPeer.delete(peerId);
+    this._perkFreeRerollsByPeer.delete(peerId);
+    this._lastPingByPeer.delete(peerId);
   }
 
   clear() {
@@ -571,6 +611,16 @@ export class CoopSync {
     this._lastSnapSeq = -1;
     this._reviveAccumByTarget.clear();
     this._shotRate.clear();
+    this.peerCoins.clear();
+    this.pings.length = 0;
+    this._lastPingByPeer.clear();
+    this.rouletteState = {
+      open: false, phase: 'bet', timer: 0, syncAccum: 0,
+      bets: new Map(), readyPeers: new Set(), wave: 0,
+    };
+    this.mapTransition = { active: false, mapId: null, nextWaveTimer: 4, loadedPeers: new Set(), waitT: 0 };
+    this._perkReqsByPeer.clear();
+    this._perkFreeRerollsByPeer.clear();
   }
 
   _clearRemoteEnemies() {
@@ -664,6 +714,18 @@ export class CoopSync {
         position: rp?.curPos ?? null,
       };
     });
+  }
+
+  getSlotUsersHud() {
+    const slots = this.sys?.slots;
+    if (!slots) return [];
+    const out = [];
+    for (const m of slots.machines) {
+      if (m.remoteUserId && m.remoteUserName) {
+        out.push({ pos: m.signPoint, userName: m.remoteUserName });
+      }
+    }
+    return out;
   }
 
   // ----------------------------------------------------------- anfitrión: autoridad
@@ -1024,6 +1086,521 @@ export class CoopSync {
         this._checkAllDownedOrDead();
       }
     }
+
+    // Ruleta de equipo (temporizador de apuestas o espera tras el giro)
+    const rs = this.rouletteState;
+    if (rs.open) {
+      if (rs.phase === 'bet') {
+        rs.timer = Math.max(0, rs.timer - dt);
+        rs.syncAccum += dt;
+        if (rs.syncAccum >= 0.5) {
+          rs.syncAccum = 0;
+          this._broadcastRouletteBets();
+        }
+        if (rs.timer <= 0) this.hostSpinRoulette();
+      } else if (rs.phase === 'summary') {
+        rs.timer = Math.max(0, rs.timer - dt);
+        if (rs.timer <= 0) this.hostCloseRoulette();
+      }
+    }
+
+    // Transición de mapa (timeout máximo de carga para no quedar colgados)
+    const mt = this.mapTransition;
+    if (mt.active) {
+      mt.waitT += dt;
+      if (mt.waitT >= CONFIG.coop.mapLoadTimeout) {
+        this.hostResumeMap();
+      }
+    }
+  }
+
+  // ----------------------------------------------------------- Fase 3: Host Authority
+  hostAddPeerCoins(peerId, delta) {
+    if (!this.room.isHost) return;
+    const cur = this.peerCoins.get(peerId) ?? 0;
+    this.peerCoins.set(peerId, Math.max(0, cur + delta));
+  }
+
+  _getHostCoins(peerId) {
+    if (peerId === this.room.localId) return this.sys?.getCoins?.() ?? 0;
+    return this.peerCoins.get(peerId) ?? 0;
+  }
+
+  _spendHostCoins(peerId, amount) {
+    if (amount <= 0) return true;
+    if (peerId === this.room.localId) return this.sys?.spendCoins?.(amount) ?? false;
+    const cur = this.peerCoins.get(peerId) ?? 0;
+    if (cur < amount) return false;
+    this.peerCoins.set(peerId, cur - amount);
+    return true;
+  }
+
+  // --- Tragaperras ---
+  hostRequestSlot(peerId, machineId, playerPos = null) {
+    if (!this.room.isHost || this.room.status !== 'playing') return false;
+    const p = this.room.players.find((pl) => pl.id === peerId);
+    if (!p || p.status !== 'alive') return false;
+    const slots = this.sys?.slots;
+    const m = slots?.findById(machineId);
+    if (!m || !m.enabled || m.jammed || m.usesLeft <= 0 || m.remoteUserId) return false;
+
+    const pos = peerId === this.room.localId ? playerPos : this.remotes.get(peerId)?.curPos;
+    if (!pos || Math.hypot(pos.x - m.front.x, pos.z - m.front.z) > CONFIG.slots.interactRange + 2.5) return false;
+
+    const cost = slots.costOf(m);
+    if (!this._spendHostCoins(peerId, cost)) return false;
+
+    m.usesLeft--;
+    const prizeId = slots.rollPrize(m);
+    const prize = m.theme.prizes[prizeId];
+    const { symbols, tease, win } = slots.buildSymbols(prize, m);
+    const seeds = [0, 1, 2].map(() => (Math.random() * 1e9) | 0);
+    m.remoteUserId = peerId;
+    m.remoteUserName = p.name;
+
+    this.room.broadcastHost(MSG.SLOT_STATE, {
+      machineId,
+      userId: peerId,
+      userName: p.name,
+      busy: true,
+      usesLeft: m.usesLeft,
+      jammed: m.jammed,
+      prizeId,
+      symbols,
+      tease,
+      win,
+      seeds,
+    }, { reliable: true });
+
+    if (peerId === this.room.localId) {
+      m.remoteUserId = null;
+      m.remoteUserName = '';
+      slots.start(m, { prizeId, symbols, tease, win, seeds, usesLeft: m.usesLeft });
+    } else {
+      slots.startRemoteSpin(machineId, { userId: peerId, userName: p.name, usesLeft: m.usesLeft, jammed: m.jammed, prizeId, symbols });
+      // El anfitrión programa la resolución autoritativa cuando acaben los rodillos del cliente
+      const estDur = CONFIG.slots.reelStopTimes[2] + (tease ? 1.8 : 0.9);
+      setTimeout(() => {
+        if (this.room.status === 'playing') this.hostFinishSlot(machineId, peerId, prizeId);
+      }, Math.round(estDur * 1000));
+    }
+    return true;
+  }
+
+  hostFinishSlot(machineId, userId, prizeId) {
+    if (!this.room.isHost) return;
+    const slots = this.sys?.slots;
+    const m = slots?.findById(machineId);
+    if (!m) return;
+    m.remoteUserId = null;
+    m.remoteUserName = '';
+    const prize = m.theme.prizes[prizeId];
+    if (prizeId === 'jam') m.jammed = true;
+    this.room.broadcastHost(MSG.SLOT_STATE, {
+      machineId,
+      userId: null,
+      userName: '',
+      busy: false,
+      usesLeft: m.usesLeft,
+      jammed: m.jammed,
+      prizeId: 'nothing',
+    }, { reliable: true });
+
+    if (!prize || prize.match === 0) return;
+    const p = this.room.players.find((pl) => pl.id === userId);
+    const userName = p?.name ?? 'Aliado';
+    const jackpot = prize.rarity === 'legendary';
+    const teamTrap = prize.rarity === 'trap' && prizeId !== 'jam';
+
+    if (teamTrap) {
+      this.onSlotTeamTrap?.(prizeId, m);
+    }
+    if (prize.coins && userId !== this.room.localId) {
+      this.hostAddPeerCoins(userId, prize.coins);
+    }
+
+    const evPayload = {
+      machineId,
+      userId,
+      userName,
+      prizeId,
+      rarity: prize.rarity,
+      label: prize.label,
+      jackpot,
+      teamTrap,
+    };
+    this.room.broadcastHost(MSG.SLOT_PRIZE_EVENT, evPayload, { reliable: true });
+    this.onSlotPrizeEvent?.(evPayload);
+  }
+
+  // --- Ruleta en equipo ---
+  hostOpenRoulette(wave) {
+    if (!this.room.isHost || this.rouletteState.open) return;
+    const rs = this.rouletteState;
+    rs.open = true;
+    rs.phase = 'bet';
+    rs.wave = wave;
+    rs.timer = CONFIG.coop.rouletteBetWindow;
+    rs.syncAccum = 0;
+    rs.bets.clear();
+    rs.readyPeers.clear();
+    for (const p of this.room.players) {
+      rs.bets.set(p.id, {
+        id: p.id, name: p.name, color: p.color,
+        betType: 'red', betNumber: 7, stake: 0, mods: [], ready: false,
+      });
+    }
+    const openMsg = {
+      wave,
+      durationS: CONFIG.coop.rouletteBetWindow,
+      expanded: Boolean(this.sys?.roulette?.expanded),
+      jackpotMul: this.sys?.roulette?.jackpotMul ?? 1,
+    };
+    this.room.broadcastHost(MSG.ROULETTE_OPEN, openMsg, { reliable: true });
+    this.onRouletteOpen?.(openMsg);
+    this._broadcastRouletteBets();
+  }
+
+  _broadcastRouletteBets() {
+    if (!this.room.isHost || !this.rouletteState.open) return;
+    const msg = {
+      timer: this.rouletteState.timer,
+      phase: this.rouletteState.phase,
+      bets: [...this.rouletteState.bets.values()],
+    };
+    this.room.broadcastHost(MSG.ROULETTE_BETS_SYNC, msg, { reliable: true });
+    this.onRouletteBetsSync?.(msg);
+  }
+
+  _handleRouletteBet(peerId, msg) {
+    const rs = this.rouletteState;
+    if (!rs.open || rs.phase !== 'bet') return;
+    const p = this.room.players.find((pl) => pl.id === peerId);
+    if (!p) return;
+    const prev = rs.bets.get(peerId);
+    if (prev?.ready) return;
+
+    const cfg = CONFIG.roulette;
+    let stake = Math.max(0, Math.round(msg.stake || 0));
+    const mods = Array.isArray(msg.mods) ? msg.mods : [];
+    const modCost = mods.reduce((sum, id) => sum + Math.ceil(stake * (cfg.modifiers[id]?.costPct ?? 0)), 0);
+    if (stake > 0) {
+      if (!this._spendHostCoins(peerId, stake + modCost)) {
+        stake = 0;
+      }
+    }
+    rs.bets.set(peerId, {
+      id: peerId,
+      name: p.name,
+      color: p.color,
+      betType: msg.betType,
+      betNumber: msg.betNumber,
+      stake,
+      mods: stake > 0 ? mods : [],
+      ready: true,
+    });
+    this._broadcastRouletteBets();
+
+    const allReady = this.room.players.every((pl) => rs.bets.get(pl.id)?.ready);
+    if (allReady) this.hostSpinRoulette();
+  }
+
+  hostSpinRoulette() {
+    const rs = this.rouletteState;
+    if (!rs.open || rs.phase !== 'bet') return;
+    rs.phase = 'spin';
+    rs.readyPeers.clear();
+    const spinData = this.sys?.roulette?.rollCoopOutcome() ?? {
+      slotIndex: 0, nearMissDir: 0, wheelDelta: Math.PI * 8, relLaps: 6, trapIdx: -1,
+    };
+    this.room.broadcastHost(MSG.ROULETTE_SPIN, spinData, { reliable: true });
+    this.onRouletteSpin?.(spinData);
+    this._broadcastRouletteBets();
+
+    const anim = CONFIG.roulette.animation;
+    const dur = anim.spinDuration + (spinData.nearMissDir ? anim.nearMissExtra : 0);
+    setTimeout(() => {
+      if (this.rouletteState.open && this.rouletteState.phase === 'spin') {
+        this.rouletteState.phase = 'summary';
+        this.rouletteState.timer = CONFIG.coop.roulettePostSpinTime;
+        this._broadcastRouletteBets();
+      }
+    }, Math.round((dur + 0.2) * 1000));
+  }
+
+  _handleRouletteReady(peerId) {
+    const rs = this.rouletteState;
+    if (!rs.open || rs.phase === 'bet') return;
+    rs.readyPeers.add(peerId);
+    const allReady = this.room.players.every((p) => rs.readyPeers.has(p.id));
+    if (allReady) this.hostCloseRoulette();
+  }
+
+  hostCloseRoulette() {
+    const rs = this.rouletteState;
+    if (!rs.open) return;
+    rs.open = false;
+    this.room.broadcastHost(MSG.ROULETTE_CLOSE, {}, { reliable: true });
+    this.onRouletteClose?.();
+  }
+
+  // --- Cofres de pago ---
+  hostRequestPaidChest(peerId, chestIdx, playerPos = null) {
+    if (!this.room.isHost || this.room.status !== 'playing') return false;
+    const p = this.room.players.find((pl) => pl.id === peerId);
+    if (!p || p.status !== 'alive') return false;
+    const chests = this.sys?.chests;
+    const chest = chests?.paidChests?.[chestIdx];
+    if (!chest || chest.state !== 'idle' || chest.usesLeft <= 0) return false;
+
+    const pos = peerId === this.room.localId ? playerPos : this.remotes.get(peerId)?.curPos;
+    if (!pos || Math.hypot(pos.x - chest.worldPos.x, pos.z - chest.worldPos.z) > CONFIG.chests.interactRange + 2.5) return false;
+
+    const cost = chest.paidCfg.cost;
+    if (!this._spendHostCoins(peerId, cost)) return false;
+
+    chest.usesLeft--;
+    const weights = CONFIG.chests.paidRarityWeights[chest.paidCfg.profile] ?? CONFIG.chests.paidRarityWeights.tactical;
+    const entries = Object.entries(weights);
+    const tot = entries.reduce((s, [, w]) => s + w, 0);
+    let r = Math.random() * tot;
+    let rarity = entries[0][0];
+    for (const [k, w] of entries) { r -= w; if (r <= 0) { rarity = k; break; } }
+
+    const pool = CONFIG.chests.rewards[rarity];
+    const pTot = pool.reduce((s, it) => s + it.weight, 0);
+    let pr = Math.random() * pTot;
+    let reward = pool[0];
+    for (const it of pool) { pr -= it.weight; if (pr <= 0) { reward = it; break; } }
+
+    if (reward.type === 'chips' && peerId !== this.room.localId) {
+      this.hostAddPeerCoins(peerId, reward.amount ?? 20);
+    }
+
+    const payload = {
+      chestIdx,
+      claimerId: peerId,
+      rarity,
+      rewardType: reward.type,
+      usesLeft: chest.usesLeft,
+    };
+    this.room.broadcastHost(MSG.PAID_CHEST_OPENED, payload, { reliable: true });
+    this.onPaidChestOpened?.(payload);
+    return true;
+  }
+
+  // --- Perks individuales tras jefe ---
+  hostStartPerkPicks({ title = 'ELIGE UNA MEJORA', subtitle = '', rarityBoost = 1, curse = false } = {}) {
+    if (!this.room.isHost) return;
+    for (const p of this.room.players) {
+      this._perkReqsByPeer.set(p.id, { title, subtitle, rarityBoost, curse });
+      const rolled = this.onRollPerksForPeer?.(p.id, { title, subtitle, rarityBoost, curse });
+      if (!rolled || !rolled.offers?.length) continue;
+      this._perkFreeRerollsByPeer.set(p.id, rolled.freeRerolls ?? 0);
+      const msg = {
+        targetId: p.id,
+        title,
+        subtitle,
+        offers: rolled.offers.map((o) => ({ kind: o.kind, id: o.id })),
+        curse: rolled.curse ? { kind: rolled.curse.kind, id: rolled.curse.id } : null,
+        freeRerolls: rolled.freeRerolls ?? 0,
+      };
+      if (p.id === this.room.localId) this.onPerkOffers?.(msg);
+      else this.room.sendToPeer(p.id, MSG.PERK_OFFERS, msg, true);
+    }
+  }
+
+  _handlePerkRerollReq(peerId) {
+    const req = this._perkReqsByPeer.get(peerId) ?? { title: 'ELIGE UNA MEJORA', subtitle: '', rarityBoost: 1, curse: false };
+    const free = this._perkFreeRerollsByPeer.get(peerId) ?? 0;
+    if (free > 0) {
+      this._perkFreeRerollsByPeer.set(peerId, free - 1);
+    } else if (!this._spendHostCoins(peerId, CONFIG.perks.picker.rerollCost)) {
+      return;
+    }
+    const rolled = this.onRollPerksForPeer?.(peerId, req);
+    if (!rolled) return;
+    this.room.sendToPeer(peerId, MSG.PERK_OFFERS, {
+      targetId: peerId,
+      title: req.title,
+      subtitle: req.subtitle,
+      offers: rolled.offers.map((o) => ({ kind: o.kind, id: o.id })),
+      curse: null,
+      freeRerolls: this._perkFreeRerollsByPeer.get(peerId) ?? 0,
+    }, true);
+  }
+
+  // --- Eventos, Jefes y Cambio de mapa ---
+  hostBroadcastEventStart(id, data = {}) {
+    if (!this.room.isHost) return;
+    this.room.broadcastHost(MSG.EVENT_START, { id, data }, { reliable: true });
+  }
+
+  hostBroadcastEventEnd(id) {
+    if (!this.room.isHost) return;
+    this.room.broadcastHost(MSG.EVENT_END, { id }, { reliable: true });
+  }
+
+  hostBroadcastLightning() {
+    if (!this.room.isHost) return;
+    this.room.broadcastHost(MSG.EVENT_LIGHTNING, {}, { reliable: false });
+  }
+
+  hostBroadcastBossTelegraph(kind, x, z, radius = 2.4, duration = 0.6) {
+    if (!this.room.isHost) return;
+    const msg = { kind, x: Number(x.toFixed(2)), z: Number(z.toFixed(2)), radius, duration };
+    this.room.broadcastHost(MSG.BOSS_TELEGRAPH, msg, { reliable: false });
+    this.onBossTelegraph?.(msg);
+  }
+
+  hostStartMapChange(mapId, nextWaveTimer) {
+    if (!this.room.isHost) return;
+    this.mapTransition = {
+      active: true,
+      mapId,
+      nextWaveTimer,
+      loadedPeers: new Set([this.room.localId]),
+      waitT: 0,
+    };
+    this.room.broadcastHost(MSG.MAP_CHANGE, { mapId, nextWaveTimer }, { reliable: true });
+    if (this.room.players.length <= 1) this.hostResumeMap();
+  }
+
+  _handleMapLoaded(peerId) {
+    const mt = this.mapTransition;
+    if (!mt.active) return;
+    mt.loadedPeers.add(peerId);
+    const allLoaded = this.room.players.every((p) => mt.loadedPeers.has(p.id));
+    if (allLoaded) this.hostResumeMap();
+  }
+
+  hostResumeMap() {
+    const mt = this.mapTransition;
+    if (!mt.active) return;
+    mt.active = false;
+    this.room.broadcastHost(MSG.MAP_RESUME, {}, { reliable: true });
+    this.onMapResume?.();
+  }
+
+  hostSendLateJoinState(peerId, { mapId, wave, waveState, timer, spawn, activeEvents = [], paidChestsUsed = [] }) {
+    if (!this.room.isHost) return;
+    const startChips = CONFIG.coop.lateJoinChips;
+    this.peerCoins.set(peerId, startChips);
+    const p = this.room.players.find((pl) => pl.id === peerId);
+    if (p && !this.remotes.has(peerId)) {
+      this.remotes.set(peerId, new RemotePlayer(this.scene, p));
+    }
+    this.room.sendToPeer(peerId, MSG.LATE_JOIN_STATE, {
+      mapId,
+      difficulty: this.room.difficulty,
+      wave,
+      waveState,
+      timer,
+      startChips,
+      spawn,
+      activeEvents,
+      paidChestsUsed,
+    }, true);
+    const txt = `${p?.name ?? 'Aliado'} se unió al escuadrón`;
+    this.onTeamMessage?.(txt, '#7dff6a');
+    this.room.broadcastHost(MSG.TEAM_MSG, { text: txt, color: '#7dff6a' }, { reliable: true });
+    this._updateHostCoopScale();
+  }
+
+  // --- Pings rápidos y mensajes preestablecidos ---
+  _allowPingFrom(peerId) {
+    const now = performance.now();
+    const last = this._lastPingByPeer.get(peerId) ?? 0;
+    if (now - last < CONFIG.coop.pingCooldown * 1000) return false;
+    this._lastPingByPeer.set(peerId, now);
+    return true;
+  }
+
+  _pushLocalPing(senderId, msg) {
+    const p = this.room.players.find((pl) => pl.id === senderId);
+    this.pings.push({
+      id: this._nextPingId++,
+      senderId,
+      senderName: p?.name ?? 'Aliado',
+      color: p?.color ?? '#4fb4ff',
+      kind: msg.kind,
+      x: msg.x,
+      y: msg.y,
+      z: msg.z,
+      eid: msg.eid ?? null,
+      label: msg.label,
+      timer: CONFIG.coop.pingDuration,
+    });
+    if (this.pings.length > 8) this.pings.shift();
+  }
+
+  sendPingMarker({ kind, x, y, z, eid = null, label = 'MARCA' }) {
+    if (!this.room.inRoom || this.room.status !== 'playing') return;
+    if (!this._allowPingFrom(this.room.localId)) return;
+    const payload = {
+      kind,
+      x: Number(x.toFixed(2)),
+      y: Number(y.toFixed(2)),
+      z: Number(z.toFixed(2)),
+      eid,
+      label,
+      senderId: this.room.localId,
+    };
+    if (this.room.isHost) {
+      this._pushLocalPing(this.room.localId, payload);
+      this.room.broadcastHost(MSG.PING_MARKER, payload, { reliable: true });
+    } else {
+      this.room.sendToHost(MSG.PING_MARKER, payload, true);
+    }
+  }
+
+  sendQuickChat(chatId) {
+    if (!this.room.inRoom || this.room.status !== 'playing') return;
+    if (!this._allowPingFrom(this.room.localId)) return;
+    const def = CONFIG.coop.quickChats.find((c) => c.id === chatId);
+    if (!def) return;
+    const p = this.room.localPlayer;
+    if (this.room.isHost) {
+      const payload = { chatId, senderId: this.room.localId };
+      this.room.broadcastHost(MSG.QUICK_CHAT, payload, { reliable: true });
+      this.onQuickChat?.(payload, p?.name ?? 'Anfitrión', def.color);
+    } else {
+      this.room.sendToHost(MSG.QUICK_CHAT, { chatId }, true);
+    }
+  }
+
+  sendSlotReq(machineId) {
+    if (this.room.isHost) return this.hostRequestSlot(this.room.localId, machineId, this.sys?.player?.position);
+    this.room.sendToHost(MSG.SLOT_REQ, { machineId }, true);
+    return true;
+  }
+
+  sendRouletteBet(bet) {
+    if (this.room.isHost) { this._handleRouletteBet(this.room.localId, bet); return; }
+    this.room.sendToHost(MSG.ROULETTE_BET, bet, true);
+  }
+
+  sendRouletteReady() {
+    if (this.room.isHost) { this._handleRouletteReady(this.room.localId); return; }
+    this.room.sendToHost(MSG.ROULETTE_READY, {}, true);
+  }
+
+  sendPaidChestReq(chestIdx) {
+    if (this.room.isHost) return this.hostRequestPaidChest(this.room.localId, chestIdx, this.sys?.player?.position);
+    this.room.sendToHost(MSG.PAID_CHEST_REQ, { chestIdx }, true);
+    return true;
+  }
+
+  sendPerkRerollReq() {
+    if (!this.room.isHost) this.room.sendToHost(MSG.PERK_REROLL_REQ, {}, true);
+  }
+
+  sendPerkPick(kind, id) {
+    if (!this.room.isHost) this.room.sendToHost(MSG.PERK_PICK, { kind, id }, true);
+  }
+
+  sendMapLoaded() {
+    if (!this.room.isHost) this.room.sendToHost(MSG.MAP_LOADED, {}, true);
   }
 
   // ----------------------------------------------------------- mensajes entrantes
@@ -1059,6 +1636,32 @@ export class CoopSync {
       if (msg.t === MSG.SHOT_REQ) { this._handleShotReq(senderId, msg); return; }
       if (msg.t === MSG.GRENADE_REQ) { this._handleGrenadeReq(senderId, msg); return; }
       if (msg.t === MSG.LOOT_CLAIM) { this._handleLootClaim(senderId, msg); return; }
+      if (msg.t === MSG.SLOT_REQ) { this.hostRequestSlot(senderId, msg.machineId); return; }
+      if (msg.t === MSG.ROULETTE_BET) { this._handleRouletteBet(senderId, msg); return; }
+      if (msg.t === MSG.ROULETTE_READY) { this._handleRouletteReady(senderId); return; }
+      if (msg.t === MSG.PAID_CHEST_REQ) { this.hostRequestPaidChest(senderId, msg.chestIdx); return; }
+      if (msg.t === MSG.PERK_REROLL_REQ) { this._handlePerkRerollReq(senderId); return; }
+      if (msg.t === MSG.PERK_PICK) { return; }
+      if (msg.t === MSG.MAP_LOADED) { this._handleMapLoaded(senderId); return; }
+      if (msg.t === MSG.PING_MARKER) {
+        if (!this._allowPingFrom(senderId)) return;
+        const p = this.room.players.find((pl) => pl.id === senderId);
+        const payload = { ...msg, senderId };
+        this._pushLocalPing(senderId, payload);
+        this.room.broadcastHost(MSG.PING_MARKER, payload, { reliable: true, excludeId: senderId });
+        if (p) this.onTeamMessage?.(`📍 ${p.name}: ${msg.label}`, p.color);
+        return;
+      }
+      if (msg.t === MSG.QUICK_CHAT) {
+        if (!this._allowPingFrom(senderId)) return;
+        const def = CONFIG.coop.quickChats.find((c) => c.id === msg.chatId);
+        const p = this.room.players.find((pl) => pl.id === senderId);
+        if (!def || !p) return;
+        const payload = { chatId: msg.chatId, senderId };
+        this.room.broadcastHost(MSG.QUICK_CHAT, payload, { reliable: true, excludeId: senderId });
+        this.onQuickChat?.(payload, p.name, def.color);
+        return;
+      }
       return;
     }
 
@@ -1222,6 +1825,99 @@ export class CoopSync {
       case MSG.GAME_OVER:
         this.onGameOver?.(msg);
         break;
+
+      case MSG.SLOT_STATE: {
+        const slots = this.sys?.slots;
+        const m = slots?.findById(msg.machineId);
+        if (!m) break;
+        if (msg.busy) {
+          if (msg.userId === this.room.localId) {
+            m.remoteUserId = null;
+            m.remoteUserName = '';
+            this.sys?.spendCoins?.(slots.costOf(m));
+            slots.start(m, {
+              prizeId: msg.prizeId,
+              symbols: msg.symbols,
+              tease: msg.tease,
+              win: msg.win,
+              seeds: msg.seeds,
+              usesLeft: msg.usesLeft,
+            });
+          } else {
+            slots.startRemoteSpin(msg.machineId, msg);
+          }
+        } else {
+          m.usesLeft = msg.usesLeft;
+          m.jammed = msg.jammed;
+          slots.clearRemoteUser(msg.machineId);
+        }
+        break;
+      }
+
+      case MSG.SLOT_PRIZE_EVENT:
+        this.onSlotPrizeEvent?.(msg);
+        break;
+
+      case MSG.ROULETTE_OPEN:
+        this.onRouletteOpen?.(msg);
+        break;
+
+      case MSG.ROULETTE_BETS_SYNC:
+        this.onRouletteBetsSync?.(msg);
+        break;
+
+      case MSG.ROULETTE_SPIN:
+        this.onRouletteSpin?.(msg);
+        break;
+
+      case MSG.ROULETTE_CLOSE:
+        this.onRouletteClose?.();
+        break;
+
+      case MSG.PAID_CHEST_OPENED:
+        this.onPaidChestOpened?.(msg);
+        break;
+
+      case MSG.PERK_OFFERS:
+        if (msg.targetId === this.room.localId) this.onPerkOffers?.(msg);
+        break;
+
+      case MSG.EVENT_START:
+        this.onEventStart?.(msg.id, msg.data);
+        break;
+
+      case MSG.EVENT_END:
+        this.onEventEnd?.(msg.id);
+        break;
+
+      case MSG.EVENT_LIGHTNING:
+        this.onEventLightning?.();
+        break;
+
+      case MSG.BOSS_TELEGRAPH:
+        this.onBossTelegraph?.(msg);
+        break;
+
+      case MSG.MAP_CHANGE:
+        this.onMapChange?.(msg);
+        break;
+
+      case MSG.MAP_RESUME:
+        this.onMapResume?.();
+        break;
+
+      case MSG.PING_MARKER:
+        if (msg.senderId && msg.senderId !== this.room.localId) {
+          this._pushLocalPing(msg.senderId, msg);
+        }
+        break;
+
+      case MSG.QUICK_CHAT: {
+        const def = CONFIG.coop.quickChats.find((c) => c.id === msg.chatId);
+        const p = this.room.players.find((pl) => pl.id === msg.senderId);
+        if (def && p) this.onQuickChat?.(msg, p.name, def.color);
+        break;
+      }
     }
   }
 
@@ -1311,6 +2007,11 @@ export class CoopSync {
   update(dt, player, weaponId = 'rifle', { shieldVal = 0, revivingId = null } = {}) {
     const lagged = !this.room.isHost && this.room.getHostSilenceMs() > CONFIG.coop.lagWarnMs;
     this.revivingTargetId = revivingId;
+
+    for (let i = this.pings.length - 1; i >= 0; i--) {
+      this.pings[i].timer -= dt;
+      if (this.pings[i].timer <= 0) this.pings.splice(i, 1);
+    }
 
     for (const rp of this.remotes.values()) rp.update(dt, lagged);
 

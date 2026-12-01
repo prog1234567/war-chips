@@ -240,6 +240,7 @@
       </div>
       <div id="coop-state-banner" class="coop-state-banner hidden"></div>
       <div id="coop-lag-banner" class="coop-lag-banner hidden">⚠ CONEXIÓN INESTABLE CON EL ANFITRIÓN…</div>
+      <div id="coop-quick-bar" class="coop-quick-bar hidden">[T] MARCAR · [Z] AYUDA · [X] CUBRIDME · [V] GRACIAS · [B] ¡VAMOS!</div>
 
       <!-- FPS y estadísticas de memoria (depuración) -->
       <div id="fps" class="hidden">0 FPS</div>
@@ -597,10 +598,15 @@
                     <option value="extreme">EXTREMO</option>
                   </select>
                 </label>
+                <label class="coop-check">
+                  <input type="checkbox" id="coop-late-join" checked />
+                  <span>Permitir entrada a mitad de partida (entre oleadas)</span>
+                </label>
               </div>
               <div id="coop-client-settings" class="coop-settings hidden">
                 <div class="coop-ro-row"><span data-i18n="ranking.mapa">MAPA</span><b id="coop-ro-map">—</b></div>
                 <div class="coop-ro-row"><span data-i18n="coop.dificultad">DIFICULTAD</span><b id="coop-ro-diff">NORMAL</b></div>
+                <div class="coop-ro-row"><span>ENTRADA TARDÍA</span><b id="coop-ro-late">PERMITIDA</b></div>
                 <p class="coop-wait-note" data-i18n="coop.esperandoAnfitrion">Esperando a que el anfitrión inicie la partida…</p>
               </div>
             </div>

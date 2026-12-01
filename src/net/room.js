@@ -24,6 +24,7 @@ export const ROOM_ERRORS = Object.freeze({
   ANFITRION_DESCONECTADO: 'El anfitrión se ha desconectado de la sala.',
   VERSION_DISTINTA: 'Tu versión del juego es distinta a la del anfitrión.',
   PARTIDA_YA_INICIADA: 'La partida en esta sala ya ha comenzado.',
+  OLEADA_EN_CURSO: 'Hay una oleada en curso. Espera al descanso entre oleadas para unirte.',
   CODIGO_INVALIDO: 'Introduce un código válido de 5 caracteres.',
   NO_SIGNALING: 'No hay servicio de conexión disponible.',
   SIGNAL_TIMEOUT: 'Tiempo de espera agotado al conectar con el servidor de salas.',
@@ -59,6 +60,7 @@ export class RoomManager {
     this.localId = this.transport.localId;
     this.mapId = defaultMapId;
     this.difficulty = 'normal';
+    this.allowLateJoin = true;
     this.players = []; // [{ id, name, isGuest, color, pingMs, isHost, connected }]
     this._pingSyncTimer = null;
     this._pendingJoinResolve = null;
@@ -68,6 +70,9 @@ export class RoomManager {
     this.onChange = null;       // (room) => void
     this.onError = null;        // (code, message) => void
     this.onGameStart = null;    // ({ mapId, difficulty, spawns }) => void
+    this.onLateJoinStart = null;// (lateJoinMsg) => void
+    this.onLateJoinPeer = null; // (peerId) => void
+    this.isLateJoinAllowed = null; // () => boolean
     this.onGameMessage = null;  // (senderId, msg) => void
     this.onPeerLeft = null;     // (peerId) => void
 
@@ -233,6 +238,13 @@ export class RoomManager {
     this._emit();
   }
 
+  setAllowLateJoin(allow) {
+    if (!this.isHost || !this.inRoom) return;
+    this.allowLateJoin = Boolean(allow);
+    this._broadcastRoomState();
+    this._emit();
+  }
+
   startGame(baseSpawn = { x: 0, z: 0, yaw: 0 }) {
     if (!this.isHost || this.status !== 'lobby') return false;
     this.status = 'playing';
@@ -266,7 +278,12 @@ export class RoomManager {
     this.transport.onProbeCheck = (probe) => {
       if (!this.isHost) return { ok: false, reason: 'SALA_INEXISTENTE' };
       if (probe?.appVersion && probe.appVersion !== APP_VERSION) return { ok: false, reason: 'VERSION_DISTINTA' };
-      if (this.status !== 'lobby') return { ok: false, reason: 'PARTIDA_YA_INICIADA' };
+      if (this.status === 'playing') {
+        if (!this.allowLateJoin) return { ok: false, reason: 'PARTIDA_YA_INICIADA' };
+        if (this.isLateJoinAllowed && !this.isLateJoinAllowed()) return { ok: false, reason: 'OLEADA_EN_CURSO' };
+      } else if (this.status !== 'lobby') {
+        return { ok: false, reason: 'PARTIDA_YA_INICIADA' };
+      }
       if (this.players.length >= MAX_PLAYERS) return { ok: false, reason: 'SALA_LLENA' };
       return { ok: true };
     };
@@ -305,7 +322,16 @@ export class RoomManager {
         this.transport.sendTo(peerId, MSG.JOIN_REJECT, { code: 'VERSION_DISTINTA' }, true);
         return;
       }
-      if (this.status !== 'lobby') {
+      if (this.status === 'playing') {
+        if (!this.allowLateJoin) {
+          this.transport.sendTo(peerId, MSG.JOIN_REJECT, { code: 'PARTIDA_YA_INICIADA' }, true);
+          return;
+        }
+        if (this.isLateJoinAllowed && !this.isLateJoinAllowed()) {
+          this.transport.sendTo(peerId, MSG.JOIN_REJECT, { code: 'OLEADA_EN_CURSO' }, true);
+          return;
+        }
+      } else if (this.status !== 'lobby') {
         this.transport.sendTo(peerId, MSG.JOIN_REJECT, { code: 'PARTIDA_YA_INICIADA' }, true);
         return;
       }
@@ -314,6 +340,7 @@ export class RoomManager {
         return;
       }
 
+      const isLateJoin = this.status === 'playing';
       if (!this.players.some((p) => p.id === peerId)) {
         this.players.push({
           id: peerId,
@@ -336,10 +363,13 @@ export class RoomManager {
         hostId: this.localId,
         mapId: this.mapId,
         difficulty: this.difficulty,
+        allowLateJoin: this.allowLateJoin,
+        inMatch: isLateJoin,
         players: this.players,
       }, true);
       this._broadcastRoomState();
       this._emit();
+      if (isLateJoin) this.onLateJoinPeer?.(peerId);
       return;
     }
 
@@ -363,8 +393,13 @@ export class RoomManager {
       return;
     }
 
-    // Solicitudes autoritativas de combate y botín hacia el anfitrión
-    if (msg.t === MSG.SHOT_REQ || msg.t === MSG.GRENADE_REQ || msg.t === MSG.LOOT_CLAIM) {
+    // Solicitudes autoritativas de combate, botín, gambling, mapas y comunicación hacia el anfitrión
+    if (
+      msg.t === MSG.SHOT_REQ || msg.t === MSG.GRENADE_REQ || msg.t === MSG.LOOT_CLAIM ||
+      msg.t === MSG.SLOT_REQ || msg.t === MSG.ROULETTE_BET || msg.t === MSG.ROULETTE_READY ||
+      msg.t === MSG.PAID_CHEST_REQ || msg.t === MSG.PERK_REROLL_REQ || msg.t === MSG.PERK_PICK ||
+      msg.t === MSG.MAP_LOADED || msg.t === MSG.PING_MARKER || msg.t === MSG.QUICK_CHAT
+    ) {
       if (this.status !== 'playing') return;
       this.onGameMessage?.(peerId, msg);
     }
@@ -376,8 +411,9 @@ export class RoomManager {
       case MSG.WELCOME:
         this.mapId = msg.mapId;
         this.difficulty = msg.difficulty;
+        this.allowLateJoin = msg.allowLateJoin !== false;
         this.players = msg.players;
-        this.status = 'lobby';
+        this.status = msg.inMatch ? 'playing' : 'lobby';
         this._pendingJoinResolve?.();
         this._emit();
         break;
@@ -390,6 +426,7 @@ export class RoomManager {
         const prevMap = new Map(this.players.map((p) => [p.id, p]));
         this.mapId = msg.mapId;
         this.difficulty = msg.difficulty;
+        this.allowLateJoin = msg.allowLateJoin !== false;
         this.status = msg.status;
         this.players = msg.players;
         const curIds = new Set(this.players.map((p) => p.id));
@@ -399,6 +436,14 @@ export class RoomManager {
         this._emit();
         break;
       }
+
+      case MSG.LATE_JOIN_STATE:
+        this.mapId = msg.mapId;
+        this.difficulty = msg.difficulty;
+        this.status = 'playing';
+        this._emit();
+        this.onLateJoinStart?.(msg);
+        break;
 
       case MSG.START_GAME:
         this.mapId = msg.mapId;
@@ -442,6 +487,7 @@ export class RoomManager {
       mapId: this.mapId,
       difficulty: this.difficulty,
       status: this.status === 'playing' ? 'playing' : 'lobby',
+      allowLateJoin: this.allowLateJoin,
       players: this.players,
     }, { reliable: true });
   }

@@ -7,7 +7,7 @@ import pkg from '../../package.json' with { type: 'json' };
 import { ENEMIES } from '../config/enemies.js';
 import { WEAPONS } from '../config/weapons.js';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const APP_VERSION = String(pkg.version ?? '0.1.0');
 
 export const MAX_PLAYERS = 4;
@@ -29,6 +29,10 @@ export const ENEMY_TYPES = Object.keys(ENEMIES.types);
 export const ENEMY_TYPE_TO_IDX = new Map(ENEMY_TYPES.map((k, i) => [k, i]));
 export const VALID_WEAPON_IDS = new Set(Object.keys(WEAPONS.types));
 export const VALID_RARITIES = new Set(['common', 'rare', 'epic', 'legendary']);
+export const VALID_SLOT_RARITIES = new Set(['common', 'uncommon', 'rare', 'legendary', 'trap']);
+export const VALID_BET_TYPES = new Set(['red', 'black', 'even', 'odd', 'prize', 'pleno', 'chaos', 'jackpot']);
+export const VALID_MOD_IDS = new Set(['insurance', 'loaded', 'highStakes']);
+export const VALID_PING_KINDS = new Set(['place', 'enemy', 'loot']);
 export const VALID_BULLET_STYLES = new Set(['normal', 'sniper', 'drone']);
 export const VALID_HIT_KINDS = new Set(['normal', 'crit', 'head', 'blocked', 'burn', 'shock']);
 
@@ -39,6 +43,7 @@ export const MSG = Object.freeze({
   JOIN_REJECT: 'join_reject',
   ROOM_STATE: 'room_state',
   START_GAME: 'start_game',
+  LATE_JOIN_STATE: 'late_join_state',
   PING: 'ping',
   PONG: 'pong',
   LEAVE: 'leave',
@@ -74,6 +79,31 @@ export const MSG = Object.freeze({
   TEAM_COMBO: 'team_combo',
   TEAM_MSG: 'team_msg',
   GAME_OVER: 'game_over',
+
+  // Fase 3: Tragaperras, Ruleta, Cofres de pago, Perks, Eventos/Jefes, Mapas, Pings/Chat
+  SLOT_REQ: 'slot_req',
+  SLOT_STATE: 'slot_state',
+  SLOT_PRIZE_EVENT: 'slot_prize_event',
+  ROULETTE_OPEN: 'roulette_open',
+  ROULETTE_BET: 'roulette_bet',
+  ROULETTE_BETS_SYNC: 'roulette_bets_sync',
+  ROULETTE_SPIN: 'roulette_spin',
+  ROULETTE_READY: 'roulette_ready',
+  ROULETTE_CLOSE: 'roulette_close',
+  PAID_CHEST_REQ: 'paid_chest_req',
+  PAID_CHEST_OPENED: 'paid_chest_opened',
+  PERK_OFFERS: 'perk_offers',
+  PERK_REROLL_REQ: 'perk_reroll_req',
+  PERK_PICK: 'perk_pick',
+  EVENT_START: 'event_start',
+  EVENT_END: 'event_end',
+  EVENT_LIGHTNING: 'event_lightning',
+  BOSS_TELEGRAPH: 'boss_telegraph',
+  MAP_CHANGE: 'map_change',
+  MAP_LOADED: 'map_loaded',
+  MAP_RESUME: 'map_resume',
+  PING_MARKER: 'ping_marker',
+  QUICK_CHAT: 'quick_chat',
 });
 
 const VALID_TYPES = new Set(Object.values(MSG));
@@ -187,6 +217,8 @@ export function decodeAndValidateMessage(raw) {
         hostId: obj.hostId,
         mapId: obj.mapId,
         difficulty: obj.difficulty,
+        allowLateJoin: obj.allowLateJoin !== false,
+        inMatch: Boolean(obj.inMatch),
         players,
       };
     }
@@ -209,6 +241,7 @@ export function decodeAndValidateMessage(raw) {
         mapId: obj.mapId,
         difficulty: obj.difficulty,
         status: obj.status,
+        allowLateJoin: obj.allowLateJoin !== false,
         players,
       };
     }
@@ -526,6 +559,260 @@ export function decodeAndValidateMessage(raw) {
     case MSG.LEAVE: {
       const reason = typeof obj.reason === 'string' ? obj.reason.slice(0, 40) : 'left';
       return { v: PROTOCOL_VERSION, t: MSG.LEAVE, reason };
+    }
+
+    case MSG.LATE_JOIN_STATE: {
+      if (typeof obj.mapId !== 'string' || obj.mapId.length > 48) return null;
+      if (!DIFFICULTIES.includes(obj.difficulty)) return null;
+      if (!isIntInRange(obj.wave, 0, 10000)) return null;
+      if (!['intermission', 'spawning', 'fighting'].includes(obj.waveState)) return null;
+      if (!isFiniteNum(obj.timer, 0, 120)) return null;
+      if (!isIntInRange(obj.startChips, 0, 10000)) return null;
+      const sp = obj.spawn;
+      if (!sp || !isFiniteNum(sp.x, -250, 250) || !isFiniteNum(sp.z, -250, 250) || !isFiniteNum(sp.yaw, -100, 100)) return null;
+      const activeEvents = Array.isArray(obj.activeEvents) ? obj.activeEvents.slice(0, 8).map((e) => String(e).slice(0, 32)) : [];
+      const paidChestsUsed = Array.isArray(obj.paidChestsUsed) ? obj.paidChestsUsed.slice(0, 16).filter((x) => isIntInRange(x, 0, 31)) : [];
+      return {
+        v: PROTOCOL_VERSION,
+        t: MSG.LATE_JOIN_STATE,
+        mapId: obj.mapId,
+        difficulty: obj.difficulty,
+        wave: obj.wave,
+        waveState: obj.waveState,
+        timer: Number(obj.timer.toFixed(1)),
+        startChips: obj.startChips,
+        spawn: { x: sp.x, z: sp.z, yaw: sp.yaw },
+        activeEvents,
+        paidChestsUsed,
+      };
+    }
+
+    case MSG.SLOT_REQ: {
+      if (typeof obj.machineId !== 'string' || !ID_RE.test(obj.machineId)) return null;
+      return { v: PROTOCOL_VERSION, t: MSG.SLOT_REQ, machineId: obj.machineId };
+    }
+
+    case MSG.SLOT_STATE: {
+      if (typeof obj.machineId !== 'string' || !ID_RE.test(obj.machineId)) return null;
+      const userId = obj.userId != null && typeof obj.userId === 'string' && ID_RE.test(obj.userId) ? obj.userId : null;
+      const userName = obj.userName != null ? sanitizeName(obj.userName) : '';
+      if (!isIntInRange(obj.usesLeft, 0, 50)) return null;
+      const prizeId = typeof obj.prizeId === 'string' && obj.prizeId.length <= 32 ? obj.prizeId : 'nothing';
+      const symbols = Array.isArray(obj.symbols) && obj.symbols.length === 3
+        ? obj.symbols.map((s) => String(s).slice(0, 24))
+        : null;
+      const win = Array.isArray(obj.win) ? obj.win.filter((i) => isIntInRange(i, 0, 2)).slice(0, 3) : [];
+      const seeds = Array.isArray(obj.seeds) && obj.seeds.length === 3 && obj.seeds.every((n) => isFiniteNum(n, 0, 2e9))
+        ? obj.seeds.map((n) => Math.floor(n))
+        : [1, 2, 3];
+      const tease = typeof obj.tease === 'string' && obj.tease.length <= 24 ? obj.tease : null;
+      return {
+        v: PROTOCOL_VERSION,
+        t: MSG.SLOT_STATE,
+        machineId: obj.machineId,
+        userId,
+        userName,
+        busy: Boolean(obj.busy),
+        usesLeft: obj.usesLeft,
+        jammed: Boolean(obj.jammed),
+        prizeId,
+        symbols,
+        tease,
+        win,
+        seeds,
+      };
+    }
+
+    case MSG.SLOT_PRIZE_EVENT: {
+      if (typeof obj.machineId !== 'string' || !ID_RE.test(obj.machineId)) return null;
+      if (typeof obj.userId !== 'string' || !ID_RE.test(obj.userId)) return null;
+      if (typeof obj.prizeId !== 'string' || obj.prizeId.length > 32) return null;
+      if (!VALID_SLOT_RARITIES.has(obj.rarity)) return null;
+      return {
+        v: PROTOCOL_VERSION,
+        t: MSG.SLOT_PRIZE_EVENT,
+        machineId: obj.machineId,
+        userId: obj.userId,
+        userName: sanitizeName(obj.userName),
+        prizeId: obj.prizeId,
+        rarity: obj.rarity,
+        label: sanitizeName(obj.label, 'PREMIO').slice(0, 40),
+        jackpot: Boolean(obj.jackpot),
+        teamTrap: Boolean(obj.teamTrap),
+      };
+    }
+
+    case MSG.ROULETTE_OPEN: {
+      if (!isIntInRange(obj.wave, 0, 10000)) return null;
+      if (!isFiniteNum(obj.durationS, 1, 60)) return null;
+      return {
+        v: PROTOCOL_VERSION,
+        t: MSG.ROULETTE_OPEN,
+        wave: obj.wave,
+        durationS: obj.durationS,
+        expanded: Boolean(obj.expanded),
+        jackpotMul: isFiniteNum(obj.jackpotMul, 0.5, 20) ? obj.jackpotMul : 1,
+      };
+    }
+
+    case MSG.ROULETTE_BET: {
+      if (!VALID_BET_TYPES.has(obj.betType)) return null;
+      const betNumber = isIntInRange(obj.betNumber, 1, 16) ? obj.betNumber : 7;
+      if (!isIntInRange(obj.stake, 0, 100000)) return null;
+      const mods = Array.isArray(obj.mods)
+        ? obj.mods.filter((m) => VALID_MOD_IDS.has(m)).slice(0, 3)
+        : [];
+      return { v: PROTOCOL_VERSION, t: MSG.ROULETTE_BET, betType: obj.betType, betNumber, stake: obj.stake, mods };
+    }
+
+    case MSG.ROULETTE_BETS_SYNC: {
+      if (!isFiniteNum(obj.timer, 0, 60)) return null;
+      if (!['bet', 'spin', 'summary'].includes(obj.phase)) return null;
+      if (!Array.isArray(obj.bets) || obj.bets.length > MAX_PLAYERS) return null;
+      const bets = [];
+      for (const b of obj.bets) {
+        if (!b || typeof b.id !== 'string' || !ID_RE.test(b.id)) return null;
+        if (!VALID_BET_TYPES.has(b.betType)) return null;
+        bets.push({
+          id: b.id,
+          name: sanitizeName(b.name),
+          color: typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : PLAYER_COLORS[0],
+          betType: b.betType,
+          betNumber: isIntInRange(b.betNumber, 1, 16) ? b.betNumber : 7,
+          stake: isIntInRange(b.stake, 0, 100000) ? b.stake : 0,
+          mods: Array.isArray(b.mods) ? b.mods.filter((m) => VALID_MOD_IDS.has(m)).slice(0, 3) : [],
+          ready: Boolean(b.ready),
+        });
+      }
+      return { v: PROTOCOL_VERSION, t: MSG.ROULETTE_BETS_SYNC, timer: Number(obj.timer.toFixed(1)), phase: obj.phase, bets };
+    }
+
+    case MSG.ROULETTE_SPIN: {
+      if (!isIntInRange(obj.slotIndex, 0, 31)) return null;
+      if (!isIntInRange(obj.nearMissDir, -1, 1)) return null;
+      if (!isFiniteNum(obj.wheelDelta, 1, 100)) return null;
+      if (!isIntInRange(obj.relLaps, 1, 20)) return null;
+      return {
+        v: PROTOCOL_VERSION,
+        t: MSG.ROULETTE_SPIN,
+        slotIndex: obj.slotIndex,
+        nearMissDir: obj.nearMissDir,
+        wheelDelta: obj.wheelDelta,
+        relLaps: obj.relLaps,
+      };
+    }
+
+    case MSG.ROULETTE_READY:
+    case MSG.ROULETTE_CLOSE: {
+      return { v: PROTOCOL_VERSION, t: obj.t };
+    }
+
+    case MSG.PAID_CHEST_REQ: {
+      if (!isIntInRange(obj.chestIdx, 0, 31)) return null;
+      return { v: PROTOCOL_VERSION, t: MSG.PAID_CHEST_REQ, chestIdx: obj.chestIdx };
+    }
+
+    case MSG.PAID_CHEST_OPENED: {
+      if (!isIntInRange(obj.chestIdx, 0, 31)) return null;
+      if (typeof obj.claimerId !== 'string' || !ID_RE.test(obj.claimerId)) return null;
+      if (!VALID_RARITIES.has(obj.rarity)) return null;
+      if (typeof obj.rewardType !== 'string' || obj.rewardType.length > 32) return null;
+      if (!isIntInRange(obj.usesLeft, 0, 10)) return null;
+      return {
+        v: PROTOCOL_VERSION,
+        t: MSG.PAID_CHEST_OPENED,
+        chestIdx: obj.chestIdx,
+        claimerId: obj.claimerId,
+        rarity: obj.rarity,
+        rewardType: obj.rewardType,
+        usesLeft: obj.usesLeft,
+      };
+    }
+
+    case MSG.PERK_OFFERS: {
+      if (typeof obj.targetId !== 'string' || !ID_RE.test(obj.targetId)) return null;
+      if (!Array.isArray(obj.offers) || obj.offers.length > 4) return null;
+      const offers = obj.offers
+        .filter((o) => o && ['perk', 'relic', 'curse'].includes(o.kind) && typeof o.id === 'string' && ID_RE.test(o.id))
+        .map((o) => ({ kind: o.kind, id: o.id }));
+      const curse = obj.curse && obj.curse.kind === 'curse' && typeof obj.curse.id === 'string' && ID_RE.test(obj.curse.id)
+        ? { kind: 'curse', id: obj.curse.id } : null;
+      return {
+        v: PROTOCOL_VERSION,
+        t: MSG.PERK_OFFERS,
+        targetId: obj.targetId,
+        title: sanitizeName(obj.title, 'ELIGE UNA MEJORA').slice(0, 48),
+        subtitle: sanitizeName(obj.subtitle, '').slice(0, 80),
+        offers,
+        curse,
+        freeRerolls: isIntInRange(obj.freeRerolls, 0, 5) ? obj.freeRerolls : 0,
+      };
+    }
+
+    case MSG.PERK_REROLL_REQ: {
+      return { v: PROTOCOL_VERSION, t: MSG.PERK_REROLL_REQ };
+    }
+
+    case MSG.PERK_PICK: {
+      if (!['perk', 'relic', 'curse'].includes(obj.kind)) return null;
+      if (typeof obj.id !== 'string' || !ID_RE.test(obj.id)) return null;
+      return { v: PROTOCOL_VERSION, t: MSG.PERK_PICK, kind: obj.kind, id: obj.id };
+    }
+
+    case MSG.EVENT_START: {
+      if (typeof obj.id !== 'string' || !ID_RE.test(obj.id)) return null;
+      const data = obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data) ? obj.data : {};
+      return { v: PROTOCOL_VERSION, t: MSG.EVENT_START, id: obj.id, data };
+    }
+
+    case MSG.EVENT_END: {
+      if (typeof obj.id !== 'string' || !ID_RE.test(obj.id)) return null;
+      return { v: PROTOCOL_VERSION, t: MSG.EVENT_END, id: obj.id };
+    }
+
+    case MSG.EVENT_LIGHTNING: {
+      return { v: PROTOCOL_VERSION, t: MSG.EVENT_LIGHTNING };
+    }
+
+    case MSG.BOSS_TELEGRAPH: {
+      if (typeof obj.kind !== 'string' || obj.kind.length > 24) return null;
+      if (!isFiniteNum(obj.x, -250, 250) || !isFiniteNum(obj.z, -250, 250)) return null;
+      if (!isFiniteNum(obj.radius, 0.2, 40) || !isFiniteNum(obj.duration, 0.1, 10)) return null;
+      return {
+        v: PROTOCOL_VERSION,
+        t: MSG.BOSS_TELEGRAPH,
+        kind: obj.kind,
+        x: obj.x,
+        z: obj.z,
+        radius: obj.radius,
+        duration: obj.duration,
+      };
+    }
+
+    case MSG.MAP_CHANGE: {
+      if (typeof obj.mapId !== 'string' || obj.mapId.length > 48) return null;
+      if (!isFiniteNum(obj.nextWaveTimer, 0, 120)) return null;
+      return { v: PROTOCOL_VERSION, t: MSG.MAP_CHANGE, mapId: obj.mapId, nextWaveTimer: obj.nextWaveTimer };
+    }
+
+    case MSG.MAP_LOADED:
+    case MSG.MAP_RESUME: {
+      return { v: PROTOCOL_VERSION, t: obj.t };
+    }
+
+    case MSG.PING_MARKER: {
+      if (!VALID_PING_KINDS.has(obj.kind)) return null;
+      if (!isFiniteNum(obj.x, -250, 250) || !isFiniteNum(obj.y, -20, 80) || !isFiniteNum(obj.z, -250, 250)) return null;
+      const eid = obj.eid != null && isIntInRange(obj.eid, 1, 1_000_000_000) ? obj.eid : null;
+      const label = sanitizeName(obj.label, 'MARCA').slice(0, 32);
+      const senderId = typeof obj.senderId === 'string' && ID_RE.test(obj.senderId) ? obj.senderId : null;
+      return { v: PROTOCOL_VERSION, t: MSG.PING_MARKER, kind: obj.kind, x: obj.x, y: obj.y, z: obj.z, eid, label, senderId };
+    }
+
+    case MSG.QUICK_CHAT: {
+      if (typeof obj.chatId !== 'string' || !ID_RE.test(obj.chatId)) return null;
+      const senderId = typeof obj.senderId === 'string' && ID_RE.test(obj.senderId) ? obj.senderId : null;
+      return { v: PROTOCOL_VERSION, t: MSG.QUICK_CHAT, chatId: obj.chatId, senderId };
     }
 
     default:

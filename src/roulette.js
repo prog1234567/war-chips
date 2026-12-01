@@ -156,6 +156,14 @@ export class RouletteSystem {
     this.onHistoryChange = null;  // (history) => void
     this.onClose = null;          // ({ skipped }) => void
     this.onSpinResolved = null;   // ({ outcome, stake, chipsWon, jackpot }) => void
+    this.onCoopBet = null;        // ({ betType, betNumber, stake, mods }) => void
+    this.onCoopReady = null;      // () => void
+    this.coopMode = false;
+    this.coopLocked = false;
+    this.coopReady = false;
+    this.coopTimer = 0;
+    this.coopBets = [];
+    this.coopTrapIdx = null;
     this.expanded = false;
     this.playerLevel = 1;         // desbloquea modificadores
     this.jackpotMul = 1;          // Hora del jackpot
@@ -248,6 +256,13 @@ export class RouletteSystem {
 
           <!-- Columna derecha: apuestas o resumen -->
           <div class="rl-panel">
+            <div class="rl-coop-bar hidden" id="rl-coop-bar">
+              <div class="rl-coop-head">
+                <span>APUESTAS DEL EQUIPO</span>
+                <b id="rl-coop-timer">15s</b>
+              </div>
+              <div class="rl-coop-bets" id="rl-coop-bets"></div>
+            </div>
             <!-- Panel de apuesta -->
             <div id="rl-bet-view">
               <div class="rl-double-banner hidden" id="rl-double-banner">
@@ -345,6 +360,9 @@ export class RouletteSystem {
       readout: root.querySelector('#rl-readout'),
       history: root.querySelector('#rl-history'),
       betView: root.querySelector('#rl-bet-view'),
+      coopBar: root.querySelector('#rl-coop-bar'),
+      coopTimer: root.querySelector('#rl-coop-timer'),
+      coopBets: root.querySelector('#rl-coop-bets'),
       summaryView: root.querySelector('#rl-summary-view'),
       doubleBanner: root.querySelector('#rl-double-banner'),
       doubleInfo: root.querySelector('#rl-double-info'),
@@ -542,10 +560,14 @@ export class RouletteSystem {
       });
     });
 
-    // Girar
+    // Girar (o confirmar apuesta en cooperativo)
     this.el.btnSpin.addEventListener('click', () => {
       if (this.spinning) return;
       initAudio();
+      if (this.coopMode) {
+        this.submitCoopBet();
+        return;
+      }
       this.startSpin();
     });
 
@@ -554,12 +576,16 @@ export class RouletteSystem {
       if (this.spinning) return;
       initAudio();
       sfx.uiBack();
+      if (this.coopMode) {
+        this.submitCoopBet({ skip: true });
+        return;
+      }
       this.close(true);
     });
 
     // Doblar o nada
     this.el.btnDouble.addEventListener('click', () => {
-      if (this.spinning || this.pendingChips <= 0) return;
+      if (this.coopMode || this.spinning || this.pendingChips <= 0) return;
       if (this.doublesUsed >= CONFIG.roulette.maxDoubles) return;
       initAudio();
       sfx.uiClick();
@@ -571,6 +597,14 @@ export class RouletteSystem {
       if (this.spinning) return;
       initAudio();
       sfx.uiClick();
+      if (this.coopMode) {
+        if (!this.coopReady) {
+          this.coopReady = true;
+          this.onCoopReady?.();
+          this.syncUI();
+        }
+        return;
+      }
       this.close(false);
     });
   }
@@ -580,6 +614,10 @@ export class RouletteSystem {
   // =============================================================
   open(wave) {
     if (this.isOpen) return;
+    this.coopMode = false;
+    this.coopLocked = false;
+    this.coopReady = false;
+    this.coopTrapIdx = null;
     this.isOpen = true;
     this.pausedHidden = false;
     this.wave = wave;
@@ -602,6 +640,175 @@ export class RouletteSystem {
     this.el.readout.textContent = coins > 0 ? 'ELIGE TU APUESTA' : 'SIN FICHAS DISPONIBLES';
     this.syncUI();
     sfx.rouletteOpen();
+  }
+
+  openCoop({ wave, durationS, expanded = false, jackpotMul = 1 }) {
+    if (this.isOpen) this.closeCoop();
+    this.setExpanded(Boolean(expanded));
+    this.setJackpotMul(jackpotMul ?? 1);
+    this.coopMode = true;
+    this.coopLocked = false;
+    this.coopReady = false;
+    this.coopTimer = durationS;
+    this.coopBets = [];
+    this.coopTrapIdx = null;
+    this.isOpen = true;
+    this.pausedHidden = false;
+    this.wave = wave;
+    this.phase = 'bet';
+    this.pendingChips = 0;
+    this.doublesUsed = 0;
+    this.activeStake = 0;
+    this.spinState = null;
+    this.settledSlot = -1;
+    this.ballRadiusNorm = 0.875;
+    this.particles.length = 0;
+    this.rain.innerHTML = '';
+
+    const coins = this.getCoins();
+    this.betAmount = coins > 0 ? clamp(Math.max(1, Math.round(coins * 0.2)), CONFIG.roulette.minBet, coins) : 0;
+    if (!CONFIG.roulette.betTypes.some((b) => b.id === this.betType)) this.betType = 'red';
+    for (const id of [...this.mods]) if (!this.isModUnlocked(id)) this.mods.delete(id);
+
+    this.root.className = 'roulette-overlay';
+    this.el.readout.textContent = coins > 0 ? 'ELIGE TU APUESTA DEL EQUIPO' : 'SIN FICHAS · OBSERVA LA TIRADA';
+    this.syncUI();
+    sfx.rouletteOpen();
+  }
+
+  submitCoopBet({ skip = false } = {}) {
+    if (!this.coopMode || this.coopLocked || this.phase !== 'bet') return;
+    if (skip || this.getCoins() <= 0 || this.betAmount <= 0) {
+      this.coopLocked = true;
+      this.activeStake = 0;
+      this.spinMods = new Set();
+      this.onCoopBet?.({ betType: this.betType, betNumber: this.betNumber, stake: 0, mods: [] });
+      this.syncUI();
+      return;
+    }
+    const stake = this.betAmount;
+    const extra = this.modsCost(stake);
+    if (!this.onSpend?.(stake + extra)) { sfx.denied(); return; }
+    this.coopLocked = true;
+    this.activeStake = stake;
+    this.initialStake = stake;
+    this.spinMods = new Set(this.mods);
+    this.doublesUsed = 0;
+    this.pendingChips = 0;
+    this.onCoopBet?.({ betType: this.betType, betNumber: this.betNumber, stake, mods: [...this.mods] });
+    this.syncUI();
+  }
+
+  updateCoopBets({ timer, bets }) {
+    if (!this.coopMode) return;
+    if (typeof timer === 'number') this.coopTimer = timer;
+    if (Array.isArray(bets)) this.coopBets = bets;
+    this.renderCoopBar();
+  }
+
+  renderCoopBar() {
+    if (!this.el?.coopBar) return;
+    this.el.coopBar.classList.toggle('hidden', !this.coopMode);
+    if (!this.coopMode) return;
+    this.el.coopTimer.textContent = `${Math.max(0, Math.ceil(this.coopTimer))}s`;
+    const LABELS = { red: 'ROJO', black: 'NEGRO', even: 'PAR', odd: 'IMPAR', prize: 'PREMIOS', chaos: 'CAOS', jackpot: '777' };
+    this.el.coopBets.innerHTML = this.coopBets.map((b) => {
+      const betTxt = b.stake > 0
+        ? `${b.betType === 'pleno' ? `#${b.betNumber}` : (LABELS[b.betType] ?? b.betType)} · ${b.stake}`
+        : (b.ready ? 'SALTA' : 'PENSANDO…');
+      return `<div class="rl-coop-pill ${b.ready ? 'ready' : ''}" style="--pc:${b.color}">
+        <span class="rl-coop-dot"></span>
+        <b>${b.name}</b>
+        <small>${betTxt}${b.ready ? ' ✓' : ''}</small>
+      </div>`;
+    }).join('');
+  }
+
+  rollCoopOutcome() {
+    const { target, nearMissDir } = this.rollOutcome();
+    const trapIdx = target.kind === 'trap' ? Math.floor(Math.random() * CONFIG.roulette.traps.length) : -1;
+    const wheelDelta = (4 + Math.random() * 1.8) * TAU;
+    const relLaps = 6 + Math.floor(Math.random() * 2);
+    return { slotIndex: target.index, nearMissDir, wheelDelta, relLaps, trapIdx };
+  }
+
+  startForcedSpin({ slotIndex, nearMissDir = 0, wheelDelta = 4.5 * TAU, relLaps = 6, trapIdx = -1 }) {
+    const target = WHEEL_SLOTS[slotIndex] ?? WHEEL_SLOTS[0];
+    this.coopLocked = true;
+    this.coopTrapIdx = trapIdx >= 0 ? trapIdx : null;
+    this.phase = 'spin';
+    this.settledSlot = -1;
+    const anim = CONFIG.roulette.animation;
+    const nearMiss = nearMissDir !== 0;
+    const duration = anim.spinDuration + (nearMiss ? anim.nearMissExtra : 0);
+    const wheelStart = this.wheelAngle;
+    const relStart = mod2Pi(this.ballAngle - wheelStart);
+    const relTarget = (target.index + 0.5) * SLOT_ARC;
+    const relTravel = relLaps * TAU + mod2Pi(relStart - relTarget);
+
+    this.spinState = {
+      t: 0,
+      duration,
+      target,
+      nearMiss,
+      nearMissDir,
+      wheelStart,
+      wheelDelta,
+      relStart,
+      relTravel,
+      lastSlot: -1,
+      bouncedStage: 0,
+      suspensePlayed: false,
+    };
+    this.el.readout.textContent = 'GIRANDO PARA EL EQUIPO...';
+    sfx.rouletteSpin();
+    this.effects.addTrauma(0.12);
+    this.syncUI();
+  }
+
+  closeCoop() {
+    if (!this.isOpen) return;
+    this.coopMode = false;
+    this.coopLocked = false;
+    this.coopReady = false;
+    this.close(false);
+  }
+
+  /** Calcula el pago en fichas para una apuesta remota (autoridad del anfitrión). */
+  computeCoopWin(slotIndex, bet) {
+    if (!bet || bet.stake <= 0) return 0;
+    const slot = WHEEL_SLOTS[slotIndex];
+    if (!slot) return 0;
+    const cfg = CONFIG.roulette;
+    const stake = bet.stake;
+    const mods = new Set(bet.mods || []);
+    const mul = mods.has('highStakes') ? cfg.modifiers.highStakes.payoutMul : 1;
+
+    if (slot.kind === 'jackpot') {
+      const base = bet.betType === 'jackpot' ? cfg.payouts.jackpotDirect : cfg.payouts.jackpot;
+      return Math.round(stake * base * mul) + cfg.jackpot.chips;
+    }
+    if ((slot.kind === 'loss' || slot.kind === 'trap') && bet.betType === 'chaos') {
+      return Math.round(stake * cfg.payouts.chaos * mul);
+    }
+    if (slot.kind === 'prize' && bet.betType === 'prize') {
+      const pCfg = cfg.prizes[slot.prizeId];
+      return Math.round(stake * (pCfg?.payout ?? 2) * mul);
+    }
+    if (slot.kind === 'number') {
+      const win = (bet.betType === 'red' && slot.color === 'red') ||
+        (bet.betType === 'black' && slot.color === 'black') ||
+        (bet.betType === 'even' && slot.num % 2 === 0) ||
+        (bet.betType === 'odd' && slot.num % 2 === 1) ||
+        (bet.betType === 'pleno' && slot.num === bet.betNumber);
+      if (!win) return 0;
+      const base = bet.betType === 'pleno'
+        ? (this.expanded ? cfg.expanded.plenoPayout : cfg.payouts.pleno)
+        : (bet.betType === 'even' || bet.betType === 'odd' ? cfg.payouts.parity : cfg.payouts.color);
+      return Math.round(stake * base * mul);
+    }
+    if (mods.has('insurance')) return Math.floor(stake * cfg.modifiers.insurance.refund);
+    return 0;
   }
 
   close(skipped = false) {
@@ -630,6 +837,11 @@ export class RouletteSystem {
   }
 
   reset() {
+    this.coopMode = false;
+    this.coopLocked = false;
+    this.coopReady = false;
+    this.coopBets = [];
+    this.coopTrapIdx = null;
     this.isOpen = false;
     this.pausedHidden = false;
     this.phase = 'bet';
@@ -671,7 +883,9 @@ export class RouletteSystem {
     const showSummary = this.phase === 'summary';
     this.el.betView.classList.toggle('hidden', showSummary);
     this.el.summaryView.classList.toggle('hidden', !showSummary);
+    this.renderCoopBar();
 
+    const lockedCoop = this.coopMode && this.coopLocked;
     // En Doblar o Nada solo se elige Rojo o Negro y el bote es fijo
     this.el.doubleBanner.classList.toggle('hidden', !isDouble);
     if (isDouble) {
@@ -682,7 +896,7 @@ export class RouletteSystem {
     for (const btn of this.el.mods.querySelectorAll('.rl-mod-btn')) {
       const id = btn.dataset.mod;
       const unlocked = this.isModUnlocked(id);
-      btn.disabled = this.spinning || !unlocked;
+      btn.disabled = this.spinning || lockedCoop || !unlocked;
       btn.classList.toggle('locked', !unlocked);
       btn.classList.toggle('active', this.mods.has(id));
     }
@@ -690,25 +904,29 @@ export class RouletteSystem {
     for (const btn of this.el.betTypes.querySelectorAll('.rl-type-btn')) {
       const t = btn.dataset.type;
       const lockedInDouble = isDouble && t !== 'red' && t !== 'black';
-      btn.disabled = this.spinning || lockedInDouble;
+      btn.disabled = this.spinning || lockedCoop || lockedInDouble;
       btn.classList.toggle('active', t === this.betType);
     }
 
     this.el.plenoBox.classList.toggle('hidden', this.betType !== 'pleno' || isDouble);
     for (const btn of this.el.numGrid.querySelectorAll('.rl-num-btn')) {
+      btn.disabled = this.spinning || lockedCoop;
       btn.classList.toggle('active', Number(btn.dataset.num) === this.betNumber);
     }
 
     this.el.betAmount.textContent = stake;
 
-    const noChips = !isDouble && coins <= 0;
+    const noChips = !isDouble && coins <= 0 && !lockedCoop;
     const extra = isDouble ? 0 : this.modsCost(stake);
-    const cantAfford = !isDouble && stake + extra > coins;
+    const cantAfford = !isDouble && !lockedCoop && stake + extra > coins;
     this.el.noChips.classList.toggle('hidden', !noChips);
-    this.el.btnSpin.disabled = this.spinning || noChips || stake <= 0 || cantAfford;
-    this.el.btnSpin.textContent = isDouble
-      ? `🎲 GIRAR DOBLE O NADA (${stake})`
-      : extra > 0 ? `🎰 GIRAR (${stake} + ${extra} MODIF.)` : '🎰 GIRAR RULETA';
+    this.el.btnSkip.disabled = this.spinning || lockedCoop || isDouble || this.pendingChips > 0;
+    this.el.btnSpin.disabled = this.spinning || lockedCoop || noChips || stake <= 0 || cantAfford;
+    this.el.btnSpin.textContent = this.coopMode
+      ? (lockedCoop ? '✓ APUESTA CONFIRMADA · ESPERANDO...' : (extra > 0 ? `✓ APOSTAR (${stake} + ${extra})` : `✓ APOSTAR (${stake} FICHAS)`))
+      : isDouble
+        ? `🎲 GIRAR DOBLE O NADA (${stake})`
+        : extra > 0 ? `🎰 GIRAR (${stake} + ${extra} MODIF.)` : '🎰 GIRAR RULETA';
 
     // Vista previa de pago potencial
     if (noChips) {
@@ -1001,7 +1219,24 @@ export class RouletteSystem {
     let sub = `Cayó en ${slot.label}`;
     let trapInfo = null;
 
-    if (slot.kind === 'jackpot') {
+    if (this.coopMode && stake <= 0) {
+      if (slot.kind === 'trap') {
+        outcome = 'trap';
+        trapInfo = cfg.traps[this.coopTrapIdx ?? Math.floor(Math.random() * cfg.traps.length)];
+        this.onTrap?.(trapInfo);
+        title = '¡TRAMPA DE EQUIPO!';
+        badge = 'ALERTA TÁCTICA ☣';
+        sub = 'La siguiente oleada tendrá un modificador negativo para todo el equipo';
+        detailLines.push({ k: 'MODIFICADOR OLEADA', v: `${trapInfo.label}: ${trapInfo.desc}`, tone: 'trap' });
+        sfx.trap();
+      } else {
+        outcome = 'lose';
+        title = 'SIN APUESTA';
+        badge = 'OBSERVADOR';
+        sub = `La bolita cayó en ${slot.kind === 'number' ? `${slot.num} (${slot.color === 'red' ? 'Rojo' : 'Negro'})` : slot.label}`;
+        detailLines.push({ k: 'TU APUESTA', v: '0 fichas', tone: 'muted' });
+      }
+    } else if (slot.kind === 'jackpot') {
       outcome = 'jackpot';
       this.streak++;
       const betWin = Math.round(stake * this.basePayout(slot) * mult);
@@ -1052,8 +1287,8 @@ export class RouletteSystem {
       outcome = 'trap';
       this.streak = 0;
       this.pendingChips = 0;
-      trapInfo = cfg.traps[Math.floor(Math.random() * cfg.traps.length)];
-      const warded = this.spinMods.has('trapWard');
+      trapInfo = cfg.traps[this.coopTrapIdx ?? Math.floor(Math.random() * cfg.traps.length)];
+      const warded = !this.coopMode && this.spinMods.has('trapWard');
       if (!warded) this.onTrap?.(trapInfo);
       title = '¡TRAMPA ACTIVADA!';
       badge = 'ALERTA TÁCTICA ☣';
@@ -1178,14 +1413,26 @@ export class RouletteSystem {
       </div>
     `).join('');
 
-    const canDouble = this.pendingChips > 0 && this.doublesUsed < cfg.maxDoubles;
+    const canDouble = !this.coopMode && this.pendingChips > 0 && this.doublesUsed < cfg.maxDoubles;
     this.el.btnDouble.classList.toggle('hidden', !canDouble);
-    if (canDouble) {
+    if (this.coopMode) {
+      if (this.pendingChips > 0) {
+        this.onAddCoins?.(this.pendingChips);
+        this.pendingChips = 0;
+      }
+      this.el.btnCollect.disabled = this.coopReady;
+      this.el.btnCollect.textContent = this.coopReady
+        ? '✓ LISTO · ESPERANDO AL EQUIPO...'
+        : '✓ LISTO PARA SIGUIENTE OLEADA';
+    } else if (canDouble) {
+      this.el.btnCollect.disabled = false;
       this.el.btnDouble.textContent = `🎲 DOBLAR O NADA (${this.doublesUsed + 1}/${cfg.maxDoubles}) · ARRIESGAR ${this.pendingChips}`;
       this.el.btnCollect.textContent = `💰 COBRAR (+${this.pendingChips}) Y SEGUIR`;
     } else if (this.pendingChips > 0) {
+      this.el.btnCollect.disabled = false;
       this.el.btnCollect.textContent = `💰 COBRAR (+${this.pendingChips}) Y SIGUIENTE OLEADA`;
     } else {
+      this.el.btnCollect.disabled = false;
       this.el.btnCollect.textContent = '▶ SIGUIENTE OLEADA';
     }
   }
