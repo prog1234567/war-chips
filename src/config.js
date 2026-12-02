@@ -766,6 +766,7 @@ export const CONFIG = {
       baseMaxHealth: 400,      // integridad de la puerta/muro principal de la mini base
       prepTime: 16,            // segundos de preparación antes de la oleada 3
       airSupportWait: 90,      // cuenta atrás de apoyo aéreo en la oleada 4 (segundos)
+      extractionWait: 120,     // cuenta atrás de llegada del helicóptero en la Fase 8
       mgFireInterval: 0.11,    // cadencia del nido de ametralladora fijo
       mgDamage: 34,            // daño por bala del nido fijo
       stars: {

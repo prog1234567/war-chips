@@ -281,6 +281,8 @@ export class StoryModeController {
       this._beginStealth(stage);
     } else if (stage.kind === 'aa_assault') {
       this._beginAaAssault(stage);
+    } else if (stage.kind === 'extraction') {
+      this._beginExtraction(stage);
     }
 
     if (stage.openingDialogue?.length && !resumeChase) {
@@ -392,6 +394,8 @@ export class StoryModeController {
       } else {
         this.ctx.endRun('victory');
       }
+    } else if (this.subState === 'extraction_cutscene') {
+      this.ctx.endRun('victory');
     }
   }
 
@@ -706,6 +710,103 @@ export class StoryModeController {
     return promptText;
   }
 
+  _beginExtraction(stage) {
+    this.subState = 'extraction_defend';
+    this.extractTimer = this.cfg.extractionWait ?? 120;
+    this._mortarTimer = 8.0;
+    this._heliMesh = null;
+    this.ctx.weapons.root.visible = true;
+    this.objectives.set(stage.objective);
+
+    // Miller y aliados cubriendo la plaza
+    const us = getFaction('us');
+    const cfg = { ...CONFIG.enemies.types.story_soldier, uniform: us.colors.uniform, vest: us.colors.vest, helmet: us.colors.helmet };
+    for (const [ax, az] of [[-4, -6], [4, -2]]) {
+      const s = new Soldier('story_ally', cfg);
+      s.root.position.set(ax, this.ctx.world.rampHeightAt(ax, az), az);
+      this.ctx.scene.add(s.root);
+      this._allies.push({ soldier: s, hp: 200, fireT: 0.8, alive: true });
+    }
+  }
+
+  _updateExtraction(dt, ctx, stage) {
+    if (this.subState === 'extraction_cutscene') {
+      this._cutsceneT += dt;
+      if (this._heliMesh) {
+        this._heliMesh.position.y = Math.max(0.5, 22 - this._cutsceneT * 3.5);
+        this._heliMesh.userData.rotor.rotation.y += dt * 24;
+      }
+      const cam = ctx.player.camera;
+      cam.position.set(stage.lzPos.x - 14 - this._cutsceneT * 1.4, 4.5 + this._cutsceneT * 0.8, stage.lzPos.z + 14);
+      cam.lookAt(stage.lzPos.x, 1.5, stage.lzPos.z);
+      if (this._cutsceneT >= 9.0) this._finishCutscene(stage);
+      return;
+    }
+
+    // Oleadas de extracción
+    const waves = stage.waves ?? [];
+    if (this.waveIdx < waves.length) {
+      const wDef = waves[this.waveIdx];
+      if (!this.waveSpawned) {
+        this.waveTimer -= dt;
+        if (this.waveTimer <= 0) {
+          this._spawnWave(wDef, ctx);
+          this.waveSpawned = true;
+        }
+      } else if (this.waveIdx + 1 < waves.length) {
+        this.waveIdx++;
+        this.waveSpawned = false;
+        this.waveTimer = waves[this.waveIdx].delay ?? 30;
+      }
+    }
+
+    // Mortero enemigo que marca zonas en el suelo cerca del jugador
+    this._mortarTimer -= dt;
+    if (this._mortarTimer <= 0) {
+      this._mortarTimer = 9 + Math.random() * 5;
+      const px = ctx.player.position.x + (Math.random() - 0.5) * 8;
+      const pz = ctx.player.position.z + (Math.random() - 0.5) * 8;
+      this.airstrikes?.triggerScripted({ x: px, z: pz, heading: 0, label: 'MORTERO ENEMIGO' });
+    }
+
+    // Aliados cubren la plaza
+    for (const a of this._allies) {
+      if (!a.alive) continue;
+      a.soldier.animate(dt, 0, false);
+      a.fireT -= dt;
+      if (a.fireT <= 0) {
+        a.fireT = 1.3;
+        const target = ctx.enemies.list.find((e) => e.alive);
+        if (target) {
+          a.soldier.root.rotation.y = Math.atan2(target.position.x - a.soldier.root.position.x, target.position.z - a.soldier.root.position.z);
+          a.soldier.fire();
+          ctx.enemies.damage(target, 20);
+        }
+      }
+    }
+
+    this.extractTimer = Math.max(0, this.extractTimer - dt);
+    if (this.extractTimer <= 0) {
+      // Crear helicóptero de extracción y lanzar cinemática final
+      const hg = new THREE.Group();
+      const hMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x3f4738, roughness: 0.75 }));
+      const hull = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(2.6, 1.8, 6.2)), hMat);
+      const rotor = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(9.0, 0.08, 0.35)), hMat);
+      rotor.position.y = 1.1;
+      hg.add(hull, rotor);
+      hg.userData.rotor = rotor;
+      hg.position.set(stage.lzPos.x, 22, stage.lzPos.z);
+      ctx.scene.add(hg);
+      this._heliMesh = hg;
+      this._pickups.push({ kind: 'prop', mesh: hg, auto: false });
+
+      this._startCutscene('extraction_cutscene', stage);
+      if (stage.epilogueDialogue?.length) {
+        storyDialogue.playSequence(stage.epilogueDialogue);
+      }
+    }
+  }
+
   _beginBaseWave(stage) {
     this.subState = stage.hasPrep ? 'prep' : 'combat';
     this.prepTimer = stage.hasPrep ? (this.cfg.prepTime ?? 16) : 0;
@@ -902,6 +1003,8 @@ export class StoryModeController {
       extra += ` | <span class="${pct < 35 ? 'sh-none' : 'sh-ready'}">BASE: ${pct}%</span>`;
       if (this.subState === 'prep') extra += ` | <span class="sh-using">PREP: ${Math.ceil(this.prepTimer)}s</span>`;
       if (this.airSupportTimer > 0) extra += ` | <span class="sh-using">APOYO AÉREO: ${Math.ceil(this.airSupportTimer)}s</span>`;
+    } else if (stage?.kind === 'extraction' && this.extractTimer > 0) {
+      extra += ` | <span class="sh-using">EXTRACCIÓN: ${Math.ceil(this.extractTimer)}s</span>`;
     }
 
     this._hudEl.innerHTML = `
@@ -1074,6 +1177,8 @@ export class StoryModeController {
       promptText = this._updateStealth(dt, ctx, stage, promptText);
     } else if (stage?.kind === 'aa_assault') {
       promptText = this._updateAaAssault(dt, ctx, stage, promptText);
+    } else if (stage?.kind === 'extraction') {
+      this._updateExtraction(dt, ctx, stage);
     }
 
     // Gritos tácticos enemigos
@@ -1440,6 +1545,7 @@ export class StoryModeController {
       healthLeft,
       carStatus: this._carStatus,
       basePct,
+      decisions: `SIGILO:${this.alarmTriggered ? 'NO' : 'SÍ'} · ANTENA:${this.antennaSabotaged ? 'SÍ' : 'NO'}`,
       medkitsUsed: this.medkitsUsed,
       accuracy,
       stars,

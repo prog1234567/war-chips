@@ -1208,6 +1208,7 @@ export class Menu {
     if ($('sr-car')) $('sr-car').textContent = result?.carStatus ?? 'INTACTO';
     if ($('sr-base')) $('sr-base').textContent = `${result?.basePct ?? 100}%`;
     if ($('sr-accuracy')) $('sr-accuracy').textContent = `${result?.accuracy ?? 0}%`;
+    if ($('sr-decisions')) $('sr-decisions').textContent = result?.decisions ?? '';
 
     const retryBtn = $('btn-story-retry');
     if (retryBtn) {

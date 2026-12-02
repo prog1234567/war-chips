@@ -374,5 +374,58 @@ export default {
         { speaker: 'ÁGUILA-1 (RADIO)', faction: 'us', radio: true, text: 'Designador [T] listo. Marca el puesto y acabemos con esto.', duration: 4.0 },
       ],
     },
+
+    // =========================================================
+    //  FASE 8: LA EXTRACCIÓN
+    // =========================================================
+    {
+      id: 'wave_extraction',
+      number: 8,
+      kind: 'extraction',
+      name: 'FASE 8 · LA EXTRACCIÓN',
+      spawn: { x: 4, z: -4, yaw: 0.2 },
+      lzPos: { x: 0, z: -4 },
+      objective: {
+        id: 'obj_extract',
+        title: 'DEFIENDE LA ZONA DE EXTRACCIÓN',
+        detail: 'Esquiva los morteros enemigos y aguanta hasta que aterrice el helicóptero',
+        type: 'survive',
+        target: { x: 0, y: 1.5, z: -4 },
+      },
+      waves: [
+        {
+          delay: 3.0,
+          enemies: [
+            { type: 'story_soldier', x: -18, z: -18 },
+            { type: 'story_soldier', x: 18, z: -18 },
+            { type: 'story_grenadier', x: -14, z: 12 },
+          ],
+        },
+        {
+          delay: 35.0,
+          enemies: [
+            { type: 'story_mg', x: 16, z: 14 },
+            { type: 'story_soldier', x: -20, z: 6 },
+            { type: 'story_grenadier', x: 22, z: -12 },
+          ],
+        },
+        {
+          delay: 75.0,
+          enemies: [
+            { type: 'story_mg', x: -16, z: -20 },
+            { type: 'story_sniper', x: 26, z: -30 },
+            { type: 'story_soldier', x: 14, z: 18 },
+          ],
+        },
+      ],
+      openingDialogue: [
+        { speaker: 'PILOTO EXTRACCIÓN (RADIO)', faction: 'us', radio: true, text: 'Bravo-2, puesto AA neutralizado. Helicóptero en camino a la plaza central.', duration: 4.8 },
+        { speaker: 'CABO MILLER (RADIO)', faction: 'us', radio: true, text: '¡Aguanta en la zona de aterrizaje! Te cubrimos con fuego de apoyo.', duration: 4.2 },
+      ],
+      epilogueDialogue: [
+        { speaker: 'CAPITÁN (RADIO)', faction: 'us', radio: true, text: 'Todos a bordo. Despegamos sobre la estepa...', duration: 4.0 },
+        { speaker: 'CAPITÁN (RADIO)', faction: 'us', radio: true, text: 'Esto solo ha sido el principio, Bravo-2. La aldea guarda respuestas que aún debemos descubrir.', duration: 5.2 },
+      ],
+    },
   ],
 };
