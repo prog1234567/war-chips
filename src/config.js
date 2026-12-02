@@ -788,9 +788,15 @@ export const CONFIG = {
       dangerWarnRadius: 12,    // distancia a la que la radio avisa "¡Alejaos de la zona!"
     },
     steppe: {
-      grassLow: 900,
-      grassMedium: 2400,
-      grassHigh: 4200,
+      grassLow: 1200,
+      grassMedium: 3200,
+      grassHigh: 5200,
+      bushCount: 160,          // arbustos secos instanciados
+      treeCount: 48,           // álamos y abedules instanciados
+      rockCount: 95,           // rocas y gravilla en relieve
+      propDensity: 1.0,        // multiplicador de props (neumáticos, palés, cajas, etc.)
+      terrainRes: 112,         // resolución de la malla de terreno (segmentos por lado)
+      texSize: 512,            // resolución de textura procedural y normal map del suelo
     },
   },
 };

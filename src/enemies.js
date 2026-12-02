@@ -639,7 +639,7 @@ export class EnemyManager {
           e.position.x += dx;
           e.position.z += dz;
         } else {
-          world.moveCircle(e.position, dx, dz, e.radius, 0, e.height);
+          world.moveCircle(e.position, dx, dz, e.radius, e.position.y, e.height);
         }
       }
       if (e.flying) {
@@ -667,8 +667,8 @@ export class EnemyManager {
           a.position.x -= ux * push; a.position.z -= uz * push;
           b.position.x += ux * push; b.position.z += uz * push;
         } else {
-          world.moveCircle(a.position, -ux * push, -uz * push, a.radius, 0, a.height);
-          world.moveCircle(b.position, ux * push, uz * push, b.radius, 0, b.height);
+          world.moveCircle(a.position, -ux * push, -uz * push, a.radius, a.position.y, a.height);
+          world.moveCircle(b.position, ux * push, uz * push, b.radius, b.position.y, b.height);
         }
       }
     }
@@ -681,8 +681,8 @@ export class EnemyManager {
         e.position.x = Math.max(-lim, Math.min(lim, e.position.x));
         e.position.z = Math.max(-lim, Math.min(lim, e.position.z));
       } else {
-        world.resolveCircle(e.position, e.radius, 0, e.height);
-        // Subir dunas: los pies siguen la rampa (suavizado para evitar saltos)
+        world.resolveCircle(e.position, e.radius, e.position.y, e.height);
+        // Subir dunas/relieve: los pies siguen el terreno (suavizado para evitar saltos)
         const gy = world.rampHeightAt(e.position.x, e.position.z);
         e.position.y += (gy - e.position.y) * Math.min(1, 15 * dt);
       }

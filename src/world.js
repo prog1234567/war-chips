@@ -447,6 +447,10 @@ export class World {
   //  Suelo tematizado por mapa + marcas pintadas + charcos
   // =============================================================
   buildGround() {
+    if (this.currentMap.buildCustomGround) {
+      this.currentMap.buildCustomGround(this);
+      return;
+    }
     const size = this.half * 2;
     const groundKind = this.currentMap.ground;
     const pbr = groundKind === 'sand' ? TX.sandPBR()
@@ -1138,9 +1142,14 @@ export class World {
     return best;
   }
 
-  /** Altura de las rampas (dunas) en (x, z). Los enemigos la usan para subirlas. */
+  /** Altura de las rampas (dunas o heightmap del mapa) en (x, z). */
   rampHeightAt(x, z) {
-    return this.dunes.length ? this._duneHeightAt(x, z) : 0;
+    let h = this.dunes.length ? this._duneHeightAt(x, z) : 0;
+    if (this.currentMap?.heightAt) {
+      const mh = this.currentMap.heightAt(x, z);
+      if (mh > h) h = mh;
+    }
+    return h;
   }
 
   /** Tienda de campaña tipo A. */
@@ -1474,12 +1483,12 @@ export class World {
     return false;
   }
 
-  /** Altura del suelo bajo un círculo (permite subirse a sacos, cajas y dunas). */
+  /** Altura del suelo bajo un círculo (permite subirse a sacos, cajas, dunas y terreno). */
   groundHeightAt(pos, radius, feetY) {
-    let ground = 0;
+    let ground = this.currentMap?.heightAt ? this.currentMap.heightAt(pos.x, pos.z) : 0;
     for (const b of this.colliders) {
       if (b.active === false) continue;
-      if (b.maxY > feetY + 0.35 || b.maxY <= ground) continue; // demasiado alto para pisarlo
+      if (b.maxY > feetY + 0.35 || b.minY <= ground) continue; // demasiado alto para pisarlo
       if (this._circleHitsBox(b, pos, radius)) ground = b.maxY;
     }
     // Dunas: rampa continua, sin escalones ni paredes
@@ -1492,7 +1501,8 @@ export class World {
 
   /** ¿Está un punto dentro de algo sólido? (para las balas enemigas) */
   pointBlocked(p, ignoreDunes = false) {
-    if (p.y < 0 || Math.abs(p.x) > this.half || Math.abs(p.z) > this.half) {
+    const floorY = this.currentMap?.heightAt ? this.currentMap.heightAt(p.x, p.z) - 0.5 : 0;
+    if (p.y < floorY || Math.abs(p.x) > this.half || Math.abs(p.z) > this.half) {
       return p.y < CONFIG.arena.wallHeight;
     }
     if (!ignoreDunes && this.dunes.length && p.y < this._duneHeightAt(p.x, p.z)) return true;

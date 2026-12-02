@@ -221,13 +221,14 @@ export class StoryModeController {
 
   _spawnPickup(p) {
     if (!this.ctx?.scene) return;
+    const baseH = this.ctx.world?.rampHeightAt(p.x, p.z) ?? 0;
     if (p.kind === 'medkit') {
       const geo = this._trackGeo(new THREE.BoxGeometry(0.42, 0.18, 0.3));
       const mat = this._trackMat(new THREE.MeshStandardMaterial({
         color: 0xe8e8e8, emissive: new THREE.Color(0x22aa44), emissiveIntensity: 0.45, roughness: 0.5,
       }));
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(p.x, (p.y ?? 0.2) + 0.09, p.z);
+      mesh.position.set(p.x, (p.y ?? baseH + 0.2) + 0.09, p.z);
       const cm = this._trackMat(new THREE.MeshBasicMaterial({ color: 0xdd2222 }));
       const c1 = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.18, 0.02, 0.06)), cm);
       c1.position.y = 0.095;
@@ -242,7 +243,7 @@ export class StoryModeController {
         color: 0x4b5c34, emissive: new THREE.Color(0xd4a438), emissiveIntensity: 0.4, roughness: 0.6,
       }));
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(p.x, p.y ?? 0.14, p.z);
+      mesh.position.set(p.x, p.y ?? (baseH + 0.14), p.z);
       this.ctx.scene.add(mesh);
       this._pickups.push({ kind: 'ammo', amount: p.amount ?? 16, mesh, auto: true });
     }
