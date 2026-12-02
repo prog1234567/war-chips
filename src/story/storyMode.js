@@ -201,8 +201,9 @@ export class StoryModeController {
     const waypoints = [
       { id: 'wp1', title: 'ENTRADA DE LA ALDEA', detail: 'Atraviesa el cruce oeste', type: 'reach', target: { x: -18, y: 1.5, z: -4 }, radius: 7 },
       { id: 'wp2', title: 'PLAZA CENTRAL', detail: 'Cruza la plaza hacia el este', type: 'reach', target: { x: 12, y: 1.5, z: -4 }, radius: 7 },
-      { id: 'wp3', title: 'CAMINO ESTE', detail: 'Rodea las casas y gira al sur', type: 'reach', target: { x: 38, y: 1.5, z: 10 }, radius: 8 },
-      { id: 'wp4', title: 'MINI BASE ALIADA (META)', detail: 'Llega a la puerta de la base', type: 'reach', target: { x: 24, y: 1.5, z: 44 }, radius: 8 },
+      { id: 'wp3', title: 'CAMINO ESTE', detail: 'Rodea las casas y gira al sur', type: 'reach', target: { x: 46, y: 1.5, z: -48 }, radius: 10 },
+      { id: 'wp4', title: 'PUENTE DEL CANAL', detail: 'Cruza el canal seco', type: 'reach', target: { x: 64, y: 1.5, z: -4 }, radius: 9 },
+      { id: 'wp5', title: 'MINI BASE ALIADA (META)', detail: 'Llega a la puerta de la base', type: 'reach', target: { x: 92, y: 1.5, z: 84 }, radius: 10 },
     ];
     this._testRace = { waypoints, idx: 0 };
     this.objectives.set(waypoints[0]);
@@ -210,11 +211,13 @@ export class StoryModeController {
     this._updateStoryHud();
   }
 
-  _saveCheckpoint(subState = '') {
+  _saveCheckpoint(subState = '', extra = null) {
     const w = this.ctx.weapons.current;
     this.checkpoint = {
       stageIdx: this.stageIdx,
       subState,
+      chaseWpIdx: extra?.chaseWpIdx ?? 0,
+      carPos: extra?.carPos ?? null,
       health: Math.max(35, Math.round(this.ctx.player.health)),
       mag: w ? w.mag : this.cfg.startMagAmmo,
       reserve: w ? (this.ctx.weapons.ammo[w.def.ammo] ?? 0) : this.cfg.startReserveAmmo,
@@ -377,15 +380,21 @@ export class StoryModeController {
     this._millerCommentT = 6.0;
     this._millerCommentIdx = 0;
 
+    const cpWp = this.checkpoint?.subState === 'chase' ? (this.checkpoint.chaseWpIdx ?? 0) : 0;
+    const cpCar = this.checkpoint?.subState === 'chase' ? this.checkpoint.carPos : null;
+    this._chaseWpIdx = cpWp;
+
     if (!this.playerVehicle?.active) {
       this.playerVehicle = new PlayerVehicle(this.ctx);
-      this.playerVehicle.spawn(stage.carPos.x, stage.carPos.z, stage.carPos.yaw);
+      const sp = cpCar ?? stage.carPos;
+      this.playerVehicle.spawn(sp.x, sp.z, sp.yaw ?? 0.15);
     }
     this.playerVehicle.enter();
     this.chaseVehicles = new ChaseVehicles(this.ctx);
     this.chaseVehicles.start(stage.pursuers ?? ['jeep', 'technical', 'buggy'], this.playerVehicle);
-    this.objectives.set(stage.objectiveReachBase);
-    this._saveCheckpoint('chase'); // checkpoint automático al empezar la persecución
+    const wps = stage.chaseWaypoints;
+    this.objectives.set(wps ? wps[this._chaseWpIdx] : stage.objectiveReachBase);
+    this._saveCheckpoint('chase', { chaseWpIdx: this._chaseWpIdx, carPos: cpCar ?? stage.carPos });
     this.ctx.ui.toast('¡CONDUCE HASTA LA MINI BASE ALIADA!', '#f2c14e');
   }
 
@@ -637,8 +646,9 @@ export class StoryModeController {
       this._updateStunOverlay();
     }
     if (ctx.world.sunLight) {
-      const dusk = Math.max(0.5, 1.0 - (this.stageIdx * 0.12 + this.elapsed / 420));
-      ctx.world.sunLight.intensity = (ctx.world.currentMap?.lighting?.sunIntensity ?? 1.75) * dusk;
+      const minDusk = CONFIG.story.steppe?.minDusk ?? 0.72;
+      const dusk = Math.max(minDusk, 1.0 - (this.stageIdx * 0.08 + this.elapsed / 520));
+      ctx.world.sunLight.intensity = (ctx.world.currentMap?.lighting?.sunIntensity ?? 2.2) * dusk;
     }
 
     // Carrera de prueba F6
@@ -849,7 +859,21 @@ export class StoryModeController {
         this.airstrikes?.triggerScripted('chase_road');
       }
       if (this.objectives.isReached(pPos)) {
-        this._startCutscene('arrival_cutscene', stage);
+        const wps = stage.chaseWaypoints;
+        if (wps && this._chaseWpIdx + 1 < wps.length) {
+          this._chaseWpIdx++;
+          const nextWp = wps[this._chaseWpIdx];
+          this.objectives.set(nextWp);
+          if (wps[this._chaseWpIdx - 1]?.checkpoint) {
+            this._saveCheckpoint('chase', {
+              chaseWpIdx: this._chaseWpIdx,
+              carPos: { x: pPos.x, z: pPos.z, yaw: this.playerVehicle?.yaw ?? 0 },
+            });
+            ctx.ui.toast(`CHECKPOINT · ${nextWp.title}`, '#7dff6a');
+          }
+        } else {
+          this._startCutscene('arrival_cutscene', stage);
+        }
       }
     } else if (this.subState === 'arrival_cutscene') {
       this._cutsceneT += dt;

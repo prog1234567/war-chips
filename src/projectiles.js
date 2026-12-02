@@ -27,6 +27,9 @@ export class EnemyBullets {
       drone: { material: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 2.6, 4), toneMapped: false }), scale: 0.8 },
     };
     this._look = new THREE.Vector3();
+    this._prev = new THREE.Vector3();
+    this._hitPt = new THREE.Vector3();
+    this.debugTrails = []; // últimas trayectorias para F4
   }
 
   fire(origin, dir, speed, damage, style = 'normal') {
@@ -56,34 +59,54 @@ export class EnemyBullets {
       b.life -= dt;
       if (b.life <= 0) { this.remove(i); continue; }
 
-      // Subpasos para que las balas rápidas no atraviesen al jugador
-      const stepLen = b.vel.length() * dt;
-      const steps = Math.max(1, Math.ceil(stepLen / 0.25));
-      const sub = dt / steps;
       const pos = b.mesh.position;
-      let done = false;
-      for (let s = 0; s < steps && !done; s++) {
-        pos.addScaledVector(b.vel, sub);
+      this._prev.copy(pos);
+      const nextPos = this._hitPt.copy(pos).addScaledVector(b.vel, dt);
 
-        if (!visualOnly) {
+      // Intersección exacta de segmento contra todos los muros, puertas, vehículos y terreno
+      const worldHit = world.segmentHit(this._prev, nextPos, this._hitPt);
+      const maxT = worldHit ? worldHit.t : 1.0;
+
+      // Comprobar impacto contra jugadores a lo largo del segmento [0..maxT]
+      let hitPlayer = false;
+      if (!visualOnly) {
+        const stepLen = b.vel.length() * dt * maxT;
+        const steps = Math.max(1, Math.ceil(stepLen / 0.25));
+        for (let s = 1; s <= steps && !hitPlayer; s++) {
+          const t = (s / steps) * maxT;
+          const sx = this._prev.x + b.vel.x * dt * t;
+          const sy = this._prev.y + b.vel.y * dt * t;
+          const sz = this._prev.z + b.vel.z * dt * t;
           for (const tgt of targets) {
             const p = tgt.position;
-            const py = Math.max(p.y + 0.1, Math.min(pos.y, p.y + (tgt.bodyHeight ?? pc.bodyHeight)));
-            const dx = pos.x - p.x, dy = pos.y - py, dz = pos.z - p.z;
+            const py = Math.max(p.y + 0.1, Math.min(sy, p.y + (tgt.bodyHeight ?? pc.bodyHeight)));
+            const dx = sx - p.x, dy = sy - py, dz = sz - p.z;
             if (dx * dx + dy * dy + dz * dz < hitR2) {
               this.onHitPlayer?.(b.damage, b.vel, tgt);
-              done = true;
+              hitPlayer = true;
               break;
             }
           }
         }
-        if (!done && world.pointBlocked(pos)) {
-          this.onImpact?.(pos);
-          done = true;
-        }
       }
-      if (done) this.remove(i);
+
+      if (hitPlayer) {
+        this._recordTrail(this._prev, pos);
+        this.remove(i);
+      } else if (worldHit) {
+        this._recordTrail(this._prev, this._hitPt);
+        this.onImpact?.(this._hitPt, worldHit.surface);
+        this.remove(i);
+      } else {
+        pos.addScaledVector(b.vel, dt);
+        this._recordTrail(this._prev, pos);
+      }
     }
+  }
+
+  _recordTrail(a, b) {
+    if (this.debugTrails.length >= 24) this.debugTrails.shift();
+    this.debugTrails.push({ ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z });
   }
 
   remove(i) {
@@ -128,11 +151,13 @@ export class Grenades {
       g.life -= dt;
       g.vel.y -= g.inst.def.projectile.gravity * dt;
       const pos = g.mesh.position;
-      const steps = Math.max(1, Math.ceil((g.vel.length() * dt) / 0.3));
+      const prev = pos.clone();
+      const next = pos.clone().addScaledVector(g.vel, dt);
       let boom = g.life <= 0;
-      for (let s = 0; s < steps && !boom; s++) {
-        pos.addScaledVector(g.vel, dt / steps);
-        if (pos.y < 0.07 || world.pointBlocked(pos)) boom = true;
+      const hit = world.segmentHit(prev, next, pos);
+      if (hit) boom = true;
+      else pos.copy(next);
+      if (!boom) {
         for (const e of enemies.list) {
           const dx = pos.x - e.position.x, dz = pos.z - e.position.z;
           if (dx * dx + dz * dz < (e.radius + 0.25) ** 2 &&

@@ -53,7 +53,7 @@ const FLAT_PADS = [
   { x: 58, z: -58, rx: 9, rz: 9 },     // Puesto AA
   { x: 52, z: 36, rx: 7, rz: 7 },      // Yurta E
   { x: -64, z: 48, rx: 7, rz: 7 },     // Yurta O
-  { x: 24, z: 52, rx: 14, rz: 12 },    // Mini Base Amiga (Oleadas 3-4)
+  { x: 92, z: 92, rx: 16, rz: 14 },    // Mini Base Amiga (SE lejano, Oleadas 3-4)
 ];
 
 export function steppeHeightAt(x, z) {
@@ -282,22 +282,22 @@ export default {
   accent: '#e08b4f',
   thumb: 'linear-gradient(160deg, #1b2236 0%, #9b5230 55%, #2b2219 100%)',
   unlockLevel: 1,
-  arenaSize: 180,
+  arenaSize: 260,
   ground: 'sand',
   noArenaWalls: true,
   noDeployDecals: true,
   wallColor: 0x8b6b4a,
-  fogColor: 0x624938,
-  fogDensity: 0.0055, // niebla suave para distinguir siluetas de la aldea desde el Tramo 1
-  sunDir: [-0.72, 0.18, -0.67],
+  fogColor: 0x6b5140,
+  fogDensity: 0.0036, // niebla muy ligera para máxima visibilidad en la estepa
+  sunDir: [-0.72, 0.22, -0.67],
   lighting: {
-    sunColor: 0xff864a,
-    sunIntensity: 1.9,
-    hemiSky: 0x7384a6,
-    hemiGround: 0x36281c,
-    hemiIntensity: 0.66,
+    sunColor: 0xff9458,
+    sunIntensity: 2.2,
+    hemiSky: 0x8fa2c4,
+    hemiGround: 0x4a3a2a,
+    hemiIntensity: 1.05,
     floodColor: 0xffaa66,
-    floodIntensity: 20,
+    floodIntensity: 24,
   },
   sky: {
     top: [0.05, 0.07, 0.16],
@@ -325,7 +325,7 @@ export default {
     camp_east: { x: 48, z: -42, heading: -0.4, label: 'Campamento Este' },
     village_north: { x: 10, z: -26, heading: 0.1, label: 'Cruce Norte' },
     chase_road: { x: 4, z: -4, heading: 0, label: 'Carretera de la Aldea' },
-    base_perimeter: { x: 24, z: 34, heading: 0.1, label: 'Perímetro de la Base' },
+    base_perimeter: { x: 92, z: 74, heading: 0.1, label: 'Perímetro de la Base' },
   },
 
   spawns: {
@@ -714,9 +714,9 @@ export default {
     w.box(aaBarrels, 0.16, 0.16, 3.4, mats.tinRoof, 0.25, 0.4, 0.9).rotation.x = -0.55;
 
     // =========================================================
-    //  MINI BASE AMIGA (x = 24, z = 52) — Oleadas 2 (llegada), 3 y 4
+    //  MINI BASE AMIGA (x = 92, z = 92) — Oleadas 2 (llegada), 3 y 4
     // =========================================================
-    const bx = 24, bz = 52;
+    const bx = 92, bz = 92;
     const by = steppeHeightAt(bx, bz);
     // Muros de sacos perimetrales (puerta norte abierta en bx = 24, z = 44)
     w.sandbags(bx - 6.5, bz - 8, 7, 0, 3);
@@ -816,7 +816,7 @@ export default {
     // =========================================================
     //  6. HORIZONTE: ESTEPA EXTERIOR Y MONTAÑAS NEVADAS
     // =========================================================
-    const outerGeo = w.trackGeo(new THREE.RingGeometry(89, 320, 48));
+    const outerGeo = w.trackGeo(new THREE.RingGeometry(129, 380, 48));
     const outerMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x6b5a42, roughness: 0.97 }));
     const outer = new THREE.Mesh(outerGeo, outerMat);
     outer.rotation.x = -Math.PI / 2;

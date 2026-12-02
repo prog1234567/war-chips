@@ -886,6 +886,8 @@ export class EnemyManager {
   shoot(e, r) {
     const ai = CONFIG.enemies.ai;
     e.soldier.muzzle.getWorldPosition(_origin);
+    _eye.set(e.position.x, e.position.y + e.height * 0.8, e.position.z);
+    if (this.nav?.world?.segmentBlocked(_eye, _origin)) return;
     let spreadMul;
     if (!e.hasLOS && e.lastSeen) {
       // A ciegas: supresión sobre la última posición conocida

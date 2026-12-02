@@ -78,6 +78,8 @@ function sanitizeSettings(s) {
   out.reduceFlashes = typeof src.reduceFlashes === 'boolean' ? src.reduceFlashes : d.reduceFlashes;
   out.reduceShake = typeof src.reduceShake === 'boolean' ? src.reduceShake : d.reduceShake;
   out.lowViolence = typeof src.lowViolence === 'boolean' ? src.lowViolence : d.lowViolence;
+  out.brightness = num(src.brightness, d.brightness, r.brightness[0], r.brightness[1]);
+  out.enemyContrast = typeof src.enemyContrast === 'boolean' ? src.enemyContrast : d.enemyContrast;
   return out;
 }
 

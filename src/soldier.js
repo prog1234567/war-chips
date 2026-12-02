@@ -129,6 +129,20 @@ function camoTexture(hex) {
 }
 
 const typeMaterials = new Map();
+let enemyContrastBoost = false;
+export function setEnemyContrast(on) {
+  enemyContrastBoost = Boolean(on);
+  for (const [k, list] of typeMaterials) {
+    if (!k.startsWith('story_')) continue;
+    for (const v of list) {
+      v.uniform.emissive.setHex(enemyContrastBoost ? 0x3a1c12 : 0x100806);
+      v.uniform.emissiveIntensity = enemyContrastBoost ? 0.55 : 0.18;
+      v.helmet.emissive.setHex(enemyContrastBoost ? 0x3a1c12 : 0x000000);
+      v.helmet.emissiveIntensity = enemyContrastBoost ? 0.45 : 0;
+    }
+  }
+}
+
 function materialsFor(key, cfg) {
   const matKey = `${key}|${cfg.uniform}|${cfg.vest}|${cfg.helmet}`;
   if (!typeMaterials.has(matKey)) {
@@ -139,6 +153,8 @@ function materialsFor(key, cfg) {
       return {
         uniform: std(tint(useCamo ? 0xffffff : cfg.uniform, shade), {
           map: camo, normalMap: clothPBR.normalMap, roughnessMap: clothPBR.roughnessMap, roughness: 1.0,
+          emissive: useCamo ? (enemyContrastBoost ? 0x3a1c12 : 0x100806) : 0x000000,
+          emissiveIntensity: useCamo ? (enemyContrastBoost ? 0.55 : 0.18) : 0,
         }),
         vest: std(tint(cfg.vest, shade), { normalMap: clothPBR.normalMap, roughnessMap: clothPBR.roughnessMap, roughness: 0.95 }),
         helmet: std(tint(cfg.helmet, shade), { roughness: 0.6, metalness: 0.2 }),

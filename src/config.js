@@ -471,10 +471,13 @@ export const CONFIG = {
       reduceFlashes: false,    // accesibilidad: reduce parpadeos intensos
       reduceShake: false,      // accesibilidad: reduce vibraciones de cámara
       lowViolence: false,      // contenido: sustituye sangre mínima por chispas/polvo
+      brightness: 1.0,         // brillo / exposición general (0.7 .. 1.5)
+      enemyContrast: false,    // accesibilidad: realza la silueta de los enemigos
     },
     ranges: {
       sensitivity: [0.2, 3, 0.05],
       fov: [60, 110, 1],
+      brightness: [0.7, 1.5, 0.05],
     },
   },
 
@@ -803,26 +806,27 @@ export const CONFIG = {
       treeCount: 48,           // álamos y abedules instanciados
       rockCount: 95,           // rocas y gravilla en relieve
       propDensity: 1.0,        // multiplicador de props (neumáticos, palés, cajas, etc.)
-      terrainRes: 112,         // resolución de la malla de terreno (segmentos por lado)
+      terrainRes: 128,         // resolución de la malla de terreno (segmentos por lado)
       texSize: 512,            // resolución de textura procedural y normal map del suelo
+      minDusk: 0.72,           // límite mínimo de luz al oscurecer el atardecer
     },
     vehicles: {
       player: {
-        maxHealth: 220,
-        maxSpeed: 28,          // m/s (~100 km/h arcade)
-        reverseMaxSpeed: 12,
-        accel: 24,
-        brakeDecel: 34,
-        drag: 3.0,
-        turnSpeed: 2.4,
-        normalGrip: 0.88,
-        handbrakeGrip: 0.34,   // derrape controlable con Espacio
-        turboSpeedMul: 1.38,
-        turboDuration: 1.6,
-        turboCooldown: 6.5,
+        maxHealth: 240,
+        maxSpeed: 18,          // m/s (~65 km/h arcade manejable)
+        reverseMaxSpeed: 8,
+        accel: 15,
+        brakeDecel: 26,
+        drag: 3.2,
+        turnSpeed: 2.2,
+        normalGrip: 0.90,
+        handbrakeGrip: 0.44,   // derrape controlable con Espacio
+        turboSpeedMul: 1.25,
+        turboDuration: 1.4,
+        turboCooldown: 7.0,
         gravity: 26,
-        bounceRestitution: 0.32,
-        crashDamageThreshold: 13,
+        bounceRestitution: 0.3,
+        crashDamageThreshold: 11,
         stuckRelocateDelay: 2.5,
         radius: 1.65,
         height: 1.8,
@@ -830,26 +834,26 @@ export const CONFIG = {
       },
       chase: {
         maxSimultaneous: 3,
-        rubberBandDist: 65,
+        rubberBandDist: 75,
         dangerWarnDist: 18,
         types: {
           jeep: {
             name: 'Todoterreno Hostil',
-            maxHealth: 110, maxSpeed: 31, accel: 26, turnRate: 2.5,
-            fireInterval: 1.7, burst: 3, burstInterval: 0.12, damage: 6, bulletSpeed: 42, spread: 0.14,
-            ramDamage: 14,
+            maxHealth: 110, maxSpeed: 19.5, accel: 16, turnRate: 2.2,
+            fireInterval: 1.8, burst: 3, burstInterval: 0.12, damage: 6, bulletSpeed: 42, spread: 0.14,
+            ramDamage: 12,
           },
           technical: {
             name: 'Camioneta MG',
-            maxHealth: 150, maxSpeed: 29, accel: 22, turnRate: 2.1,
-            fireInterval: 2.0, burst: 5, burstInterval: 0.09, damage: 7, bulletSpeed: 44, spread: 0.16,
-            ramDamage: 18,
+            maxHealth: 150, maxSpeed: 18.8, accel: 14, turnRate: 1.9,
+            fireInterval: 2.1, burst: 5, burstInterval: 0.09, damage: 7, bulletSpeed: 44, spread: 0.16,
+            ramDamage: 15,
           },
           buggy: {
             name: 'Buggy de Asalto',
-            maxHealth: 85, maxSpeed: 34, accel: 30, turnRate: 2.9,
+            maxHealth: 85, maxSpeed: 21.0, accel: 18, turnRate: 2.5,
             fireInterval: 0, burst: 0, burstInterval: 0, damage: 0, bulletSpeed: 0, spread: 0,
-            ramDamage: 22,
+            ramDamage: 18,
           },
         },
       },

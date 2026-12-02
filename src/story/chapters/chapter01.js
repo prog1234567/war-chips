@@ -106,9 +106,18 @@ export default {
       spawn: { x: -34, z: 16, yaw: Math.PI },
       millerPos: { x: -32, z: 6 },
       carPos: { x: -34, z: 11, yaw: 0.15 },
-      baseGatePos: { x: 24, z: 44 },
+      baseGatePos: { x: 92, z: 84 },
       airstrikeTriggerX: -2,
       pursuers: ['jeep', 'technical', 'buggy'],
+      chaseWaypoints: [
+        { id: 'cwp1', title: 'ENTRADA DE LA ALDEA', detail: 'Toma el camino hacia el cruce oeste', type: 'reach', target: { x: -18, y: 1.5, z: -4 }, radius: 9 },
+        { id: 'cwp2', title: 'BLOQUES SOVIÉTICOS', detail: 'Rodea los bloques por el norte', type: 'reach', target: { x: -18, y: 1.5, z: -50 }, radius: 10 },
+        { id: 'cwp3', title: 'CAMPAMENTO ESTE (CHECKPOINT)', detail: 'Cruza la aldea hacia el campamento', type: 'reach', target: { x: 46, y: 1.5, z: -48 }, radius: 11, checkpoint: true },
+        { id: 'cwp4', title: 'PUENTE DEL CANAL', detail: 'Cruza el canal seco por el puente', type: 'reach', target: { x: 64, y: 1.5, z: -4 }, radius: 9 },
+        { id: 'cwp5', title: 'COLINAS DE LA ESTEPA (CHECKPOINT)', detail: 'Atraviesa las colinas hacia el oeste', type: 'reach', target: { x: 88, y: 1.5, z: 42 }, radius: 12, checkpoint: true },
+        { id: 'cwp6', title: 'CAMINO SUR', detail: 'Rodea las trincheras y gira hacia la base', type: 'reach', target: { x: 24, y: 1.5, z: 72 }, radius: 12 },
+        { id: 'cwp7', title: 'MINI BASE ALIADA', detail: 'Entra por la puerta principal', type: 'reach', target: { x: 92, y: 1.5, z: 84 }, radius: 10 },
+      ],
       objectiveFindMiller: {
         id: 'obj_miller',
         title: 'ENCUENTRA AL CABO MILLER',
@@ -149,14 +158,14 @@ export default {
       number: 3,
       kind: 'base_defense',
       name: 'OLEADA 3 · DEFENSA DE LA BASE I',
-      spawn: { x: 23, z: 50, yaw: Math.PI },
+      spawn: { x: 91, z: 90, yaw: Math.PI },
       hasPrep: true,
       objective: {
         id: 'obj_defend_1',
         title: 'DEFIENDE LA MINI BASE',
         detail: 'Repón munición, atranca la puerta [E], usa el nido MG [E] y repele el ataque',
         type: 'eliminate',
-        target: { x: 24, y: 1.5, z: 44 },
+        target: { x: 92, y: 1.5, z: 84 },
       },
       openingDialogue: [
         {
@@ -166,15 +175,15 @@ export default {
           duration: 5.2,
         },
       ],
-      ramVehicle: { kind: 'jeep', x: 8, z: 12, yaw: 0.4 },
+      ramVehicle: { kind: 'jeep', x: 74, z: 48, yaw: 0.4 },
       waves: [
         {
           delay: 1.0,
           enemies: [
-            { type: 'story_soldier', x: 10, z: 24, inX: 0.5, inZ: 0.8 },
-            { type: 'story_soldier', x: 36, z: 26, inX: -0.4, inZ: 0.9 },
-            { type: 'story_soldier', x: 42, z: 44, inX: -1, inZ: 0.2 },
-            { type: 'story_sniper', x: 14, z: 18, inX: 0.4, inZ: 0.9 },
+            { type: 'story_soldier', x: 78, z: 66, inX: 0.5, inZ: 0.8 },
+            { type: 'story_soldier', x: 104, z: 66, inX: -0.4, inZ: 0.9 },
+            { type: 'story_soldier', x: 110, z: 84, inX: -1, inZ: 0.2 },
+            { type: 'story_sniper', x: 80, z: 54, inX: 0.4, inZ: 0.9 },
           ],
           onStartDialogue: {
             speaker: 'VIGÍA ALIADO',
@@ -203,14 +212,14 @@ export default {
       number: 4,
       kind: 'base_survival',
       name: 'OLEADA 4 · ASALTO FINAL (90 S)',
-      spawn: { x: 23, z: 50, yaw: Math.PI },
+      spawn: { x: 91, z: 90, yaw: Math.PI },
       airSupportWait: 90,
       objective: {
         id: 'obj_defend_2',
         title: 'AGUANTA HASTA EL APOYO AÉREO',
         detail: 'Protege la puerta de la base durante la cuenta atrás',
         type: 'survive',
-        target: { x: 24, y: 1.5, z: 44 },
+        target: { x: 92, y: 1.5, z: 84 },
       },
       openingDialogue: [
         {
@@ -221,23 +230,23 @@ export default {
           duration: 5.0,
         },
       ],
-      ramVehicle: { kind: 'technical', x: 12, z: 8, yaw: 0.3 },
+      ramVehicle: { kind: 'technical', x: 76, z: 44, yaw: 0.3 },
       waves: [
         {
           delay: 2.0,
           enemies: [
-            { type: 'story_grenadier', x: 14, z: 24, inX: 0.4, inZ: 0.9 },
-            { type: 'story_mg', x: 28, z: 22, inX: -0.2, inZ: 1 },
-            { type: 'story_soldier', x: 40, z: 36, inX: -0.8, inZ: 0.5 },
-            { type: 'story_soldier', x: 6, z: 38, inX: 0.9, inZ: 0.4 },
+            { type: 'story_grenadier', x: 80, z: 62, inX: 0.4, inZ: 0.9 },
+            { type: 'story_mg', x: 96, z: 60, inX: -0.2, inZ: 1 },
+            { type: 'story_soldier', x: 108, z: 76, inX: -0.8, inZ: 0.5 },
+            { type: 'story_soldier', x: 74, z: 78, inX: 0.9, inZ: 0.4 },
           ],
         },
         {
           delay: 32.0,
           enemies: [
-            { type: 'story_grenadier', x: 20, z: 20, inX: 0.2, inZ: 1 },
-            { type: 'story_soldier', x: 36, z: 28, inX: -0.5, inZ: 0.8 },
-            { type: 'story_mg', x: 10, z: 34, inX: 0.8, inZ: 0.5 },
+            { type: 'story_grenadier', x: 88, z: 58, inX: 0.2, inZ: 1 },
+            { type: 'story_soldier', x: 104, z: 68, inX: -0.5, inZ: 0.8 },
+            { type: 'story_mg', x: 78, z: 74, inX: 0.8, inZ: 0.5 },
           ],
           onStartDialogue: {
             speaker: 'SARGENTO VANCE',

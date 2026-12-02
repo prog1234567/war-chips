@@ -66,6 +66,15 @@ export class PlayerVehicle {
     this.mesh = buildVehicleMesh('uaz_player', this.tracker);
     this.mesh.root.position.copy(this.pos);
     this.mesh.root.rotation.y = this.yaw;
+
+    // Faros delanteros del coche para iluminar el camino
+    const headlight = new THREE.SpotLight(0xfff0c8, 16, 60, 0.55, 0.45, 1.2);
+    headlight.position.set(0, 1.05, 1.85);
+    const hlTarget = new THREE.Object3D();
+    hlTarget.position.set(0, 0.2, 22);
+    this.mesh.root.add(headlight, hlTarget);
+    headlight.target = hlTarget;
+
     this.ctx.scene.add(this.mesh.root);
     this._camPos.set(x - Math.sin(yaw) * 7, y0 + 3.2, z - Math.cos(yaw) * 7);
   }

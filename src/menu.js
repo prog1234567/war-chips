@@ -230,6 +230,7 @@ export class Menu {
     this.bindSlider('opt-sfx', 'sfxVolume', (v) => `${Math.round(v * 100)}%`);
     this.bindSlider('opt-sens', 'sensitivity', (v) => `${v.toFixed(2)}x`);
     this.bindSlider('opt-fov', 'fov', (v) => `${Math.round(v)}°`);
+    this.bindSlider('opt-brightness', 'brightness', (v) => `${Math.round(v * 100)}%`);
 
     const fpsToggle = $('opt-fps');
     if (fpsToggle) {
@@ -251,6 +252,7 @@ export class Menu {
     };
     bindCheck('opt-reduce-flashes', 'reduceFlashes');
     bindCheck('opt-reduce-shake', 'reduceShake');
+    bindCheck('opt-enemy-contrast', 'enemyContrast');
 
     const qualGroup = $('opt-quality');
     if (qualGroup) {
@@ -302,6 +304,7 @@ export class Menu {
     setSlider('opt-sfx', s.sfxVolume, `${Math.round(s.sfxVolume * 100)}%`);
     setSlider('opt-sens', s.sensitivity, `${Number(s.sensitivity).toFixed(2)}x`);
     setSlider('opt-fov', s.fov, `${Math.round(s.fov)}°`);
+    setSlider('opt-brightness', s.brightness ?? 1, `${Math.round((s.brightness ?? 1) * 100)}%`);
 
     const fpsToggle = $('opt-fps');
     if (fpsToggle) fpsToggle.checked = Boolean(s.showFps);
@@ -309,6 +312,8 @@ export class Menu {
     if (rfToggle) rfToggle.checked = Boolean(s.reduceFlashes);
     const rsToggle = $('opt-reduce-shake');
     if (rsToggle) rsToggle.checked = Boolean(s.reduceShake);
+    const ecToggle = $('opt-enemy-contrast');
+    if (ecToggle) ecToggle.checked = Boolean(s.enemyContrast);
     this.syncQualityButtons();
     this.syncLangButtons();
   }

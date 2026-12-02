@@ -1523,13 +1523,17 @@ export class World {
 
   /** ¿Hay un obstáculo entre a y b? (línea de visión de los enemigos) */
   segmentBlocked(a, b) {
-    // Test de "slabs" sin crear arrays (se llama muchas veces por segundo por enemigo)
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-    // Dunas: muestreo del segmento contra la altura de la rampa
     if (this.dunes.length) {
       for (let i = 1; i < 8; i++) {
         const t = i / 8;
         if (a.y + dy * t < this._duneHeightAt(a.x + dx * t, a.z + dz * t)) return true;
+      }
+    }
+    if (this.currentMap?.heightAt) {
+      for (let i = 1; i < 8; i++) {
+        const t = i / 8;
+        if (a.y + dy * t < this.currentMap.heightAt(a.x + dx * t, a.z + dz * t)) return true;
       }
     }
     const cols = this.colliders;
@@ -1554,6 +1558,62 @@ export class World {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Intersección exacta de segmento [a, b] contra todos los colisionadores y el terreno.
+   * Devuelve `{ t, surface }` y escribe el punto de impacto en `outPoint`, o `null`.
+   */
+  segmentHit(a, b, outPoint) {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    let bestT = 2;
+    let bestSurface = 'concrete';
+
+    // 1. Colisionadores (muros, casas, puertas cerradas, vallas, vehículos, sacos, rocas, árboles)
+    const cols = this.colliders;
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
+      if (c.active === false) continue;
+      const r = _slab;
+      r.tmin = 0; r.tmax = 1;
+      const o = c.obb;
+      if (o) {
+        const px = a.x - o.cx, pz = a.z - o.cz;
+        const ox = px * o.c - pz * o.s, oz = px * o.s + pz * o.c;
+        const ldx = dx * o.c - dz * o.s, ldz = dx * o.s + dz * o.c;
+        if (!slab(ox, ldx, -o.hx, o.hx, r)) continue;
+        if (!slab(a.y, dy, c.minY, c.maxY, r)) continue;
+        if (!slab(oz, ldz, -o.hz, o.hz, r)) continue;
+      } else {
+        if (!slab(a.x, dx, c.minX, c.maxX, r)) continue;
+        if (!slab(a.y, dy, c.minY, c.maxY, r)) continue;
+        if (!slab(a.z, dz, c.minZ, c.maxZ, r)) continue;
+      }
+      if (r.tmin < bestT) {
+        bestT = r.tmin;
+        bestSurface = c.surface || 'concrete';
+      }
+    }
+
+    // 2. Relieve del terreno / suelo
+    const hFn = this.currentMap?.heightAt;
+    for (let i = 1; i <= 4; i++) {
+      const t = i / 4;
+      if (t >= bestT) break;
+      const sx = a.x + dx * t;
+      const sy = a.y + dy * t;
+      const sz = a.z + dz * t;
+      const gy = hFn ? hFn(sx, sz) : (this.dunes.length ? this._duneHeightAt(sx, sz) : 0);
+      if (sy <= gy) {
+        bestT = t;
+        bestSurface = 'sand';
+        break;
+      }
+    }
+
+    if (bestT > 1) return null;
+    if (outPoint) outPoint.set(a.x + dx * bestT, a.y + dy * bestT, a.z + dz * bestT);
+    return { t: bestT, surface: bestSurface };
   }
 }
 

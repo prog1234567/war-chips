@@ -51,6 +51,7 @@ import { RoomManager } from './net/room.js';
 import { StoryTrailer } from './story/trailer.js';
 import { storyMode } from './story/storyMode.js';
 import { getChapter } from './story/chapters/index.js';
+import { setEnemyContrast } from './soldier.js';
 import { CoopSync, computeCoopScaling } from './net/sync.js';
 import { MSG } from './net/protocol.js';
 import { CoopLobbyUI } from './coopLobby.js';
@@ -557,6 +558,8 @@ function applySetting(key, value) {
     case 'showFps': ui.setFps(value, currentFps); break;
     case 'reduceFlashes': document.body.classList.toggle('reduce-flashes', Boolean(value)); break;
     case 'lowViolence': effects.lowViolence = Boolean(value); break;
+    case 'brightness': renderer.toneMappingExposure = CONFIG.render.exposure * (value ?? 1); break;
+    case 'enemyContrast': setEnemyContrast(value); break;
   }
 }
 
@@ -1419,7 +1422,7 @@ bullets.onHitPlayer = (damage, vel, target = null) => {
   }
   hurtPlayer(damage);
 };
-bullets.onImpact = (pos) => effects.impact(pos, 'world');
+bullets.onImpact = (pos, surface = 'concrete') => effects.impact(pos, 'world', null, null, surface);
 
 // =============================================================
 //  Eventos del mapa
@@ -2517,6 +2520,20 @@ function updatePlaying(dt) {
   const driving = game.modeId === 'story' && storyMode.playerVehicle?.occupied;
   if (!driving && !inStoryCutscene) {
     player.update(gameDt, world);
+    // Linterna táctica opcional en el arma [F]
+    if (input.consumePress('KeyF')) {
+      if (!player._flashlight) {
+        const fl = new THREE.SpotLight(0xfff4dc, 12, 42, 0.45, 0.4, 1.2);
+        const tgt = new THREE.Object3D();
+        tgt.position.set(0, -0.1, -18);
+        camera.add(fl, tgt);
+        fl.target = tgt;
+        fl.visible = false;
+        player._flashlight = fl;
+      }
+      player._flashlight.visible = !player._flashlight.visible;
+      sfx.uiClick();
+    }
   }
 
   // Cámara de espectador si el jugador murió en cooperativo
@@ -2868,7 +2885,27 @@ function frame() {
     world.setDebugColliders(on);
     aiDebug.enabled = on;
     aiDebug.root.visible = on;
-    ui.toast(on ? 'DEBUG COLISIONES + NAV: ON' : 'DEBUG COLISIONES + NAV: OFF', '#7dff6a');
+    if (bullets._debugLines) bullets._debugLines.visible = on;
+    ui.toast(on ? 'DEBUG COLISIONES + NAV + BALAS: ON' : 'DEBUG COLISIONES + NAV: OFF', '#7dff6a');
+  }
+  if (world._debugColliders && bullets.debugTrails.length) {
+    if (!bullets._debugLines) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(24 * 6), 3));
+      const mat = new THREE.LineBasicMaterial({ color: 0xff4422 });
+      bullets._debugLines = new THREE.LineSegments(geo, mat);
+      bullets._debugLines.frustumCulled = false;
+      scene.add(bullets._debugLines);
+    }
+    const arr = bullets._debugLines.geometry.attributes.position.array;
+    let n = 0;
+    for (const tr of bullets.debugTrails) {
+      arr[n++] = tr.ax; arr[n++] = tr.ay; arr[n++] = tr.az;
+      arr[n++] = tr.bx; arr[n++] = tr.by; arr[n++] = tr.bz;
+    }
+    bullets._debugLines.geometry.setDrawRange(0, bullets.debugTrails.length * 2);
+    bullets._debugLines.geometry.attributes.position.needsUpdate = true;
+    bullets._debugLines.visible = true;
   }
   if (CONFIG.debug.enabled && input.consumePress(CONFIG.debug.vehicleTestKey ?? 'F6')) {
     storyMode.clearCheckpoint();
