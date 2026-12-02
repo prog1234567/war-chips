@@ -31,6 +31,10 @@ function throttle(key, minGap) {
 const midi = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const vary = (amount = CONFIG.audio.pitchVariation) => 1 + (Math.random() * 2 - 1) * amount;
 
+export const getAudioCtx = () => ctx;
+export const getSfxGain = () => sfxBus;
+export const getMusicGain = () => musicBus;
+
 export function initAudio() {
   if (ctx) {
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});

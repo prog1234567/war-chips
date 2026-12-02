@@ -686,6 +686,23 @@
           </label>
           <span class="opt-val"></span>
         </div>
+        <div class="opt-divider"></div>
+        <div class="opt-row">
+          <label for="opt-reduce-flashes">ACCESIBILIDAD: REDUCIR PARPADEOS</label>
+          <label class="opt-switch">
+            <input id="opt-reduce-flashes" type="checkbox" />
+            <span class="switch-track"></span>
+          </label>
+          <span class="opt-val"></span>
+        </div>
+        <div class="opt-row">
+          <label for="opt-reduce-shake">ACCESIBILIDAD: REDUCIR VIBRACIONES</label>
+          <label class="opt-switch">
+            <input id="opt-reduce-shake" type="checkbox" />
+            <span class="switch-track"></span>
+          </label>
+          <span class="opt-val"></span>
+        </div>
       </div>
       <div class="screen-actions">
         <button id="btn-options-reset" class="m-btn ghost" data-i18n="opciones.restablecer">RESTABLECER</button>
@@ -814,6 +831,40 @@
       <div class="screen-actions">
         <button id="btn-retry" class="m-btn primary" data-i18n="finPartida.reintentar">REINTENTAR</button>
         <button id="btn-gameover-menu" class="m-btn ghost" data-i18n="comun.volverMenu">VOLVER AL MENÚ</button>
+      </div>
+    </div>
+
+    <!-- ===== Modo Historia: Selección de Capítulo ===== -->
+    <div id="screen-story" class="overlay screen" aria-hidden="true">
+      <div class="screen-header">
+        <div>
+          <div class="screen-kicker">CAMPANYA EN SOLITARIO</div>
+          <h2 class="screen-title">MODO HISTORIA</h2>
+        </div>
+        <div class="story-header-actions">
+          <button id="btn-watch-trailer" class="m-btn ghost">▶ VER TRÁILER</button>
+          <button id="btn-story-back" class="m-btn ghost" data-i18n="comun.volver">VOLVER</button>
+        </div>
+      </div>
+      <div id="story-chapters-grid" class="modes-grid story-chapters-grid"></div>
+    </div>
+
+    <!-- ===== Modo Historia: Resultados de Capítulo ===== -->
+    <div id="screen-story-results" class="overlay screen" aria-hidden="true">
+      <div id="sr-kicker" class="screen-kicker">CAPÍTULO 1 · LA CASA</div>
+      <h1 id="sr-title" class="title">CAPÍTULO COMPLETADO</h1>
+      <p id="sr-subtitle" class="tagline">Continuará...</p>
+      <div id="sr-stars" class="sr-stars" aria-label="Valoración"></div>
+      <div class="stats go-stats-grid sr-stats-grid">
+        <div><span>TIEMPO</span><b id="sr-time">0:00</b></div>
+        <div><span>BAJAS</span><b id="sr-kills">0/5</b></div>
+        <div><span>VIDA RESTANTE</span><b id="sr-health">0</b></div>
+        <div><span>BOTIQUÍN USADO</span><b id="sr-medkit">NO</b></div>
+        <div><span>PRECISIÓN</span><b id="sr-accuracy">0%</b></div>
+      </div>
+      <div class="screen-actions">
+        <button id="btn-story-retry" class="m-btn primary">REINTENTAR MISIÓN</button>
+        <button id="btn-story-menu" class="m-btn ghost">VOLVER AL MENÚ</button>
       </div>
     </div>
 

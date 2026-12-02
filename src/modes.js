@@ -17,6 +17,7 @@
 // =============================================================
 
 import { CONFIG } from './config.js';
+import { storyMode } from './story/storyMode.js';
 
 const registry = new Map();
 
@@ -166,12 +167,19 @@ registerMode({
   id: 'story',
   order: 4,
   name: 'MODO HISTORIA',
-  subtitle: 'EL ÚLTIMO CASINO',
+  subtitle: 'TERRITORIO ENEMIGO',
   icon: '♠',
-  description: 'La historia de la base abandonada y de quién instaló las máquinas. Diálogos, personajes y decisiones.',
-  status: 'locked',
-  badge: 'PRÓXIMAMENTE',
-  start() {},
-  update() {},
-  end() { return null; },
+  description: 'Supervivencia táctica por capítulos. Tráiler en tiempo real, diálogos por radio, recursos limitados y combate en la estepa.',
+  status: 'available',
+  onlineRanking: false,
+  roulette: false,
+  start(ctx, options) {
+    storyMode.start(ctx, options?.chapterId ?? 'chapter01');
+  },
+  update(dt, ctx) {
+    storyMode.update(dt, ctx);
+  },
+  end(ctx, reason) {
+    return storyMode.end(ctx, reason);
+  },
 });

@@ -10,6 +10,7 @@ import { MAPS, getMap, mapUnlockLevel, mapDifficulty, mapZone, DIFFICULTY_LABELS
 import { initAudio, sfx } from './audio.js';
 import { levelFromTotalXp } from './progression.js';
 import { t, onLangChange, getLang, setLang } from './i18n/index.js';
+import { listChapters } from './story/chapters/index.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -35,6 +36,9 @@ export class Menu {
 
     // Callbacks hacia main.js
     this.onPlay = null;         // (modeId) => void
+    this.onPlayStoryChapter = null; // (chapterId) => void
+    this.onWatchTrailer = null; // () => void
+    this.onRetryStory = null;   // () => void
     this.onResume = null;       // () => void
     this.onRetry = null;        // () => void
     this.onQuitToMenu = null;   // () => void
@@ -45,6 +49,8 @@ export class Menu {
       arsenal: $('screen-arsenal'),
       modes: $('screen-modes'),
       maps: $('screen-maps'),
+      story: $('screen-story'),
+      storyResults: $('screen-story-results'),
       options: $('screen-options'),
       credits: $('screen-credits'),
       pause: $('screen-pause'),
@@ -79,6 +85,7 @@ export class Menu {
     if (name === 'arsenal') this.renderArsenal();
     if (name === 'modes') this.renderModes();
     if (name === 'maps') this.renderMaps();
+    if (name === 'story') this.renderStoryChapters();
     if (name === 'options') this.syncOptionsUI();
     this.screenHooks?.[name]?.();
   }
@@ -211,6 +218,12 @@ export class Menu {
     onClick('btn-retry', () => this.onRetry?.());
     onClick('btn-gameover-menu', () => this.onQuitToMenu?.(), true);
 
+    // Modo Historia
+    onClick('btn-story-back', () => this.show('modes'), true);
+    onClick('btn-watch-trailer', () => this.onWatchTrailer?.());
+    onClick('btn-story-retry', () => this.onRetryStory?.());
+    onClick('btn-story-menu', () => this.onQuitToMenu?.(), true);
+
     // Sliders y switches de opciones
     this.bindSlider('opt-master', 'masterVolume', (v) => `${Math.round(v * 100)}%`);
     this.bindSlider('opt-music', 'musicVolume', (v) => `${Math.round(v * 100)}%`);
@@ -226,6 +239,18 @@ export class Menu {
         this.settings.set('showFps', fpsToggle.checked);
       });
     }
+
+    const bindCheck = (id, key) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('change', () => {
+        initAudio();
+        sfx.uiClick();
+        this.settings.set(key, el.checked);
+      });
+    };
+    bindCheck('opt-reduce-flashes', 'reduceFlashes');
+    bindCheck('opt-reduce-shake', 'reduceShake');
 
     const qualGroup = $('opt-quality');
     if (qualGroup) {
@@ -280,6 +305,10 @@ export class Menu {
 
     const fpsToggle = $('opt-fps');
     if (fpsToggle) fpsToggle.checked = Boolean(s.showFps);
+    const rfToggle = $('opt-reduce-flashes');
+    if (rfToggle) rfToggle.checked = Boolean(s.reduceFlashes);
+    const rsToggle = $('opt-reduce-shake');
+    if (rsToggle) rsToggle.checked = Boolean(s.reduceShake);
     this.syncQualityButtons();
     this.syncLangButtons();
   }
@@ -956,6 +985,10 @@ export class Menu {
           return;
         }
         sfx.uiClick();
+        if (mode.id === 'story') {
+          this.show('story');
+          return;
+        }
         if (mode.id !== 'coop') {
           this.selectedMode = mode.id;
           this.settings.set('lastMode', mode.id);
@@ -1084,5 +1117,92 @@ export class Menu {
       }
     };
     this._goAnimId = requestAnimationFrame(tick);
+  }
+
+  // ---------- Modo Historia: Capítulos y Resultados ----------
+  renderStoryChapters() {
+    const grid = $('story-chapters-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    const storyProg = this.records.getStoryProgress();
+
+    for (const ch of listChapters()) {
+      const locked = ch.status !== 'available';
+      const saved = storyProg.completedChapters?.[ch.id];
+      const starsStr = saved ? '★'.repeat(saved.stars) + '☆'.repeat(3 - saved.stars) : '☆☆☆';
+      const bestTimeStr = saved ? `${Math.floor(saved.bestTime / 60)}:${String(Math.floor(saved.bestTime % 60)).padStart(2, '0')}` : '--:--';
+
+      const card = document.createElement('div');
+      card.className = `mode-card ${locked ? 'locked' : 'available'}`;
+      card.innerHTML = `
+        <div class="mode-head">
+          <span class="mode-icon">${ch.number}</span>
+          <div>
+            <div class="mode-sub">${ch.subtitle || ''}</div>
+            <h3 class="mode-name">${ch.title}</h3>
+          </div>
+        </div>
+        <p class="mode-desc">${ch.description || ''}</p>
+        ${!locked ? `
+          <div class="mode-records">
+            <div class="rec-item"><span>VALORACIÓN</span><b>${starsStr}</b></div>
+            <div class="rec-item"><span>MEJOR TIEMPO</span><b>${bestTimeStr}</b></div>
+          </div>
+        ` : ''}
+        <div class="mode-foot">
+          ${locked
+            ? `<span class="mode-badge">${ch.badge || 'PRÓXIMAMENTE'}</span>`
+            : `<span class="mode-cta">JUGAR CAPÍTULO ▸</span>`}
+        </div>
+      `;
+      card.addEventListener('click', () => {
+        initAudio();
+        if (locked) {
+          sfx.denied();
+          card.animate(
+            [{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }],
+            { duration: 180 }
+          );
+          return;
+        }
+        sfx.uiClick();
+        this.onPlayStoryChapter?.(ch.id);
+      });
+      grid.appendChild(card);
+    }
+  }
+
+  showStoryResults(result) {
+    const victory = Boolean(result?.victory);
+    const kicker = $('sr-kicker');
+    const title = $('sr-title');
+    const sub = $('sr-subtitle');
+    const starsEl = $('sr-stars');
+
+    if (kicker) kicker.textContent = `${result?.chapterTitle ?? 'CAPÍTULO 1'} · ${result?.missionName ?? 'LA CASA'}`;
+    if (title) {
+      title.textContent = victory ? 'CAPÍTULO COMPLETADO' : 'K.I.A. — MISIÓN FALLIDA';
+      title.classList.toggle('danger', !victory);
+    }
+    if (sub) {
+      sub.textContent = victory
+        ? 'Extracción en camino. Continuará...'
+        : 'Has caído en combate. Vuelve a intentarlo.';
+    }
+    if (starsEl) {
+      const s = victory ? Math.max(1, Math.min(3, result?.stars ?? 1)) : 0;
+      starsEl.textContent = '★'.repeat(s) + '☆'.repeat(3 - s);
+      starsEl.classList.toggle('hidden', !victory);
+    }
+
+    const sec = Math.max(0, Math.round(result?.time ?? 0));
+    const timeStr = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    if ($('sr-time')) $('sr-time').textContent = timeStr;
+    if ($('sr-kills')) $('sr-kills').textContent = `${result?.kills ?? 0}/${result?.totalEnemies ?? 5}`;
+    if ($('sr-health')) $('sr-health').textContent = `${result?.healthLeft ?? 0}`;
+    if ($('sr-medkit')) $('sr-medkit').textContent = result?.medkitUsed ? 'SÍ' : 'NO';
+    if ($('sr-accuracy')) $('sr-accuracy').textContent = `${result?.accuracy ?? 0}%`;
+
+    this.show('storyResults');
   }
 }

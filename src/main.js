@@ -48,6 +48,9 @@ import { PerfPanel } from './perfPanel.js';
 import { AutoTest } from './autotest.js';
 import { OnlineUI } from './online/ui.js';
 import { RoomManager } from './net/room.js';
+import { StoryTrailer } from './story/trailer.js';
+import { storyMode } from './story/storyMode.js';
+import { getChapter } from './story/chapters/index.js';
 import { CoopSync, computeCoopScaling } from './net/sync.js';
 import { MSG } from './net/protocol.js';
 import { CoopLobbyUI } from './coopLobby.js';
@@ -552,6 +555,7 @@ function applySetting(key, value) {
       break;
     case 'quality': applyQuality(value); break;
     case 'showFps': ui.setFps(value, currentFps); break;
+    case 'reduceFlashes': document.body.classList.toggle('reduce-flashes', Boolean(value)); break;
   }
 }
 
@@ -909,6 +913,7 @@ function grantCurse() {
 //  Armas
 // =============================================================
 weapons.onFire = ({ muzzle, eject, ejectVel, inst }) => {
+  storyMode.onWeaponFire();
   effects.addTrauma(inst.def.shootTrauma * weapons.recoilMul);
   enemies.hearNoise(player.position.x, player.position.z, 35);
   ui.kickCrosshair();
@@ -986,6 +991,7 @@ weapons.onHits = (hits, dir, inst, { charge = 1 } = {}) => {
     }
     return;
   }
+  if (perEnemy.size > 0) storyMode.onWeaponHit();
   let dealtTotal = 0;
   for (const [enemy, a] of perEnemy) {
     if (!enemy.alive) continue; // lo mató una explosión anterior de este mismo disparo
@@ -1213,6 +1219,7 @@ enemies.onKill = (enemy, rewarded = true) => {
   effects.addTrauma(CONFIG.effects.killTrauma * Math.min(2, s));
   game.hitStop = CONFIG.effects.hitStopTime;
   game.kills++;
+  storyMode.onEnemyKilled(enemy);
   sfx.kill(s);
   player.punchFov(CONFIG.combo.killFovPunch);
 
@@ -1819,6 +1826,7 @@ const _specLookAt = new THREE.Vector3();
 
 const modeCtx = {
   world, player, weapons, enemies, bullets, grenades, coins, slots, chests, combo, buffs, effects, waves, ui,
+  input, scene,
   stats: game,
   coopPlayerCount: () => coopRoom.players.length,
   isCoopHost: () => game.modeId === 'coop' && coopRoom.isHost,
@@ -1840,6 +1848,7 @@ const modeCtx = {
  * Con `keepLoading` no oculta la pantalla de carga (la usa startRun, que la gestiona él).
  */
 function cleanArena({ keepLoading = false } = {}) {
+  storyMode.dispose();
   player.reset();
   weapons.reset();
   enemies.clear();
@@ -1907,7 +1916,8 @@ function cleanArena({ keepLoading = false } = {}) {
 function startRun(modeId, options = null) {
   const coopStart = modeId === 'coop' ? options?.coopStart : null;
   const coopLateJoin = modeId === 'coop' ? options?.coopLateJoin : null;
-  const startMapId = coopLateJoin?.mapId ?? coopStart?.mapId ?? selectedStartMapId();
+  const storyChapter = modeId === 'story' ? getChapter(options?.chapterId ?? 'chapter01') : null;
+  const startMapId = storyChapter?.mapId ?? coopLateJoin?.mapId ?? coopStart?.mapId ?? selectedStartMapId();
   game.startMapId = startMapId;
   const startMap = getMap(startMapId);
   const tr = CONFIG.maps.transition;
@@ -1922,10 +1932,12 @@ function startRun(modeId, options = null) {
     requestAnimationFrame(() => {
       try {
         const hostCoop = modeId === 'coop' && coopRoom.isHost;
-        game.mapMode = modeId === 'coop'
-          ? (hostCoop ? (settings.get('mapMode') ?? 'rotation') : 'fixed')
-          : (settings.get('mapMode') ?? 'rotation');
-        game.fixedMapId = (coopStart || coopLateJoin) ? startMapId : (settings.get('mapId') ?? CONFIG.maps.defaultId);
+        game.mapMode = modeId === 'story'
+          ? 'fixed'
+          : modeId === 'coop'
+            ? (hostCoop ? (settings.get('mapMode') ?? 'rotation') : 'fixed')
+            : (settings.get('mapMode') ?? 'rotation');
+        game.fixedMapId = storyChapter ? startMapId : (coopStart || coopLateJoin) ? startMapId : (settings.get('mapId') ?? CONFIG.maps.defaultId);
 
         // keepLoading: el loading ya está en pantalla, no hay que ocultarlo ni mostrarlo de nuevo
         cleanArena({ keepLoading: true });
@@ -1944,9 +1956,11 @@ function startRun(modeId, options = null) {
         weapons.reset(mods.startWeapon);
         progression.beginRun();
 
-        const startChips = coopLateJoin
-          ? (coopLateJoin.startChips ?? CONFIG.coop.lateJoinChips)
-          : (mods.bonusStartChips + progression.consumePendingBonusChips());
+        const startChips = modeId === 'story'
+          ? 0
+          : coopLateJoin
+            ? (coopLateJoin.startChips ?? CONFIG.coop.lateJoinChips)
+            : (mods.bonusStartChips + progression.consumePendingBonusChips());
         if (startChips > 0) {
           addCoins(startChips);
           later(0.6, () => ui.toast('+' + startChips + ' FICHAS INICIALES', '#f2c14e'));
@@ -1958,7 +1972,7 @@ function startRun(modeId, options = null) {
         game.modeId = mode.id;
         game.runId = (mode.id === 'coop' && coopRoom.currentRunId) ? coopRoom.currentRunId : online.newRunId(); // identifica la partida en el ranking
         director.remoteOnly = mode.id === 'coop' && !coopRoom.isHost;
-        mode.start(modeCtx);
+        mode.start(modeCtx, options);
         if (mode.id === 'coop') {
           coopSync.initPlayers(startChips);
           if (coopLateJoin) {
@@ -1999,6 +2013,11 @@ function finishRun(reason = 'death') {
   const result = game.mode?.end(modeCtx, reason) ?? {
     score: 0, wave: waves.wave, kills: game.kills, coins: game.coinsEarned, coinsLost: game.coinsLost, bestCombo: combo.best,
   };
+  if (game.modeId === 'story') {
+    if (result?.victory) records.submitStoryChapter(result.chapterId, result);
+    fsm.set(STATES.GAMEOVER, { result, storyResult: true });
+    return;
+  }
   const recordInfo = game.modeId ? records.submit(game.modeId, result) : { newBest: false };
   const progressionSummary = progression.finishRun();
   fsm.set(STATES.GAMEOVER, { result, recordInfo, progressionSummary });
@@ -2158,7 +2177,7 @@ fsm.on(STATES.PAUSED, {
 });
 
 fsm.on(STATES.GAMEOVER, {
-  enter(_prev, { result, recordInfo, progressionSummary } = {}) {
+  enter(_prev, { result, recordInfo, progressionSummary, storyResult } = {}) {
     input.exitLock();
     // Morir durante un cambio de mapa: que la pantalla de carga no tape el resumen
     ui.hideMapLoading();
@@ -2177,11 +2196,49 @@ fsm.on(STATES.GAMEOVER, {
     ui.setHudMode('dim');
     ui.clearCoopHud();
     if (game.modeId === 'coop' && coopRoom.inRoom) coopRoom.leaveRoom();
+    if (storyResult) {
+      if (result?.victory) sfx.levelUp(); else sfx.gameOver();
+      music.stop();
+      menu.showStoryResults(result);
+      return;
+    }
     sfx.gameOver();
     music.stop();
     menu.showGameOver(result, { ...recordInfo, progressionSummary });
   },
 });
+
+let activeTrailer = null;
+
+function launchTrailer({ onFinish }) {
+  if (activeTrailer) {
+    activeTrailer.dispose();
+    activeTrailer = null;
+  }
+  try {
+    menu.hideAll();
+    ui.setHudMode('hidden');
+    music.stop();
+    const tr = new StoryTrailer({
+      settings,
+      onDone: (skipped) => {
+        activeTrailer = null;
+        onFinish?.(skipped);
+      },
+      onError: (err) => {
+        console.warn('[trailer] error en cinemática, saltando:', err);
+        activeTrailer = null;
+        onFinish?.(true);
+      },
+    });
+    activeTrailer = tr;
+    tr.start();
+  } catch (err) {
+    console.warn('[trailer] no se pudo iniciar la cinemática, saltando:', err);
+    activeTrailer = null;
+    onFinish?.(true);
+  }
+}
 
 // Callbacks de menú y Pointer Lock
 menu.onPlay = (modeId) => {
@@ -2190,7 +2247,40 @@ menu.onPlay = (modeId) => {
     coopLobby.open(menu.current === 'modes' ? 'modes' : 'main');
     return;
   }
+  if (modeId === 'story') {
+    menu.show('story');
+    return;
+  }
   fsm.set(STATES.PLAYING, { modeId, restart: true });
+};
+menu.onPlayStoryChapter = (chapterId) => {
+  initAudio();
+  game.storyChapterId = chapterId;
+  const ch = getChapter(chapterId);
+  const watched = records.getStoryProgress().trailerWatched;
+  if (ch.hasTrailer && !watched) {
+    launchTrailer({
+      onFinish: () => {
+        records.setStoryTrailerWatched(true);
+        fsm.set(STATES.PLAYING, { modeId: 'story', chapterId, restart: true });
+      },
+    });
+    return;
+  }
+  fsm.set(STATES.PLAYING, { modeId: 'story', chapterId, restart: true });
+};
+menu.onWatchTrailer = () => {
+  initAudio();
+  launchTrailer({
+    onFinish: () => {
+      records.setStoryTrailerWatched(true);
+      menu.show('story');
+    },
+  });
+};
+menu.onRetryStory = () => {
+  initAudio();
+  fsm.set(STATES.PLAYING, { modeId: 'story', chapterId: game.storyChapterId ?? 'chapter01', restart: true });
 };
 menu.onResume = () => {
   initAudio();
@@ -2753,6 +2843,14 @@ function frame() {
   ui.setFps(settings.get('showFps'), currentFps);
 
   if (input.consumePress(CONFIG.debug.perfKey)) togglePerfPanel();
+  if (activeTrailer) {
+    audioKeys();
+    activeTrailer.update(dt);
+    activeTrailer?.render(renderer);
+    perf.captureRenderInfo();
+    input.endFrame();
+    return;
+  }
   if (input.consumePress(CONFIG.debug.autotestKey)) autotest.toggle();
   if (input.consumePress(CONFIG.debug.aiKey)) aiDebug.toggle();
 
@@ -2766,7 +2864,7 @@ function frame() {
     fsm.update(dt);
   }
   effects.update(dt);
-  if (fsm.is(STATES.PLAYING)) effects.applyShake(camera);
+  if (fsm.is(STATES.PLAYING) && !settings.get('reduceShake')) effects.applyShake(camera);
   ui.update(dt, camera);
   input.endFrame();
 
@@ -2795,8 +2893,11 @@ let resizeTimer = 0;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    camera.aspect = Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight);
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (activeTrailer) activeTrailer.resize(w, h);
     applyResolution();
   }, 60);
 });
