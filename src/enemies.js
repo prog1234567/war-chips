@@ -319,17 +319,18 @@ export class EnemyManager {
     if (list.length < this.maxPoolPerType) list.push(soldier);
   }
 
-  /** Aparece en lo alto del muro y salta hacia dentro (los drones entran volando). */
-  spawn(typeKey, x, z, wave, inX, inZ, modifiers = null) {
+  /** Aparece en lo alto del muro y salta hacia dentro (o en el suelo si options.ground). */
+  spawn(typeKey, x, z, wave, inX, inZ, modifiers = null, options = null) {
     if (!CONFIG.enemies.types[typeKey]) typeKey = 'grunt';
     const e = new Enemy(typeKey, wave, modifiers, this.acquireSoldier(typeKey));
     e.netId = this._nextNetId++;
     this.byNetId.set(e.netId, e);
-    e.position.set(x, e.flying ? e.cfg.hover.height : CONFIG.enemies.spawnDropHeight, z);
-    e.vel.set(inX * 2.5, 1.5, inZ * 2.5);
+    const onGround = Boolean(options?.ground);
+    e.position.set(x, e.flying ? e.cfg.hover.height : (onGround ? 0 : CONFIG.enemies.spawnDropHeight), z);
+    e.vel.set(onGround ? 0 : inX * 2.5, onGround ? 0 : 1.5, onGround ? 0 : inZ * 2.5);
     e.yaw = Math.atan2(inX, inZ);
     e.root.rotation.y = e.yaw;
-    if (e.flying) {
+    if (e.flying || onGround) {
       e.state = 'active';
       e.lastX = x; e.lastZ = z;
     }

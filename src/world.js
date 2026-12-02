@@ -483,26 +483,28 @@ export class World {
     };
 
     // Marca central (helipuerto / zona de despliegue)
-    const ringColor = groundKind === 'darkAsphalt' ? 0x4df3ff : groundKind === 'sand' ? 0xc2b28a : 0xd8d0b0;
-    const white = decal(ringColor, groundKind === 'darkAsphalt' ? 0.65 : 0.5);
-    flat(this.geo('ring-deploy', () => new THREE.RingGeometry(4.2, 4.6, 48)), white, 0, 0);
-    flat(this.geo('deploy-h', () => new THREE.PlaneGeometry(0.5, 3.2)), white, -1, 0);
-    flat(this.geo('deploy-h', () => new THREE.PlaneGeometry(0.5, 3.2)), white, 1, 0);
-    flat(this.geo('deploy-w', () => new THREE.PlaneGeometry(2, 0.45)), white, 0, 0);
+    if (!this.currentMap.noDeployDecals) {
+      const ringColor = groundKind === 'darkAsphalt' ? 0x4df3ff : groundKind === 'sand' ? 0xc2b28a : 0xd8d0b0;
+      const white = decal(ringColor, groundKind === 'darkAsphalt' ? 0.65 : 0.5);
+      flat(this.geo('ring-deploy', () => new THREE.RingGeometry(4.2, 4.6, 48)), white, 0, 0);
+      flat(this.geo('deploy-h', () => new THREE.PlaneGeometry(0.5, 3.2)), white, -1, 0);
+      flat(this.geo('deploy-h', () => new THREE.PlaneGeometry(0.5, 3.2)), white, 1, 0);
+      flat(this.geo('deploy-w', () => new THREE.PlaneGeometry(2, 0.45)), white, 0, 0);
 
-    const lineColor = groundKind === 'darkAsphalt' ? 0xff4dd2 : 0xc9a43a;
-    const accentLine = decal(lineColor, 0.45);
-    if (groundKind === 'outpost' || groundKind === 'asphalt') {
-      for (const x of [4, 8.5, 13, 17.5]) flat(this.geo('line-v', () => new THREE.PlaneGeometry(0.2, 7)), accentLine, x, 25);
-      for (let z = -26; z < 20; z += 3) flat(this.geo('line-s', () => new THREE.PlaneGeometry(0.25, 1.6)), accentLine, -9, z);
-    } else if (groundKind === 'industrial') {
-      for (const x of [-18, 18]) {
-        for (let z = -24; z < 24; z += 4) flat(this.geo('line-s2', () => new THREE.PlaneGeometry(0.28, 2.2)), accentLine, x, z);
-      }
-    } else if (groundKind === 'darkAsphalt') {
-      for (let z = -26; z <= 26; z += 4) {
-        flat(this.geo('line-s3', () => new THREE.PlaneGeometry(0.22, 2.0)), accentLine, -16, z);
-        flat(this.geo('line-s3', () => new THREE.PlaneGeometry(0.22, 2.0)), accentLine, 16, z);
+      const lineColor = groundKind === 'darkAsphalt' ? 0xff4dd2 : 0xc9a43a;
+      const accentLine = decal(lineColor, 0.45);
+      if (groundKind === 'outpost' || groundKind === 'asphalt') {
+        for (const x of [4, 8.5, 13, 17.5]) flat(this.geo('line-v', () => new THREE.PlaneGeometry(0.2, 7)), accentLine, x, 25);
+        for (let z = -26; z < 20; z += 3) flat(this.geo('line-s', () => new THREE.PlaneGeometry(0.25, 1.6)), accentLine, -9, z);
+      } else if (groundKind === 'industrial') {
+        for (const x of [-18, 18]) {
+          for (let z = -24; z < 24; z += 4) flat(this.geo('line-s2', () => new THREE.PlaneGeometry(0.28, 2.2)), accentLine, x, z);
+        }
+      } else if (groundKind === 'darkAsphalt') {
+        for (let z = -26; z <= 26; z += 4) {
+          flat(this.geo('line-s3', () => new THREE.PlaneGeometry(0.22, 2.0)), accentLine, -16, z);
+          flat(this.geo('line-s3', () => new THREE.PlaneGeometry(0.22, 2.0)), accentLine, 16, z);
+        }
       }
     }
 
@@ -540,6 +542,7 @@ export class World {
   //  Muros perimetrales de hormigón con alambre de espino
   // =============================================================
   buildWalls() {
+    if (this.currentMap.noArenaWalls) return;
     const { size, wallHeight: H, wallThickness: T } = CONFIG.arena;
     const half = this.half;
 

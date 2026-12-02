@@ -75,6 +75,8 @@ function sanitizeSettings(s) {
   out.mapMode = src.mapMode === 'fixed' || src.mapMode === 'rotation' ? src.mapMode : d.mapMode;
   out.mapId = typeof src.mapId === 'string' ? src.mapId : d.mapId;
   out.mapOrder = src.mapOrder === 'random' || src.mapOrder === 'fixed' ? src.mapOrder : d.mapOrder;
+  out.reduceFlashes = typeof src.reduceFlashes === 'boolean' ? src.reduceFlashes : d.reduceFlashes;
+  out.reduceShake = typeof src.reduceShake === 'boolean' ? src.reduceShake : d.reduceShake;
   return out;
 }
 
@@ -132,12 +134,43 @@ export function defaultProgression() {
   };
 }
 
+export function defaultStoryProgress() {
+  return {
+    trailerWatched: false,
+    completedChapters: {}, // { chapterId: { stars, bestTime, bestHealth, bestAccuracy, kills, plays } }
+  };
+}
+
+function sanitizeStoryProgress(st) {
+  const def = defaultStoryProgress();
+  if (!st || typeof st !== 'object') return def;
+  const completed = {};
+  if (st.completedChapters && typeof st.completedChapters === 'object') {
+    for (const [id, c] of Object.entries(st.completedChapters)) {
+      if (!c || typeof c !== 'object') continue;
+      completed[id] = {
+        stars: Math.floor(num(c.stars, 1, 1, 3)),
+        bestTime: num(c.bestTime, 999, 0, 1e6),
+        bestHealth: Math.floor(num(c.bestHealth, 0, 0, 1000)),
+        bestAccuracy: Math.floor(num(c.bestAccuracy, 0, 0, 100)),
+        kills: Math.floor(num(c.kills, 0, 0, 1e6)),
+        plays: Math.floor(num(c.plays, 1, 0, 1e6)),
+      };
+    }
+  }
+  return {
+    trailerWatched: st.trailerWatched === true,
+    completedChapters: completed,
+  };
+}
+
 export function defaultSave() {
   return {
     version: SAVE_VERSION,
     settings: { ...CONFIG.settings.defaults },
     records: {},
     mapRecords: {},
+    story: defaultStoryProgress(),
     progression: defaultProgression(),
   };
 }
@@ -222,6 +255,7 @@ export function migrateSave(raw) {
     settings: sanitizeSettings(data.settings),
     records: sanitizeRecords(data.records),
     mapRecords: sanitizeMapRecords(data.mapRecords),
+    story: sanitizeStoryProgress(data.story),
     progression: {
       // Tope finito: levelFromTotalXp(Infinity) sería un bucle infinito al cargar
       totalXp: Math.floor(num(p.totalXp, 0, 0, 1e9)),
@@ -376,5 +410,36 @@ export class Records {
     (this.store.data.mapRecords ??= {})[mapId] = wave;
     this.store.save();
     return true;
+  }
+
+  /** Progreso del Modo Historia (tráiler visto y capítulos completados). */
+  getStoryProgress() {
+    return this.store.data.story ?? (this.store.data.story = defaultStoryProgress());
+  }
+
+  setStoryTrailerWatched(watched = true) {
+    const st = this.getStoryProgress();
+    st.trailerWatched = Boolean(watched);
+    this.store.save();
+  }
+
+  submitStoryChapter(chapterId, result) {
+    if (!chapterId || !result?.victory) return null;
+    const st = this.getStoryProgress();
+    const prev = st.completedChapters[chapterId];
+    const stars = Math.max(prev?.stars ?? 0, result.stars ?? 1);
+    const bestTime = prev ? Math.min(prev.bestTime, result.time ?? 999) : (result.time ?? 999);
+    const bestHealth = Math.max(prev?.bestHealth ?? 0, result.healthLeft ?? 0);
+    const bestAccuracy = Math.max(prev?.bestAccuracy ?? 0, result.accuracy ?? 0);
+    st.completedChapters[chapterId] = {
+      stars,
+      bestTime,
+      bestHealth,
+      bestAccuracy,
+      kills: Math.max(prev?.kills ?? 0, result.kills ?? 0),
+      plays: (prev?.plays ?? 0) + 1,
+    };
+    this.store.save();
+    return st.completedChapters[chapterId];
   }
 }

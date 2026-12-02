@@ -468,6 +468,8 @@ export const CONFIG = {
       mapMode: 'rotation',     // 'rotation' | 'fixed'
       mapId: 'outpost',        // mapa fijo elegido en el menú de mapas
       mapOrder: 'fixed',       // 'fixed' | 'random'
+      reduceFlashes: false,    // accesibilidad: reduce parpadeos intensos
+      reduceShake: false,      // accesibilidad: reduce vibraciones de cámara
     },
     ranges: {
       sensitivity: [0.2, 3, 0.05],
@@ -728,5 +730,35 @@ export const CONFIG = {
       { id: 'ach_high_roller', name: 'Gran Apostador',     desc: 'Gasta 200 fichas en una sola partida.',       icon: '💎', stat: 'maxCoinsSpentRun', target: 200, xp: 150 },
       { id: 'ach_level_5',     name: 'Rango Cabo',         desc: 'Alcanza el nivel 5 de jugador.',              icon: '★',  stat: 'level',            target: 5,   xp: 120 },
     ],
+  },
+
+  // --- Modo Historia (balance centralizado) ---
+  story: {
+    trailer: {
+      duration: 46,            // duración total en segundos (40-60 s)
+      skipKeys: ['Space', 'Escape'],
+    },
+    chapter01: {
+      playerStartHealth: 45,   // herido al despertar
+      playerMaxHealth: 100,
+      startMagAmmo: 18,        // munición inicial en el cargador
+      startReserveAmmo: 24,    // munición inicial en reserva
+      medkitKey: 'KeyH',       // tecla para usar el botiquín
+      medkitHeal: 45,          // vida restaurada (fija)
+      medkitUseTime: 2.6,      // segundos que tarda en aplicarse
+      ammoDropMin: 8,          // munición mínima que suelta cada enemigo caído
+      ammoDropMax: 14,         // munición máxima que suelta cada enemigo caído
+      ammoPickupRadius: 2.0,   // distancia para recoger munición o botiquín
+      doorInteractRadius: 2.6, // distancia para abrir/cerrar/atrancar puertas
+      doorBarricadeHp: 90,     // resistencia de una puerta atrancada frente a enemigos
+      stunDuration: 4.0,       // segundos de aturdimiento/desenfoque inicial
+      totalEnemies: 5,
+      shoutInterval: [5.5, 9.5], // intervalo entre gritos tácticos enemigos
+      stars: {
+        threeMinHealth: 50,    // vida mínima para 3 estrellas
+        threeMaxTime: 135,     // tiempo máximo (s) para 3 estrellas
+        twoMaxTime: 210,       // tiempo máximo (s) para 2 estrellas
+      },
+    },
   },
 };

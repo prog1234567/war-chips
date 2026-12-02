@@ -154,6 +154,23 @@ export const ENEMIES = {
       aura: { radius: 11, damageMul: 1.25, speedMul: 1.15, armorAdd: 0.1, color: 0xffc23a },
       ranged: { range: 30, preferredRange: 20, fireInterval: 2.0, burst: 3, burstInterval: 0.1, damage: 9, bulletSpeed: 42, spread: 0.05 },
     },
+    // Soldado enemigo (AK-47) del Modo Historia (colores de facción aplicados desde factions.js)
+    story_soldier: {
+      name: 'Soldado enemigo (AK-47)', ai: 'assault',
+      health: 105, speed: 4.2, meleeDamage: 12, armor: 0, scale: 1.0,
+      uniform: 0x625a3e, vest: 0x423d2b, helmet: 0x4e4833,
+      coins: [0, 0], gear: { pads: true },
+      ranged: {
+        range: 28,
+        preferredRange: 10,
+        fireInterval: 1.7,
+        burst: 3,
+        burstInterval: 0.11,
+        damage: 9,
+        bulletSpeed: 38,
+        spread: 0.065,
+      },
+    },
   },
 
   // --- IA general ---
