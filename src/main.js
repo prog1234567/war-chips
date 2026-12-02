@@ -919,7 +919,8 @@ function grantCurse() {
 weapons.onFire = ({ muzzle, eject, ejectVel, inst }) => {
   storyMode.onWeaponFire();
   effects.addTrauma(inst.def.shootTrauma * weapons.recoilMul);
-  enemies.hearNoise(player.position.x, player.position.z, 35);
+  const noiseR = (game.modeId === 'story' && storyMode.hasSilencer) ? 6 : 35;
+  enemies.hearNoise(player.position.x, player.position.z, noiseR);
   ui.kickCrosshair();
   player.addRecoil(inst.def.cameraKick * weapons.recoilMul);
   if (!inst.def.projectile && inst.def.ammo !== 'energy') effects.ejectCasing(eject, ejectVel);

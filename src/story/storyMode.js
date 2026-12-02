@@ -23,6 +23,8 @@ import { getAudioCtx, getSfxGain, sfx } from '../audio.js';
 const _rayDir = new THREE.Vector3();
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _zeroVel = new THREE.Vector3();
+const _gatePos = new THREE.Vector3();
 
 export class StoryModeController {
   constructor() {
@@ -80,6 +82,11 @@ export class StoryModeController {
     this._baseCrateUsed = false;
 
     this._pickups = [];
+    this._stageProps = [];
+    this._patrols = [];
+    this.hasSilencer = false;
+    this.extractTimer = -1;
+    this._currentCutsceneStage = null;
     this._geos = [];
     this._mats = [];
     this._stunEl = null;
@@ -167,6 +174,7 @@ export class StoryModeController {
       this.medkitsUsed = 0;
       this.designatorUses = this.cfg.designatorUses ?? 2;
       this.designatorUsed = 0;
+      this.hasSilencer = false;
       this.baseMaxHealth = this.cfg.baseMaxHealth ?? 400;
       this.baseHealth = this.baseMaxHealth;
       this._carStatus = 'INTACTO';
@@ -245,14 +253,26 @@ export class StoryModeController {
     this.endingTriggered = false;
     this.mountedMg = false;
     this.airSupportTimer = -1;
+    this.extractTimer = -1;
     this.prepTimer = 0;
+    this.nightVision = false;
+    this.designatorUnlocked = Boolean(stage.unlockDesignator);
     this.waveTimer = stage.waves?.[0]?.delay ?? 1.5;
 
+    document.getElementById('story-nv-overlay')?.remove();
+    document.getElementById('story-gear-modal')?.remove();
     this._clearStageObjects();
     this.playerVehicle?.dispose(); this.playerVehicle = null;
     this.chaseVehicles?.dispose(); this.chaseVehicles = null;
     this._ramVehicles?.dispose(); this._ramVehicles = null;
     this._clearAllies();
+
+    // Restaurar luz de atardecer en fases diurnas (1-4)
+    if (stage.number <= 4 && this.ctx.world.currentMap?.lighting) {
+      const L = this.ctx.world.currentMap.lighting;
+      if (this.ctx.world.sunLight) this.ctx.world.sunLight.intensity = L.sunIntensity;
+      if (this.ctx.world.hemiLight) this.ctx.world.hemiLight.intensity = L.hemiIntensity;
+    }
 
     this._saveCheckpoint(resumeChase ? 'chase' : '');
 
@@ -326,29 +346,33 @@ export class StoryModeController {
     this.objectives.set(stage.objectiveFindMiller);
   }
 
-  _startCutscene(kind, stage) {
-    this.subState = kind;
-    this._cutsceneT = 0;
-    this.ctx.weapons.root.visible = false;
-    this.ctx.ui.showPrompt(null);
-
+  _openCutsceneSkip(stage) {
+    this._currentCutsceneStage = stage;
     if (!this._cutsceneEl) {
       const el = document.createElement('div');
       el.className = 'story-trailer-overlay';
       el.innerHTML = `<button type="button" class="st-skip" id="sc-skip">[ESPACIO / ESC] SALTAR CINEMÁTICA ▸</button>`;
       document.body.appendChild(el);
-      el.querySelector('#sc-skip')?.addEventListener('click', () => this._finishCutscene(stage));
+      el.querySelector('#sc-skip')?.addEventListener('click', () => this._finishCutscene(this._currentCutsceneStage));
       this._cutsceneEl = el;
     }
     this._cutsceneEl.classList.remove('hidden');
-
+    window.removeEventListener('keydown', this._onCutsceneKey);
     this._onCutsceneKey = (e) => {
       if (e.code === 'Space' || e.code === 'Escape') {
         e.preventDefault();
-        this._finishCutscene(stage);
+        this._finishCutscene(this._currentCutsceneStage);
       }
     };
     window.addEventListener('keydown', this._onCutsceneKey);
+  }
+
+  _startCutscene(kind, stage) {
+    this.subState = kind;
+    this._cutsceneT = 0;
+    this.ctx.weapons.root.visible = false;
+    this.ctx.ui.showPrompt(null);
+    this._openCutsceneSkip(stage);
 
     if (kind === 'rescue_cutscene') {
       storyDialogue.playSequence([
@@ -364,6 +388,7 @@ export class StoryModeController {
   }
 
   _finishCutscene(stage) {
+    if (!this.subState?.endsWith('cutscene')) return;
     window.removeEventListener('keydown', this._onCutsceneKey);
     this._onCutsceneKey = null;
     this._cutsceneEl?.classList.add('hidden');
@@ -438,7 +463,7 @@ export class StoryModeController {
     const tbl = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(1.6, 0.8, 1.1)), this._trackMat(new THREE.MeshStandardMaterial({ color: 0x5c422e })));
     tbl.position.set(87, y0 + 0.4, 94.5);
     this.ctx.scene.add(tbl);
-    this._pickups.push({ kind: 'prop', mesh: tbl, auto: false });
+    this._stageProps.push(tbl);
 
     const us = getFaction('us');
     const cfg = { ...CONFIG.enemies.types.story_soldier, uniform: us.colors.uniform, vest: us.colors.vest, helmet: us.colors.helmet };
@@ -450,19 +475,7 @@ export class StoryModeController {
       this._allies.push({ soldier: s, hp: 200, fireT: 99, alive: true, talk: ad });
     }
 
-    if (!this._cutsceneEl) {
-      const el = document.createElement('div');
-      el.className = 'story-trailer-overlay';
-      el.innerHTML = `<button type="button" class="st-skip" id="sc-skip">[ESPACIO / ESC] SALTAR CINEMÁTICA ▸</button>`;
-      document.body.appendChild(el);
-      el.querySelector('#sc-skip')?.addEventListener('click', () => this._finishCutscene(stage));
-      this._cutsceneEl = el;
-    }
-    this._cutsceneEl.classList.remove('hidden');
-    this._onCutsceneKey = (e) => {
-      if (e.code === 'Space' || e.code === 'Escape') { e.preventDefault(); this._finishCutscene(stage); }
-    };
-    window.addEventListener('keydown', this._onCutsceneKey);
+    this._openCutsceneSkip(stage);
     storyDialogue.playSequence(stage.briefingDialogue ?? []);
   }
 
@@ -503,9 +516,10 @@ export class StoryModeController {
       close();
     });
     box.querySelector('#sg-grenades')?.addEventListener('click', () => {
-      ctx.weapons.grenades = (ctx.weapons.grenades ?? 0) + 2;
+      ctx.weapons.give('launcher');
+      ctx.weapons.addAmmo('explosive', 4);
       ctx.weapons.onChange?.();
-      ctx.ui.toast('+2 GRANADAS', '#f2c14e');
+      ctx.ui.toast('LANZAGRANADAS +4 GRANADAS', '#f2c14e');
       close();
     });
     box.querySelector('#sg-close')?.addEventListener('click', close);
@@ -533,19 +547,7 @@ export class StoryModeController {
       this._patrols.push({ enemy: e, a: p.a, b: p.b, toB: true, cone });
     }
 
-    if (!this._cutsceneEl) {
-      const el = document.createElement('div');
-      el.className = 'story-trailer-overlay';
-      el.innerHTML = `<button type="button" class="st-skip" id="sc-skip">[ESPACIO / ESC] SALTAR CINEMÁTICA ▸</button>`;
-      document.body.appendChild(el);
-      el.querySelector('#sc-skip')?.addEventListener('click', () => this._finishCutscene(stage));
-      this._cutsceneEl = el;
-    }
-    this._cutsceneEl.classList.remove('hidden');
-    this._onCutsceneKey = (e) => {
-      if (e.code === 'Space' || e.code === 'Escape') { e.preventDefault(); this._finishCutscene(stage); }
-    };
-    window.addEventListener('keydown', this._onCutsceneKey);
+    this._openCutsceneSkip(stage);
   }
 
   _updateStealth(dt, ctx, stage, promptText) {
@@ -585,6 +587,18 @@ export class StoryModeController {
           pt.cone.visible = false;
           ctx.ui.toast('BAJA SILENCIOSA', '#7dff6a');
           continue;
+        }
+      }
+      // Patrullar entre A y B si no hay alarma
+      if (!this.alarmTriggered && !e.hasLOS) {
+        const dest = pt.toB ? pt.b : pt.a;
+        const pdx = dest.x - e.position.x, pdz = dest.z - e.position.z;
+        const pd = Math.hypot(pdx, pdz);
+        if (pd < 1.2) pt.toB = !pt.toB;
+        else {
+          ctx.world.moveCircle(e.position, (pdx / pd) * 1.8 * dt, (pdz / pd) * 1.8 * dt, e.radius, e.position.y, e.height);
+          e.yaw = Math.atan2(pdx, pdz);
+          e.root.rotation.y = e.yaw;
         }
       }
       if (!this.alarmTriggered && (e.hasLOS && d < 14)) {
@@ -640,19 +654,7 @@ export class StoryModeController {
       if (mb.vehicle) this._spawnRamVehicle(mb.vehicle);
     }
 
-    if (!this._cutsceneEl) {
-      const el = document.createElement('div');
-      el.className = 'story-trailer-overlay';
-      el.innerHTML = `<button type="button" class="st-skip" id="sc-skip">[ESPACIO / ESC] SALTAR CINEMÁTICA ▸</button>`;
-      document.body.appendChild(el);
-      el.querySelector('#sc-skip')?.addEventListener('click', () => this._finishCutscene(stage));
-      this._cutsceneEl = el;
-    }
-    this._cutsceneEl.classList.remove('hidden');
-    this._onCutsceneKey = (e) => {
-      if (e.code === 'Space' || e.code === 'Escape') { e.preventDefault(); this._finishCutscene(stage); }
-    };
-    window.addEventListener('keydown', this._onCutsceneKey);
+    this._openCutsceneSkip(stage);
   }
 
   _updateAaAssault(dt, ctx, stage, promptText) {
@@ -688,7 +690,7 @@ export class StoryModeController {
     if (this.designatorCd > 0) this.designatorCd = Math.max(0, this.designatorCd - dt);
 
     if (this._ramVehicles?.active) {
-      this._ramVehicles.update(dt, { active: true, pos: ctx.player.position, yaw: 0, vel: new THREE.Vector3(), speed: 0, damage: (d) => ctx.player.takeDamage(d) });
+      this._ramVehicles.update(dt, { active: true, pos: ctx.player.position, yaw: 0, vel: _zeroVel, speed: 0, damage: (d) => ctx.player.takeDamage(d) });
     }
 
     const aliveCount = ctx.enemies.list.filter((e) => e.alive).length;
@@ -798,7 +800,7 @@ export class StoryModeController {
       hg.position.set(stage.lzPos.x, 22, stage.lzPos.z);
       ctx.scene.add(hg);
       this._heliMesh = hg;
-      this._pickups.push({ kind: 'prop', mesh: hg, auto: false });
+      this._stageProps.push(hg);
 
       this._startCutscene('extraction_cutscene', stage);
       if (stage.epilogueDialogue?.length) {
@@ -860,6 +862,13 @@ export class StoryModeController {
     }
     for (const p of this._pickups) this.ctx?.scene?.remove(p.mesh);
     this._pickups.length = 0;
+    for (const sp of this._stageProps) this.ctx?.scene?.remove(sp);
+    this._stageProps.length = 0;
+    this._heliMesh = null;
+    for (const pt of this._patrols) {
+      if (pt.cone && pt.enemy?.root) pt.enemy.root.remove(pt.cone);
+    }
+    this._patrols.length = 0;
   }
 
   _spawnPickup(p) {
@@ -1432,7 +1441,8 @@ export class StoryModeController {
 
     // Vehículo enemigo embistiendo la puerta de la base
     if (this._ramVehicles?.active && mb) {
-      this._ramVehicles.update(dt, { active: true, pos: new THREE.Vector3(mb.gate.x, mb.gate.y, mb.gate.z), yaw: 0, vel: new THREE.Vector3(), speed: 0, damage: () => {} });
+      _gatePos.set(mb.gate.x, mb.gate.y, mb.gate.z);
+      this._ramVehicles.update(dt, { active: true, pos: _gatePos, yaw: 0, vel: _zeroVel, speed: 0, damage: () => {} });
       for (const rv of this._ramVehicles.list) {
         if (Math.hypot(rv.pos.x - mb.gate.x, rv.pos.z - mb.gate.z) <= 5.5) {
           this.baseHealth = Math.max(0, this.baseHealth - 22 * dt);
