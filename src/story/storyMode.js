@@ -275,6 +275,8 @@ export class StoryModeController {
       }
     } else if (stage.kind === 'base_defense' || stage.kind === 'base_survival') {
       this._beginBaseWave(stage);
+    } else if (stage.kind === 'briefing') {
+      this._beginBriefing(stage);
     }
 
     if (stage.openingDialogue?.length && !resumeChase) {
@@ -371,6 +373,9 @@ export class StoryModeController {
       this.playerVehicle?.dispose(); this.playerVehicle = null;
       this.chaseVehicles?.dispose(); this.chaseVehicles = null;
       this._enterStage(this.stageIdx + 1, { teleport: true });
+    } else if (this.subState === 'briefing_cutscene') {
+      this.subState = 'briefing_prep';
+      this.ctx.weapons.root.visible = true;
     }
   }
 
@@ -401,6 +406,91 @@ export class StoryModeController {
   // =========================================================
   //  OLEADAS 3 Y 4: DEFENSA DE LA MINI BASE
   // =========================================================
+  _beginBriefing(stage) {
+    this.subState = 'briefing_cutscene';
+    this._cutsceneT = 0;
+    this.ctx.weapons.root.visible = false;
+    this._applyNightAtmosphere(0.55);
+    this.objectives.set(stage.objective);
+
+    // Personajes alrededor de la mesa táctica en la tienda de mando
+    const y0 = this.ctx.world.rampHeightAt(87, 94);
+    const tbl = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(1.6, 0.8, 1.1)), this._trackMat(new THREE.MeshStandardMaterial({ color: 0x5c422e })));
+    tbl.position.set(87, y0 + 0.4, 94.5);
+    this.ctx.scene.add(tbl);
+    this._pickups.push({ kind: 'prop', mesh: tbl, auto: false });
+
+    const us = getFaction('us');
+    const cfg = { ...CONFIG.enemies.types.story_soldier, uniform: us.colors.uniform, vest: us.colors.vest, helmet: us.colors.helmet };
+    for (const ad of stage.alliesDialogue ?? []) {
+      const s = new Soldier('story_ally', cfg);
+      s.root.position.set(ad.x, this.ctx.world.rampHeightAt(ad.x, ad.z), ad.z);
+      s.root.rotation.y = Math.atan2(87 - ad.x, 94.5 - ad.z);
+      this.ctx.scene.add(s.root);
+      this._allies.push({ soldier: s, hp: 200, fireT: 99, alive: true, talk: ad });
+    }
+
+    if (!this._cutsceneEl) {
+      const el = document.createElement('div');
+      el.className = 'story-trailer-overlay';
+      el.innerHTML = `<button type="button" class="st-skip" id="sc-skip">[ESPACIO / ESC] SALTAR CINEMÁTICA ▸</button>`;
+      document.body.appendChild(el);
+      el.querySelector('#sc-skip')?.addEventListener('click', () => this._finishCutscene(stage));
+      this._cutsceneEl = el;
+    }
+    this._cutsceneEl.classList.remove('hidden');
+    this._onCutsceneKey = (e) => {
+      if (e.code === 'Space' || e.code === 'Escape') { e.preventDefault(); this._finishCutscene(stage); }
+    };
+    window.addEventListener('keydown', this._onCutsceneKey);
+    storyDialogue.playSequence(stage.briefingDialogue ?? []);
+  }
+
+  _applyNightAtmosphere(factor = 0.55) {
+    const w = this.ctx.world;
+    if (w.sunLight) w.sunLight.intensity = 0.75 * factor;
+    if (w.hemiLight) w.hemiLight.intensity = 0.85;
+  }
+
+  _openGearBox(ctx) {
+    if (document.getElementById('story-gear-modal')) return;
+    ctx.input.exitLock();
+    const box = document.createElement('div');
+    box.id = 'story-gear-modal';
+    box.className = 'modal-backdrop';
+    box.innerHTML = `
+      <div class="modal-box panel-box">
+        <div class="screen-kicker">ARSENAL DE BASE</div>
+        <h3 class="modal-title">EQUIPO PARA LA INFILTRACIÓN</h3>
+        <div class="screen-actions" style="flex-direction:column;gap:8px;margin:12px 0">
+          <button id="sg-silencer" class="m-btn primary">EQUIPAR SILENCIADOR (SIGILO)</button>
+          <button id="sg-ammo" class="m-btn ghost">+45 MUNICIÓN EXTRA</button>
+          <button id="sg-grenades" class="m-btn ghost">+2 GRANADAS DE MANO</button>
+        </div>
+        <button id="sg-close" class="m-btn ghost">CERRAR</button>
+      </div>`;
+    document.body.appendChild(box);
+    const close = () => { box.remove(); ctx.input.requestLock(); };
+    box.querySelector('#sg-silencer')?.addEventListener('click', () => {
+      this.hasSilencer = true;
+      ctx.ui.toast('SILENCIADOR EQUIPADO', '#7dff6a');
+      close();
+    });
+    box.querySelector('#sg-ammo')?.addEventListener('click', () => {
+      ctx.weapons.addAmmo(ctx.weapons.current?.def?.ammo ?? 'rifle', 45);
+      ctx.weapons.onChange?.();
+      ctx.ui.toast('+45 MUNICIÓN', '#f2c14e');
+      close();
+    });
+    box.querySelector('#sg-grenades')?.addEventListener('click', () => {
+      ctx.weapons.grenades = (ctx.weapons.grenades ?? 0) + 2;
+      ctx.weapons.onChange?.();
+      ctx.ui.toast('+2 GRANADAS', '#f2c14e');
+      close();
+    });
+    box.querySelector('#sg-close')?.addEventListener('click', close);
+  }
+
   _beginBaseWave(stage) {
     this.subState = stage.hasPrep ? 'prep' : 'combat';
     this.prepTimer = stage.hasPrep ? (this.cfg.prepTime ?? 16) : 0;
@@ -763,6 +853,8 @@ export class StoryModeController {
       promptText = this._updateRescueChase(dt, ctx, stage, promptText);
     } else if (stage?.kind === 'base_defense' || stage?.kind === 'base_survival') {
       promptText = this._updateBaseDefense(dt, ctx, stage, promptText);
+    } else if (stage?.kind === 'briefing') {
+      promptText = this._updateBriefing(dt, ctx, stage, promptText);
     }
 
     // Gritos tácticos enemigos
@@ -881,6 +973,42 @@ export class StoryModeController {
       cam.position.set(stage.baseGatePos.x - 6, 3.2, stage.baseGatePos.z - 8);
       cam.lookAt(stage.baseGatePos.x, 1.2, stage.baseGatePos.z + 2);
       if (this._cutsceneT >= 5.5) this._finishCutscene(stage);
+    }
+    return promptText;
+  }
+
+  _updateBriefing(dt, ctx, stage, promptText) {
+    if (this.subState === 'briefing_cutscene') {
+      this._cutsceneT += dt;
+      const cam = ctx.player.camera;
+      cam.position.set(84 + Math.sin(this._cutsceneT * 0.35) * 1.5, 2.2, 96.8);
+      cam.lookAt(87, 1.1, 94.5);
+      if (this._cutsceneT >= 13.5) this._finishCutscene(stage);
+      return null;
+    }
+    const pPos = ctx.player.position;
+    const mb = ctx.world.miniBase;
+    if (mb && Math.hypot(pPos.x - mb.ammoDepot.x, pPos.z - mb.ammoDepot.z) <= 2.6) {
+      promptText = '[E] ABRIR CAJA DE EQUIPO';
+      if (ctx.input.consumePress('KeyE')) this._openGearBox(ctx);
+    } else {
+      for (const a of this._allies) {
+        if (!a.talk) continue;
+        if (Math.hypot(pPos.x - a.soldier.root.position.x, pPos.z - a.soldier.root.position.z) <= 2.5) {
+          promptText = `[E] HABLAR CON ${a.talk.name}`;
+          if (ctx.input.consumePress('KeyE')) {
+            storyDialogue.show({ speaker: a.talk.name, faction: 'us', text: a.talk.text, duration: 5.0 });
+          }
+          break;
+        }
+      }
+    }
+    if (this.objectives.isReached(pPos)) {
+      if (this.stageIdx + 1 < this.chapter.stages.length) {
+        this._enterStage(this.stageIdx + 1, { teleport: true });
+      } else {
+        ctx.endRun('victory');
+      }
     }
     return promptText;
   }
@@ -1024,7 +1152,7 @@ export class StoryModeController {
       this.airSupportTimer = Math.max(0, this.airSupportTimer - dt);
       if (this.airSupportTimer <= 0) {
         this.endingTriggered = true;
-        this.endingTimer = 10.5;
+        this.endingTimer = 8.5;
         this.airstrikes?.triggerScripted('base_perimeter');
         for (const e of ctx.enemies.list) {
           if (e.alive) ctx.enemies.damage(e, 999);
@@ -1048,7 +1176,13 @@ export class StoryModeController {
 
     if (this.endingTriggered) {
       this.endingTimer -= dt;
-      if (this.endingTimer <= 0) ctx.endRun('victory');
+      if (this.endingTimer <= 0) {
+        if (this.stageIdx + 1 < this.chapter.stages.length) {
+          this._enterStage(this.stageIdx + 1, { teleport: true });
+        } else {
+          ctx.endRun('victory');
+        }
+      }
     }
     return promptText;
   }
@@ -1106,6 +1240,7 @@ export class StoryModeController {
     window.removeEventListener('keydown', this._onCutsceneKey);
     this._onCutsceneKey = null;
     this._cutsceneEl?.remove(); this._cutsceneEl = null;
+    document.getElementById('story-gear-modal')?.remove();
     this.ctx?.ui?.showPrompt?.(null);
     if (this.ctx?.weapons?.root) this.ctx.weapons.root.visible = true;
     storyDialogue.clear();

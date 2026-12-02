@@ -261,16 +261,45 @@ export default {
           speaker: 'ÁGUILA-1 (RADIO)',
           faction: 'us',
           radio: true,
-          text: '¡Apoyo aéreo sobre el objetivo! ¡Perímetro despejado, extracción en tierra!',
-          duration: 4.8,
+          text: '¡Apoyo aéreo sobre el objetivo! ¡Perímetro despejado!',
+          duration: 4.0,
         },
         {
           speaker: 'CAPITÁN (RADIO)',
           faction: 'us',
           radio: true,
-          text: 'Buen trabajo, Bravo-2. Ahora toca ir a por el puesto antiaéreo al noreste. Continuará...',
-          duration: 5.0,
+          text: 'Reunión en la tienda de mando. El puesto antiaéreo impide la extracción.',
+          duration: 4.5,
         },
+      ],
+    },
+
+    // =========================================================
+    //  FASE 5: EL BRIEFING Y LA NOCHE
+    // =========================================================
+    {
+      id: 'wave_briefing',
+      number: 5,
+      kind: 'briefing',
+      name: 'FASE 5 · EL BRIEFING Y LA NOCHE',
+      spawn: { x: 87, z: 93, yaw: 0.5 },
+      objective: {
+        id: 'obj_briefing',
+        title: 'PREPÁRATE Y SAL HACIA EL NORTE',
+        detail: 'Usa la caja de equipo [E], habla con tus compañeros [E] y sal por la puerta [E]',
+        type: 'reach',
+        target: { x: 92, y: 1.5, z: 80 },
+        radius: 4.0,
+      },
+      briefingDialogue: [
+        { speaker: 'CAPITÁN', faction: 'us', text: 'El puesto antiaéreo al noreste sigue activo. Sin destruirlo antes del amanecer, el helicóptero no podrá bajar.', duration: 5.0 },
+        { speaker: 'CABO MILLER', faction: 'us', text: 'Mi pierna aguanta... os cubriré desde aquí cuando lancéis el asalto.', duration: 4.2 },
+        { speaker: 'ÁGUILA-1 (PILOTO)', faction: 'us', text: 'Tenéis ventaja de noche. Coge un silenciador y muévete entre sombras.', duration: 4.4 },
+      ],
+      alliesDialogue: [
+        { id: 'talk_cap', name: 'CAPITÁN', x: 86, z: 94, text: 'CAPITÁN: El puesto antiaéreo tiene reflectores y patrullas. Destruye su antena si puedes.' },
+        { id: 'talk_mil', name: 'CABO MILLER', x: 88, z: 94, text: 'MILLER: Gracias por sacarme de aquella casa, Bravo-2. No te confíes ahí fuera.' },
+        { id: 'talk_pil', name: 'ÁGUILA-1', x: 87, z: 95.5, text: 'PILOTO: En cuanto marques el objetivo con el láser, entraré rasante.' },
       ],
     },
   ],
