@@ -333,6 +333,10 @@ export class EnemyManager {
     if (e.flying || onGround) {
       e.state = 'active';
       e.lastX = x; e.lastZ = z;
+      if (onGround && this.nav?.world) {
+        this.nav.world.resolveCircle(e.position, e.radius, 0, e.height);
+        e.lastX = e.position.x; e.lastZ = e.position.z;
+      }
     }
     this.scene.add(e.root);
     this.list.push(e);
@@ -625,12 +629,18 @@ export class EnemyManager {
       e.yaw += angleDiff(e.yaw, Math.atan2(fx, fz)) * Math.min(1, turn * dt);
       e.root.rotation.y = e.yaw;
 
-      // Movimiento con esquiva de obstáculos (los drones vuelan por encima)
+      // Movimiento con esquiva de obstáculos y subpasos anti-túnel (los drones vuelan por encima)
       const speed = e.speed * e.speedMul * (e.aura?.speedMul ?? 1);
       if (speed > 0) {
         const [mx, mz] = e.flying ? normalize(e.mx, e.mz) : steer(e, e.mx, e.mz, world, dt);
-        e.position.x += mx * speed * dt;
-        e.position.z += mz * speed * dt;
+        const dx = mx * speed * dt;
+        const dz = mz * speed * dt;
+        if (e.flying) {
+          e.position.x += dx;
+          e.position.z += dz;
+        } else {
+          world.moveCircle(e.position, dx, dz, e.radius, 0, e.height);
+        }
       }
       if (e.flying) {
         const h = e.cfg.hover;
@@ -653,8 +663,13 @@ export class EnemyManager {
         const d = Math.sqrt(d2);
         const push = (min - d) / 2;
         const ux = dx / d, uz = dz / d;
-        a.position.x -= ux * push; a.position.z -= uz * push;
-        b.position.x += ux * push; b.position.z += uz * push;
+        if (a.flying) {
+          a.position.x -= ux * push; a.position.z -= uz * push;
+          b.position.x += ux * push; b.position.z += uz * push;
+        } else {
+          world.moveCircle(a.position, -ux * push, -uz * push, a.radius, 0, a.height);
+          world.moveCircle(b.position, ux * push, uz * push, b.radius, 0, b.height);
+        }
       }
     }
 
@@ -686,10 +701,14 @@ export class EnemyManager {
         e.stuckT = 0;
         e.path = null;
         e.navPt = null;
-        const s = this.randomEdgePosition(world, targets ?? fallbackPlayer, e.type === 'boss');
-        e.position.set(s.x, CONFIG.enemies.spawnDropHeight, s.z);
-        e.vel.set(s.inX * 2.5, 1.5, s.inZ * 2.5);
-        e.state = 'dropping';
+        if (world.currentMap?.noArenaWalls) {
+          world.resolveCircle(e.position, e.radius, 0, e.height);
+        } else {
+          const s = this.randomEdgePosition(world, targets ?? fallbackPlayer, e.type === 'boss');
+          e.position.set(s.x, CONFIG.enemies.spawnDropHeight, s.z);
+          e.vel.set(s.inX * 2.5, 1.5, s.inZ * 2.5);
+          e.state = 'dropping';
+        }
         continue;
       }
 
@@ -722,13 +741,12 @@ export class EnemyManager {
       }
     }
 
-    // --- Cadáveres ---
+    // --- Cadáveres (con colisión por subpasos para no atravesar muros) ---
     for (let i = this.corpses.length - 1; i >= 0; i--) {
       const c = this.corpses[i];
       c.vel.x *= Math.exp(-5 * dt);
       c.vel.z *= Math.exp(-5 * dt);
-      c.position.x += c.vel.x * dt;
-      c.position.z += c.vel.z * dt;
+      world.moveCircle(c.position, c.vel.x * dt, c.vel.z * dt, c.radius, 0, 0.5);
       // Si murió en el aire (saltando el muro o un dron), cae hasta el suelo o la duna
       const gy = world.rampHeightAt(c.position.x, c.position.z);
       if (c.soldier.deathT < CONFIG.enemies.corpseTime && c.position.y > gy) {
@@ -738,7 +756,6 @@ export class EnemyManager {
       } else if (c.position.y < gy) {
         c.position.y = gy; // arrastrado por el impacto hasta la ladera
       }
-      world.resolveCircle(c.position, c.radius, 0, 0.5);
       if (c.soldier.updateDeath(dt)) {
         this.releaseSoldier(c.soldier);
         this.corpses.splice(i, 1);
@@ -896,6 +913,29 @@ export class EnemyManager {
     if (e.cfg.cloak) e.revealT = e.cfg.cloak.revealTime;
     const dmg = Math.round(r.damage * e.damageScale * (e.aura?.damageMul ?? 1));
     this.onShoot?.(_origin, _dir, r.bulletSpeed, dmg, r.style ?? 'normal', e);
+  }
+
+  /** Aplica impulso radial de explosión a enemigos vivos y cadáveres cercanos. */
+  applyExplosionImpulse(pos, radius, strength = 12, world = null) {
+    for (const e of this.list) {
+      if (!e.alive || e.flying) continue;
+      const dx = e.position.x - pos.x;
+      const dz = e.position.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= radius || d < 1e-4) continue;
+      const k = (1 - d / radius) * strength * 0.14;
+      if (world) world.moveCircle(e.position, (dx / d) * k, (dz / d) * k, e.radius, 0, e.height);
+    }
+    for (const c of this.corpses) {
+      const dx = c.position.x - pos.x;
+      const dz = c.position.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= radius || d < 1e-4) continue;
+      const k = (1 - d / radius) * strength;
+      c.vel.x += (dx / d) * k;
+      c.vel.z += (dz / d) * k;
+      c.vel.y += k * 0.35;
+    }
   }
 
   clear() {

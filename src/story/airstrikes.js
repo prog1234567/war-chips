@@ -169,9 +169,11 @@ export class StoryAirstrikes {
     this.craters.push(crater);
 
     // Dañar zonas destruibles cercanas (cambia a versión en ruinas)
+    let navDirty = false;
     for (const zone of this.ctx.world.destructibleZones ?? []) {
       if (!zone.damaged && Math.hypot(zone.x - x, zone.z - z) <= cfg.blastRadius + 3.5) {
         zone.damage();
+        navDirty = true;
       }
     }
 
@@ -179,10 +181,12 @@ export class StoryAirstrikes {
     for (const door of this.ctx.world.storyDoors ?? []) {
       if (door.state !== 'broken' && Math.hypot(door.x - x, door.z - z) <= cfg.blastRadius) {
         door.setState('broken');
+        navDirty = true;
       }
     }
+    if (navDirty) this.ctx.enemies.nav?.build();
 
-    // Dañar enemigos cercanos
+    // Dañar enemigos cercanos + impulso radial
     for (const e of this.ctx.enemies.list) {
       if (!e.alive) continue;
       const d = Math.hypot(e.position.x - x, e.position.z - z);
@@ -191,6 +195,7 @@ export class StoryAirstrikes {
         this.ctx.enemies.damage(e, Math.max(40, dmg));
       }
     }
+    this.ctx.enemies.applyExplosionImpulse?.(pos, cfg.blastRadius * 1.3, 14, this.ctx.world);
 
     // Dañar jugador si está en el radio de explosión (solo en guiados o si se acerca)
     const pPos = this.ctx.player.position;

@@ -109,8 +109,8 @@ function buildSteppeHouse(w, mats, { x, z, w: width = 9, d: depth = 7, wallMat, 
     const hd = depth / 2;
     addWall(w, wallMat, x - hw, H / 2, z, 0.28, H, depth, 'concrete');
     addWall(w, wallMat, x + hw, H / 2, z, 0.28, H, depth, 'concrete');
-    addWall(w, wallMat, x - hw * 0.55, H / 2, z + hd, width * 0.45, H, 0.28, 'concrete');
-    addWall(w, wallMat, x + hw * 0.55, H / 2, z + hd, width * 0.45, H, 0.28, 'concrete');
+    addWall(w, wallMat, x - hw * 0.6, H / 2, z + hd, width * 0.4, H, 0.28, 'concrete');
+    addWall(w, wallMat, x + hw * 0.6, H / 2, z + hd, width * 0.4, H, 0.28, 'concrete');
     addWindowWall(w, wallMat, x, z - hd, width * 0.45, true, H, 1.0, 1.2, shutterMat);
     addWall(w, wallMat, x - hw * 0.65, H / 2, z - hd, width * 0.3, H, 0.28, 'concrete');
     addWall(w, wallMat, x + hw * 0.65, H / 2, z - hd, width * 0.3, H, 0.28, 'concrete');

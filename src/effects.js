@@ -173,17 +173,27 @@ class CasingSystem {
     this.items.push(c);
   }
 
-  update(dt) {
+  update(dt, world = null) {
     const items = this.items;
     for (let i = items.length - 1; i >= 0; i--) {
       const c = items[i];
       c.life -= dt;
       if (c.life <= 0) { this.free.push(items.splice(i, 1)[0]); continue; }
       c.vel.y -= 15 * dt;
-      c.pos.addScaledVector(c.vel, dt);
+      const nx = c.pos.x + c.vel.x * dt;
+      const nz = c.pos.z + c.vel.z * dt;
+      if (world && world.pointBlocked({ x: nx, y: c.pos.y, z: nz }, true)) {
+        c.vel.x *= -0.45;
+        c.vel.z *= -0.45;
+      } else {
+        c.pos.x = nx;
+        c.pos.z = nz;
+      }
+      c.pos.y += c.vel.y * dt;
       c.rot.x += c.ang.x * dt; c.rot.y += c.ang.y * dt; c.rot.z += c.ang.z * dt;
-      if (c.pos.y < 0.012) {
-        c.pos.y = 0.012;
+      const gy = (world ? world.rampHeightAt(c.pos.x, c.pos.z) : 0) + 0.012;
+      if (c.pos.y < gy) {
+        c.pos.y = gy;
         c.vel.y = Math.abs(c.vel.y) > 0.6 ? -c.vel.y * 0.35 : 0;
         c.vel.x *= 0.6; c.vel.z *= 0.6;
         c.ang.multiplyScalar(0.6);
@@ -429,6 +439,12 @@ export class Effects {
       if (surface === 'metal') {
         this.sparks.burst(point, this._spark, 1, n(10), 2.5, 8, 0.12, 0.3, 0.35);
         this.dust.burst(point, this._darkDust, 0.25, 1, 0.2, 0.8, 0.3, 0.6, 0.4);
+      } else if (surface === 'wood') {
+        this.debris.burst(point, this._c.set(0x8a6440), 1, n(6), 1.4, 4.2, 0.35, 0.75, 0.55);
+        this.dust.burst(point, this._dustColor, 0.28, n(2), 0.3, 1.0, 0.4, 0.8, 0.4);
+      } else if (surface === 'sand') {
+        this.dust.burst(point, this._dustColor, 0.52, n(5), 0.4, 1.8, 0.6, 1.1, 0.7);
+        this.debris.burst(point, this._c.set(0x7d6846), 1, n(4), 1.0, 3.0, 0.3, 0.65, 0.6);
       } else {
         this.dust.burst(point, this._dustColor, 0.38, n(3), 0.3, 1.2, 0.5, 0.9, 0.5);
         this.debris.burst(point, this._concrete, 1, n(5), 1.5, 4, 0.4, 0.8, 0.6);
@@ -575,13 +591,13 @@ export class Effects {
     f.life = f.maxLife = duration;
   }
 
-  update(dt) {
+  update(dt, world = null) {
     this.time += dt;
     this.trauma = Math.max(0, this.trauma - CONFIG.effects.shakeDecay * dt);
     this.sparks.update(dt);
     this.dust.update(dt);
     this.debris.update(dt);
-    this.casings.update(dt);
+    this.casings.update(dt, world);
     this.bulletDecals.update(dt);
     this.scorchDecals.update(dt);
     for (const fb of this.fireballs) {

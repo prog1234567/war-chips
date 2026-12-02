@@ -488,6 +488,7 @@ export const CONFIG = {
     statsKey: 'KeyP',         // muestra/oculta el panel de rendimiento (igual que F3)
     showStats: true,          // arranca con el panel de rendimiento visible
     perfKey: 'F3',            // panel de rendimiento (funciona aunque `enabled` sea false)
+    collisionKey: 'F4',       // muestra/oculta cajas de colisión + malla de navegación (con `enabled: true`)
     autotestKey: 'F8',        // inicia/detiene el test automático con bot
     eventKey: 'KeyU',         // lanza el siguiente evento del mapa (los recorre en orden)
     perkKey: 'KeyY',          // abre una elección de mejora de prueba

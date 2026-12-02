@@ -534,11 +534,13 @@ export class StoryModeController {
             if (door.state === 'closed') {
               door.setState('open');
               ctx.ui.toast('¡HAN ABIERTO UNA PUERTA!', '#ff8844');
+              ctx.enemies.nav?.build();
             } else {
               door.hp -= 35 * dt;
               if (door.hp <= 0) {
                 door.setState('broken');
                 ctx.ui.toast('¡HAN DERRIBADO LA BARRICADA!', '#ff5544');
+                ctx.enemies.nav?.build();
               }
             }
             break;
@@ -554,6 +556,7 @@ export class StoryModeController {
         if (nearDoor.state === 'open') nearDoor.setState('closed');
         else if (nearDoor.state === 'closed') nearDoor.setState('barricaded', this.cfg.doorBarricadeHp);
         else if (nearDoor.state === 'barricaded') nearDoor.setState('open');
+        ctx.enemies.nav?.build();
       }
     }
 

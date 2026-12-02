@@ -150,9 +150,9 @@ export default {
         {
           delay: 1.5,
           enemies: [
-            { type: 'story_soldier', x: -26, z: 0, inX: -1, inZ: 0 },
+            { type: 'story_soldier', x: -29, z: -4, inX: -1, inZ: 0 },
             { type: 'story_soldier', x: -20, z: -12, inX: -0.6, inZ: 0.8 },
-            { type: 'story_grenadier', x: -15, z: 3, inX: -1, inZ: -0.2 },
+            { type: 'story_grenadier', x: -15, z: -2, inX: -1, inZ: 0 },
             { type: 'story_soldier', x: -12, z: -14, inX: -1, inZ: 0.3 },
           ],
         },
@@ -216,7 +216,7 @@ export default {
             { type: 'story_soldier', x: 16, z: -16, inX: -1, inZ: 0.4 },
             { type: 'story_sniper', x: 26, z: -30, inX: -0.6, inZ: 0.8 },
             { type: 'story_grenadier', x: 14, z: 6, inX: -1, inZ: -0.3 },
-            { type: 'story_mg', x: 10, z: -26, inX: -0.3, inZ: 1 },
+            { type: 'story_mg', x: 10, z: -21, inX: -0.3, inZ: 1 },
           ],
         },
       ],
@@ -264,9 +264,9 @@ export default {
         {
           delay: 2.0,
           enemies: [
-            { type: 'story_mg', x: -12, z: 42, inX: 0.3, inZ: -1 },
-            { type: 'story_mg', x: 8, z: 40, inX: -0.3, inZ: -1 },
-            { type: 'story_soldier', x: -4, z: 43, inX: 0, inZ: -1 },
+            { type: 'story_mg', x: -12, z: 45.5, inX: 0.3, inZ: -1 },
+            { type: 'story_mg', x: 8, z: 44.5, inX: -0.3, inZ: -1 },
+            { type: 'story_soldier', x: -5, z: 47, inX: 0, inZ: -1 },
             { type: 'story_grenadier', x: 14, z: 38, inX: -0.5, inZ: -1 },
             { type: 'story_soldier', x: 28, z: 26, inX: -1, inZ: 0.3 },
           ],

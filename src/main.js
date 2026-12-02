@@ -1105,6 +1105,7 @@ function explode(pos, radius, damage, big, skip = null, playerDamage = 0) {
     const dP = player.position.distanceTo(pos);
     effects.addTrauma(Math.max(0.1, 0.9 - dP / 25));
   }
+  enemies.applyExplosionImpulse(pos, radius, big ? 13 : 8, world);
   if (playerDamage > 0) {
     if (game.modeId === 'coop' && coopRoom.isHost) {
       for (const tgt of coopSync.getAliveTargets(player)) {
@@ -2850,6 +2851,13 @@ function frame() {
   ui.setFps(settings.get('showFps'), currentFps);
 
   if (input.consumePress(CONFIG.debug.perfKey)) togglePerfPanel();
+  if (CONFIG.debug.enabled && input.consumePress(CONFIG.debug.collisionKey ?? 'F4')) {
+    const on = !world._debugColliders;
+    world.setDebugColliders(on);
+    aiDebug.enabled = on;
+    aiDebug.root.visible = on;
+    ui.toast(on ? 'DEBUG COLISIONES + NAV: ON' : 'DEBUG COLISIONES + NAV: OFF', '#7dff6a');
+  }
   if (activeTrailer) {
     audioKeys();
     activeTrailer.update(dt);
@@ -2870,7 +2878,7 @@ function frame() {
     autotest.drive(dt);
     fsm.update(dt);
   }
-  effects.update(dt);
+  effects.update(dt, world);
   if (fsm.is(STATES.PLAYING) && !settings.get('reduceShake')) effects.applyShake(camera);
   ui.update(dt, camera);
   input.endFrame();

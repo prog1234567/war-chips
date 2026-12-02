@@ -1348,10 +1348,38 @@ export class World {
   // =============================================================
 
   /**
+   * Mueve un círculo con subpasos y separación de ejes (deslizamiento por paredes
+   * sin efecto túnel en muros finos).
+   */
+  moveCircle(pos, dx, dz, radius, feetY = 0, height = 1.8) {
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1e-6) {
+      this.resolveCircle(pos, radius, feetY, height);
+      return;
+    }
+    const maxStep = Math.min(0.14, radius * 0.35);
+    const steps = Math.max(1, Math.ceil(dist / maxStep));
+    const sx = dx / steps;
+    const sz = dz / steps;
+    for (let i = 0; i < steps; i++) {
+      if (Math.abs(sx) > 1e-6) {
+        const ox = pos.x;
+        pos.x += sx;
+        this.resolveCircle(pos, radius, feetY, height, ox, null);
+      }
+      if (Math.abs(sz) > 1e-6) {
+        const oz = pos.z;
+        pos.z += sz;
+        this.resolveCircle(pos, radius, feetY, height, null, oz);
+      }
+    }
+  }
+
+  /**
    * Saca un círculo (plano XZ) de muros y obstáculos.
    * Solo cuenta los obstáculos que solapan en altura con [feetY, feetY + height].
    */
-  resolveCircle(pos, radius, feetY = 0, height = 1.8) {
+  resolveCircle(pos, radius, feetY = 0, height = 1.8, prevX = null, prevZ = null) {
     const lim = this.half - radius;
     pos.x = Math.max(-lim, Math.min(lim, pos.x));
     pos.z = Math.max(-lim, Math.min(lim, pos.z));
@@ -1400,14 +1428,22 @@ export class World {
         pos.x += (dx / d) * (radius - d);
         pos.z += (dz / d) * (radius - d);
       } else {
-        // El centro está dentro: salimos por el lado más cercano
-        const left = pos.x - b.minX, right = b.maxX - pos.x;
-        const top = pos.z - b.minZ, bottom = b.maxZ - pos.z;
-        const m = Math.min(left, right, top, bottom);
-        if (m === left) pos.x = b.minX - radius;
-        else if (m === right) pos.x = b.maxX + radius;
-        else if (m === top) pos.z = b.minZ - radius;
-        else pos.z = b.maxZ + radius;
+        // El centro está dentro: salimos por el lado de origen si se conoce (evita túnel en muros finos)
+        const midX = (b.minX + b.maxX) * 0.5;
+        const midZ = (b.minZ + b.maxZ) * 0.5;
+        if (prevX !== null && Math.abs(prevX - midX) >= (b.maxX - b.minX) * 0.45) {
+          pos.x = prevX < midX ? b.minX - radius : b.maxX + radius;
+        } else if (prevZ !== null && Math.abs(prevZ - midZ) >= (b.maxZ - b.minZ) * 0.45) {
+          pos.z = prevZ < midZ ? b.minZ - radius : b.maxZ + radius;
+        } else {
+          const left = pos.x - b.minX, right = b.maxX - pos.x;
+          const top = pos.z - b.minZ, bottom = b.maxZ - pos.z;
+          const m = Math.min(left, right, top, bottom);
+          if (m === left) pos.x = b.minX - radius;
+          else if (m === right) pos.x = b.maxX + radius;
+          else if (m === top) pos.z = b.minZ - radius;
+          else pos.z = b.maxZ + radius;
+        }
       }
     }
   }
