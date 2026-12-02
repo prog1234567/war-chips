@@ -279,6 +279,8 @@ export class StoryModeController {
       this._beginBriefing(stage);
     } else if (stage.kind === 'stealth') {
       this._beginStealth(stage);
+    } else if (stage.kind === 'aa_assault') {
+      this._beginAaAssault(stage);
     }
 
     if (stage.openingDialogue?.length && !resumeChase) {
@@ -381,6 +383,15 @@ export class StoryModeController {
     } else if (this.subState === 'stealth_cutscene') {
       this.subState = 'stealth_play';
       this.ctx.weapons.root.visible = true;
+    } else if (this.subState === 'aa_intro_cutscene') {
+      this.subState = 'aa_combat';
+      this.ctx.weapons.root.visible = true;
+    } else if (this.subState === 'aa_boom_cutscene') {
+      if (this.stageIdx + 1 < this.chapter.stages.length) {
+        this._enterStage(this.stageIdx + 1, { teleport: true });
+      } else {
+        this.ctx.endRun('victory');
+      }
     }
   }
 
@@ -601,6 +612,95 @@ export class StoryModeController {
         this._enterStage(this.stageIdx + 1, { teleport: true });
       } else {
         ctx.endRun('victory');
+      }
+    }
+    return promptText;
+  }
+
+  _beginAaAssault(stage) {
+    this.subState = 'aa_intro_cutscene';
+    this._cutsceneT = 0;
+    this._aaPlanted = false;
+    this.designatorUnlocked = true;
+    this.designatorUses = Math.max(2, this.designatorUses);
+    this.ctx.weapons.root.visible = false;
+    this._applyNightAtmosphere(0.65);
+    this.objectives.set(stage.objective);
+
+    for (const e of stage.enemies ?? []) {
+      this.ctx.enemies.spawn(e.type, e.x, e.z, 1, 0, 1, null, { ground: true });
+    }
+    if (stage.miniboss) {
+      const mb = stage.miniboss;
+      this.ctx.enemies.spawn(mb.type, mb.x, mb.z, 2, -0.5, 0.8, { healthMul: 0.75 }, { ground: true });
+      if (mb.vehicle) this._spawnRamVehicle(mb.vehicle);
+    }
+
+    if (!this._cutsceneEl) {
+      const el = document.createElement('div');
+      el.className = 'story-trailer-overlay';
+      el.innerHTML = `<button type="button" class="st-skip" id="sc-skip">[ESPACIO / ESC] SALTAR CINEMÁTICA ▸</button>`;
+      document.body.appendChild(el);
+      el.querySelector('#sc-skip')?.addEventListener('click', () => this._finishCutscene(stage));
+      this._cutsceneEl = el;
+    }
+    this._cutsceneEl.classList.remove('hidden');
+    this._onCutsceneKey = (e) => {
+      if (e.code === 'Space' || e.code === 'Escape') { e.preventDefault(); this._finishCutscene(stage); }
+    };
+    window.addEventListener('keydown', this._onCutsceneKey);
+  }
+
+  _updateAaAssault(dt, ctx, stage, promptText) {
+    if (this.subState === 'aa_intro_cutscene') {
+      this._cutsceneT += dt;
+      const cam = ctx.player.camera;
+      cam.position.set(40, 6.5, -38);
+      cam.lookAt(stage.aaPos.x, 1.5, stage.aaPos.z);
+      if (this._cutsceneT >= 5.0) this._finishCutscene(stage);
+      return null;
+    }
+    if (this.subState === 'aa_boom_cutscene') {
+      this._cutsceneT += dt;
+      const cam = ctx.player.camera;
+      cam.position.set(stage.aaPos.x - 16, 4.5, stage.aaPos.z + 14);
+      cam.lookAt(stage.aaPos.x, 2.0, stage.aaPos.z);
+      if (this._cutsceneT >= 4.2) this._finishCutscene(stage);
+      return null;
+    }
+
+    // Designador aéreo [T]
+    if (ctx.input.consumePress(this.cfg.designatorKey ?? 'KeyT') && this.designatorUses > 0 && this.designatorCd <= 0) {
+      ctx.player.camera.getWorldDirection(_rayDir);
+      const orig = ctx.player.camera.position;
+      if (_rayDir.y < -0.04) {
+        const dist = Math.min(75, Math.max(6, -orig.y / _rayDir.y));
+        this.designatorUses--;
+        this.designatorUsed++;
+        this.designatorCd = this.cfg.designatorCooldown ?? 14;
+        this.airstrikes?.triggerScripted({ x: orig.x + _rayDir.x * dist, z: orig.z + _rayDir.z * dist, heading: ctx.player.yaw, label: 'PUESTO AA' });
+      }
+    }
+    if (this.designatorCd > 0) this.designatorCd = Math.max(0, this.designatorCd - dt);
+
+    if (this._ramVehicles?.active) {
+      this._ramVehicles.update(dt, { active: true, pos: ctx.player.position, yaw: 0, vel: new THREE.Vector3(), speed: 0, damage: (d) => ctx.player.takeDamage(d) });
+    }
+
+    const aliveCount = ctx.enemies.list.filter((e) => e.alive).length;
+    const vehCount = this._ramVehicles?.list?.length ?? 0;
+    if (aliveCount === 0 && vehCount === 0 && !this._aaPlanted) {
+      this.objectives.set(stage.objectivePlant);
+      const d = Math.hypot(ctx.player.position.x - stage.aaPos.x, ctx.player.position.z - stage.aaPos.z);
+      if (d <= 4.5) {
+        promptText = '[E] COLOCAR EXPLOSIVOS EN EL CAÑÓN AA';
+        if (ctx.input.consumePress('KeyE')) {
+          this._aaPlanted = true;
+          this.ctx.effects.explosion(new THREE.Vector3(stage.aaPos.x, 1.5, stage.aaPos.z), 10, true);
+          sfx.explosion(true);
+          this._startCutscene('aa_boom_cutscene', stage);
+          storyDialogue.show({ speaker: 'BRAVO-2 (RADIO)', faction: 'us', radio: true, text: '¡Cañón antiaéreo destruido! ¡Pedid la extracción!', duration: 4.0 });
+        }
       }
     }
     return promptText;
@@ -972,6 +1072,8 @@ export class StoryModeController {
       promptText = this._updateBriefing(dt, ctx, stage, promptText);
     } else if (stage?.kind === 'stealth') {
       promptText = this._updateStealth(dt, ctx, stage, promptText);
+    } else if (stage?.kind === 'aa_assault') {
+      promptText = this._updateAaAssault(dt, ctx, stage, promptText);
     }
 
     // Gritos tácticos enemigos

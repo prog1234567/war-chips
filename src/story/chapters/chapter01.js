@@ -335,5 +335,44 @@ export default {
         { speaker: 'CAPITÁN (RADIO)', faction: 'us', radio: true, text: 'Noche cerrada. Avanza al norte, evita los reflectores y sabotea la antena si puedes.', duration: 5.0 },
       ],
     },
+
+    // =========================================================
+    //  FASE 7: EL ASALTO AL PUESTO ANTIAÉREO
+    // =========================================================
+    {
+      id: 'wave_aa_assault',
+      number: 7,
+      kind: 'aa_assault',
+      name: 'FASE 7 · ASALTO AL PUESTO AA',
+      spawn: { x: 42, z: -42, yaw: -0.7 },
+      unlockDesignator: true,
+      aaPos: { x: 58, z: -58 },
+      miniboss: { type: 'commander', x: 54, z: -52, vehicle: { kind: 'technical', x: 50, z: -56, yaw: 0.4 } },
+      objective: {
+        id: 'obj_aa_clear',
+        title: 'ELIMINA AL COMANDANTE Y DEFENSORES DEL PUESTO AA',
+        detail: 'Usa [T] para pedir ataques aéreos contra el blindado y las defensas',
+        type: 'eliminate',
+        target: { x: 58, y: 1.5, z: -58 },
+      },
+      objectivePlant: {
+        id: 'obj_aa_plant',
+        title: 'COLOCA EXPLOSIVOS EN EL CAÑÓN ANTIAÉREO',
+        detail: 'Acércate al cañón AA y pulsa [E]',
+        type: 'reach',
+        target: { x: 58, y: 1.5, z: -58 },
+        radius: 4.5,
+      },
+      enemies: [
+        { type: 'story_mg', x: 56, z: -54 },
+        { type: 'story_soldier', x: 50, z: -46 },
+        { type: 'story_sniper', x: 48, z: -64 },
+        { type: 'story_grenadier', x: 62, z: -50 },
+      ],
+      openingDialogue: [
+        { speaker: 'BRAVO-2 (RADIO)', faction: 'us', radio: true, text: 'Tengo visual sobre el puesto antiaéreo y un vehículo blindado del comandante.', duration: 4.6 },
+        { speaker: 'ÁGUILA-1 (RADIO)', faction: 'us', radio: true, text: 'Designador [T] listo. Marca el puesto y acabemos con esto.', duration: 4.0 },
+      ],
+    },
   ],
 };
