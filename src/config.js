@@ -760,5 +760,33 @@ export const CONFIG = {
         twoMaxTime: 210,       // tiempo máximo (s) para 2 estrellas
       },
     },
+    air: {
+      flybyIntervalMin: 40,    // s mínimos entre pasadas de avioneta aliada
+      flybyIntervalMax: 90,    // s máximos entre pasadas
+      formationChance: 0.28,   // probabilidad de pasada en formación de 2
+      farIntervalMin: 55,      // s entre cazas/helicópteros lejanos de ambiente
+      farIntervalMax: 110,
+      planeSpeed: 42,
+      planeAltitude: 26,
+      jetSpeed: 95,
+      jetAltitude: 68,
+      dopplerVolume: 0.22,
+    },
+    airstrikes: {
+      ambientIntervalMin: 48,  // s entre bombardeos ambientales lejanos
+      ambientIntervalMax: 85,
+      warningTime: 4.5,        // cuenta atrás de aviso antes del impacto guiado
+      bombCount: 4,            // bombas en línea por pasada
+      bombSpacing: 6.5,        // metros entre bombas
+      blastRadius: 7.5,        // radio de daño de cada bomba
+      playerMaxDamage: 55,
+      enemyDamage: 180,
+      dangerWarnRadius: 12,    // distancia a la que la radio avisa "¡Alejaos de la zona!"
+    },
+    steppe: {
+      grassLow: 900,
+      grassMedium: 2400,
+      grassHigh: 4200,
+    },
   },
 };

@@ -84,6 +84,7 @@ export class World {
     this.lamps.length = 0;
     this.dunes.length = 0;
     this.currentMap = map;
+    this.half = (map.arenaSize ?? CONFIG.arena.size) / 2;
 
     this.sunDir.set(...map.sunDir).normalize();
     if (this.scene.fog) {
@@ -446,7 +447,7 @@ export class World {
   //  Suelo tematizado por mapa + marcas pintadas + charcos
   // =============================================================
   buildGround() {
-    const size = CONFIG.arena.size;
+    const size = this.half * 2;
     const groundKind = this.currentMap.ground;
     const pbr = groundKind === 'sand' ? TX.sandPBR()
       : groundKind === 'darkAsphalt' ? TX.darkAsphaltPBR()
@@ -1313,6 +1314,9 @@ export class World {
   update(dt) {
     this.time += dt;
     if (this.skyMat) this.skyMat.uniforms.uTime.value = this.time;
+    if (this._grassUniforms?.length) {
+      for (const u of this._grassUniforms) u.value = this.time;
+    }
     for (const f of this.fires) {
       const t = this.time * 12 + f.seed;
       const k = 0.8 + Math.sin(t) * 0.1 + Math.sin(t * 2.7) * 0.08 + Math.random() * 0.06;

@@ -3,13 +3,14 @@ import ruins from './maps/ruins.js';
 import desert from './maps/desert.js';
 import industrial from './maps/industrial.js';
 import farmhouse from './maps/farmhouse.js';
+import steppeVillage from './maps/steppe_village.js';
 import { createGeneratedMaps } from './maps/generator.js';
 
 // reseed: true => cada partida genera un layout distinto aunque sea el mismo mapa
 export const MAPS = [outpost, desert, industrial, ...createGeneratedMaps({ reseed: true })];
 
 // Mapas exclusivos del Modo Historia (no aparecen en la rotación de Arcade/Coop)
-export const STORY_MAPS = [farmhouse];
+export const STORY_MAPS = [farmhouse, steppeVillage];
 
 const byId = new Map([...MAPS, ...STORY_MAPS].map((m) => [m.id, m]));
 const RECENT_MAX = 6;

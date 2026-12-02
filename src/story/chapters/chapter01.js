@@ -10,9 +10,9 @@ export default {
   title: 'TERRITORIO ENEMIGO',
   missionName: 'La casa',
   subtitle: 'CAPÍTULO 1 · LA CASA',
-  description: 'Tras el derribo del helicóptero en la estepa, despiertas herido dentro de una casa aislada. Atrinchérate y sobrevive hasta la extracción.',
+  description: 'Tras el derribo del helicóptero en la estepa kazaja, despiertas herido dentro de una casa aislada en las afueras de la aldea. Atrinchérate y sobrevive hasta la extracción.',
   status: 'available',
-  mapId: 'story_farmhouse',
+  mapId: 'steppe_village',
   hasTrailer: true,
   enemyFaction: 'enemy',
   allyFaction: 'us',
@@ -61,6 +61,7 @@ export default {
         { type: 'story_soldier', spawnIndex: 3 },
         { type: 'story_soldier', spawnIndex: 4 },
       ],
+      airstrikeTarget: 'trench_south', // bombardeo guiado en el guion sobre la trinchera sur
       onStartDialogue: {
         speaker: 'CAPITÁN (RADIO)',
         faction: 'us',

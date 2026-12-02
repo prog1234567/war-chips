@@ -10,6 +10,9 @@ import { CONFIG } from '../config.js';
 import { getChapter } from './chapters/index.js';
 import { getFaction } from './factions.js';
 import { storyDialogue } from './dialogue.js';
+import { StoryAircraft } from './aircraft.js';
+import { StoryAirstrikes } from './airstrikes.js';
+import { getAudioCtx, getSfxGain } from '../audio.js';
 
 export class StoryModeController {
   constructor() {
@@ -47,6 +50,12 @@ export class StoryModeController {
     this._stunEl = null;
     this._hudEl = null;
     this._hintEl = null;
+
+    // Aviación, bombardeos y audio ambiental
+    this.aircraft = null;
+    this.airstrikes = null;
+    this._distantSfxT = 8.0;
+    this._windNodes = null;
   }
 
   start(ctx, chapterId = 'chapter01') {
@@ -108,8 +117,58 @@ export class StoryModeController {
     if (this.chapter.openingDialogue?.length) {
       storyDialogue.playSequence(this.chapter.openingDialogue);
     }
+    this.aircraft = new StoryAircraft(ctx.scene, ctx.settings);
+    this.aircraft.start();
+    this.airstrikes = new StoryAirstrikes(ctx, this.aircraft);
+    this.airstrikes.start();
+    this._distantSfxT = 9.0;
+    this._startWindAmbience();
+
     ctx.ui.setWave(1);
     ctx.ui.setStatus(`OBJETIVO: SOBREVIVIR (0/${this.cfg.totalEnemies})`);
+  }
+
+  _startWindAmbience() {
+    try {
+      const ac = getAudioCtx();
+      const out = getSfxGain();
+      if (!ac || !out || ac.state === 'suspended') return;
+      const len = ac.sampleRate * 2;
+      const buf = ac.createBuffer(1, len, ac.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const filt = ac.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = 340;
+      filt.Q.value = 1.2;
+      const g = ac.createGain();
+      g.gain.value = 0.028;
+      src.connect(filt).connect(g).connect(out);
+      src.start();
+      this._windNodes = { src, g };
+    } catch { /* ignore */ }
+  }
+
+  _playDistantGunshot() {
+    try {
+      const ac = getAudioCtx();
+      const out = getSfxGain();
+      if (!ac || !out || ac.state === 'suspended') return;
+      const t = ac.currentTime;
+      const osc = ac.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(160 + Math.random() * 60, t);
+      osc.frequency.exponentialRampToValueAtTime(45, t + 0.09);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.035, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    } catch { /* ignore */ }
   }
 
   _spawnTableMedkit(ctx) {
@@ -233,6 +292,15 @@ export class StoryModeController {
     if (!this.active) return;
     this.elapsed += dt;
     storyDialogue.update(dt);
+    this.aircraft?.update(dt, ctx.player.position);
+    this.airstrikes?.update(dt);
+
+    // Disparos lejanos de ambiente en la estepa
+    this._distantSfxT -= dt;
+    if (this._distantSfxT <= 0) {
+      this._distantSfxT = 7 + Math.random() * 11;
+      this._playDistantGunshot();
+    }
 
     // Aturdimiento inicial que se aclara
     if (this.stunT > 0) {
@@ -416,6 +484,9 @@ export class StoryModeController {
     if (wDef.onStartDialogue) {
       storyDialogue.show(wDef.onStartDialogue);
     }
+    if (wDef.airstrikeTarget) {
+      this.airstrikes?.triggerScripted(wDef.airstrikeTarget);
+    }
   }
 
   end(ctx, reason = 'death') {
@@ -457,6 +528,16 @@ export class StoryModeController {
   dispose() {
     this.active = false;
     storyDialogue.clear();
+    this.aircraft?.dispose();
+    this.aircraft = null;
+    this.airstrikes?.dispose();
+    this.airstrikes = null;
+    if (this._windNodes) {
+      try { this._windNodes.src.stop(); } catch { /* ignore */ }
+      try { this._windNodes.src.disconnect(); } catch { /* ignore */ }
+      try { this._windNodes.g.disconnect(); } catch { /* ignore */ }
+      this._windNodes = null;
+    }
     if (this._medkitMesh && this.ctx?.scene) {
       this.ctx.scene.remove(this._medkitMesh);
       this._medkitMesh.userData?._extraMat?.dispose();

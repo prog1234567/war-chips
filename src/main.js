@@ -1826,7 +1826,7 @@ const _specLookAt = new THREE.Vector3();
 
 const modeCtx = {
   world, player, weapons, enemies, bullets, grenades, coins, slots, chests, combo, buffs, effects, waves, ui,
-  input, scene,
+  input, scene, settings,
   stats: game,
   coopPlayerCount: () => coopRoom.players.length,
   isCoopHost: () => game.modeId === 'coop' && coopRoom.isHost,
