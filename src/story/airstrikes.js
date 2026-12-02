@@ -148,7 +148,7 @@ export class StoryAirstrikes {
     const pos = new THREE.Vector3(x, 0.3, z);
 
     // Efectos visuales + sonido + vibración de cristales
-    this.ctx.effects.explosion(pos, true);
+    this.ctx.effects.explosion(pos, cfg.blastRadius, true);
     sfx.explosion(true);
 
     // Onda expansiva en el suelo
@@ -198,7 +198,8 @@ export class StoryAirstrikes {
     if (damagePlayer && dp <= cfg.blastRadius) {
       const dmg = Math.round(cfg.playerMaxDamage * (1 - dp / (cfg.blastRadius * 1.15)));
       if (dmg > 0) {
-        this.ctx.player.damage(dmg);
+        this.ctx.player.takeDamage(dmg);
+        this.ctx.ui.damageFlash();
         this.ctx.ui.setHealth(this.ctx.player.health, this.ctx.player.maxHealth);
       }
     }

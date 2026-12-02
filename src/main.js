@@ -2609,7 +2609,8 @@ function updatePlaying(dt) {
   if (!roulette.isOpen && !game.transitioning) buffs.update(gameDt);
 
   // Interacción unificada con [E]: prioridad a reanimar en cooperativo, luego cofre o tragaperras
-  if (!cantAct) {
+  // (en Modo Historia los avisos [E] los gestiona storyMode.update)
+  if (game.modeId !== 'story' && !cantAct) {
     const revCand = isCoop ? coopSync.getReviveCandidate(player) : null;
     if (revCand && !reviveUi) {
       ui.showPrompt(`[E] Mantener para reanimar a ${revCand.player.name}`, false);
@@ -2641,7 +2642,7 @@ function updatePlaying(dt) {
     } else {
       ui.showPrompt(null);
     }
-  } else if (!roulette.isOpen) {
+  } else if (game.modeId !== 'story' && !roulette.isOpen) {
     ui.showPrompt(null);
   }
 

@@ -182,9 +182,7 @@ export class StoryModeController {
     };
 
     if (teleport && stage.spawn) {
-      this.ctx.player.position.set(stage.spawn.x, 0, stage.spawn.z);
-      this.ctx.player.yaw = stage.spawn.yaw ?? 0;
-      this.ctx.player.vel.set(0, 0, 0);
+      this.ctx.player.placeAt(stage.spawn);
     }
 
     // Limpiar pickups/props del tramo anterior y crear los nuevos
@@ -649,7 +647,7 @@ export class StoryModeController {
       }
     }
 
-    ctx.ui.setPrompt(promptText);
+    ctx.ui.showPrompt(promptText, false);
     this._setHint(hintText);
     this._updateStoryHud();
   }
@@ -705,6 +703,7 @@ export class StoryModeController {
 
   dispose() {
     this.active = false;
+    this.ctx?.ui?.showPrompt?.(null);
     storyDialogue.clear();
     this.aircraft?.dispose(); this.aircraft = null;
     this.airstrikes?.dispose(); this.airstrikes = null;
