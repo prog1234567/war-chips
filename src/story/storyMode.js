@@ -277,6 +277,8 @@ export class StoryModeController {
       this._beginBaseWave(stage);
     } else if (stage.kind === 'briefing') {
       this._beginBriefing(stage);
+    } else if (stage.kind === 'stealth') {
+      this._beginStealth(stage);
     }
 
     if (stage.openingDialogue?.length && !resumeChase) {
@@ -375,6 +377,9 @@ export class StoryModeController {
       this._enterStage(this.stageIdx + 1, { teleport: true });
     } else if (this.subState === 'briefing_cutscene') {
       this.subState = 'briefing_prep';
+      this.ctx.weapons.root.visible = true;
+    } else if (this.subState === 'stealth_cutscene') {
+      this.subState = 'stealth_play';
       this.ctx.weapons.root.visible = true;
     }
   }
@@ -489,6 +494,116 @@ export class StoryModeController {
       close();
     });
     box.querySelector('#sg-close')?.addEventListener('click', close);
+  }
+
+  _beginStealth(stage) {
+    this.subState = 'stealth_cutscene';
+    this._cutsceneT = 0;
+    this.alarmTriggered = false;
+    this.antennaSabotaged = false;
+    this.nightVision = false;
+    this.ctx.weapons.root.visible = false;
+    this._applyNightAtmosphere(0.45);
+    this.objectives.set(stage.objective);
+
+    // Patrullas nocturnas con rutas A <-> B y cono de linterna
+    this._patrols = [];
+    for (const p of stage.patrols ?? []) {
+      const e = this.ctx.enemies.spawn(p.type, p.a.x, p.a.z, 1, 0, -1, null, { ground: true });
+      const cone = new THREE.Mesh(
+        this._trackGeo(new THREE.ConeGeometry(1.8, 7.5, 10, 1, true).rotateX(-Math.PI / 2).translate(0, 1.3, 4.2)),
+        this._trackMat(new THREE.MeshBasicMaterial({ color: 0xffe89a, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false }))
+      );
+      e.root.add(cone);
+      this._patrols.push({ enemy: e, a: p.a, b: p.b, toB: true, cone });
+    }
+
+    if (!this._cutsceneEl) {
+      const el = document.createElement('div');
+      el.className = 'story-trailer-overlay';
+      el.innerHTML = `<button type="button" class="st-skip" id="sc-skip">[ESPACIO / ESC] SALTAR CINEMÁTICA ▸</button>`;
+      document.body.appendChild(el);
+      el.querySelector('#sc-skip')?.addEventListener('click', () => this._finishCutscene(stage));
+      this._cutsceneEl = el;
+    }
+    this._cutsceneEl.classList.remove('hidden');
+    this._onCutsceneKey = (e) => {
+      if (e.code === 'Space' || e.code === 'Escape') { e.preventDefault(); this._finishCutscene(stage); }
+    };
+    window.addEventListener('keydown', this._onCutsceneKey);
+  }
+
+  _updateStealth(dt, ctx, stage, promptText) {
+    if (this.subState === 'stealth_cutscene') {
+      this._cutsceneT += dt;
+      const cam = ctx.player.camera;
+      cam.position.set(stage.spawn.x + 3, 2.6, stage.spawn.z + 5);
+      cam.lookAt(stage.spawn.x, 1.2, stage.spawn.z - 8);
+      if (this._cutsceneT >= 4.0) this._finishCutscene(stage);
+      return null;
+    }
+
+    // Visión nocturna opcional [N]
+    if (ctx.input.consumePress('KeyN')) {
+      this.nightVision = !this.nightVision;
+      let nv = document.getElementById('story-nv-overlay');
+      if (!nv) {
+        nv = document.createElement('div');
+        nv.id = 'story-nv-overlay';
+        nv.className = 'story-nv-overlay hidden';
+        document.body.appendChild(nv);
+      }
+      nv.classList.toggle('hidden', !this.nightVision);
+      sfx.uiClick();
+    }
+
+    const pPos = ctx.player.position;
+    // Patrullas + eliminación silenciosa [E] por la espalda
+    for (const pt of this._patrols ?? []) {
+      const e = pt.enemy;
+      if (!e.alive) { pt.cone.visible = false; continue; }
+      const d = Math.hypot(pPos.x - e.position.x, pPos.z - e.position.z);
+      if (d <= 2.4) {
+        promptText = '[E] ELIMINACIÓN SILENCIOSA (CUCHILLO)';
+        if (ctx.input.consumePress('KeyE')) {
+          ctx.enemies.damage(e, 999);
+          pt.cone.visible = false;
+          ctx.ui.toast('BAJA SILENCIOSA', '#7dff6a');
+          continue;
+        }
+      }
+      if (!this.alarmTriggered && (e.hasLOS && d < 14)) {
+        this.alarmTriggered = true;
+        storyDialogue.show({ speaker: 'CENTINELA', faction: 'enemy', text: '¡Intruso! ¡Alarma, refuerzos en camino!', duration: 4.0 });
+        ctx.ui.toast('¡ALARMA ACTIVADA! LLEGAN REFUERZOS', '#ff5544');
+        for (const r of stage.reinforcements ?? []) {
+          ctx.enemies.spawn(r.type, r.x, r.z, 1, 0, 1, null, { ground: true });
+        }
+      }
+    }
+
+    // Objetivo secundario: sabotear antena [E]
+    if (!this.antennaSabotaged && stage.antennaPos) {
+      const da = Math.hypot(pPos.x - stage.antennaPos.x, pPos.z - stage.antennaPos.z);
+      if (da <= 3.5) {
+        promptText = '[E] SABOTEAR ANTENA DE COMUNICACIONES';
+        if (ctx.input.consumePress('KeyE')) {
+          this.antennaSabotaged = true;
+          ctx.ui.toast('ANTENA SABOTEADA · LUZ DEL CAMPAMENTO CORTADA', '#7dff6a');
+          storyDialogue.show({ speaker: 'CAPITÁN (RADIO)', faction: 'us', radio: true, text: 'Buen trabajo. Sin su antena no podrán coordinar refuerzos.', duration: 4.2 });
+        }
+      }
+    }
+
+    if (this.objectives.isReached(pPos)) {
+      document.getElementById('story-nv-overlay')?.remove();
+      if (this.stageIdx + 1 < this.chapter.stages.length) {
+        this._enterStage(this.stageIdx + 1, { teleport: true });
+      } else {
+        ctx.endRun('victory');
+      }
+    }
+    return promptText;
   }
 
   _beginBaseWave(stage) {
@@ -855,6 +970,8 @@ export class StoryModeController {
       promptText = this._updateBaseDefense(dt, ctx, stage, promptText);
     } else if (stage?.kind === 'briefing') {
       promptText = this._updateBriefing(dt, ctx, stage, promptText);
+    } else if (stage?.kind === 'stealth') {
+      promptText = this._updateStealth(dt, ctx, stage, promptText);
     }
 
     // Gritos tácticos enemigos
@@ -1241,6 +1358,7 @@ export class StoryModeController {
     this._onCutsceneKey = null;
     this._cutsceneEl?.remove(); this._cutsceneEl = null;
     document.getElementById('story-gear-modal')?.remove();
+    document.getElementById('story-nv-overlay')?.remove();
     this.ctx?.ui?.showPrompt?.(null);
     if (this.ctx?.weapons?.root) this.ctx.weapons.root.visible = true;
     storyDialogue.clear();

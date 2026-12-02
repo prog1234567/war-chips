@@ -302,5 +302,38 @@ export default {
         { id: 'talk_pil', name: 'ÁGUILA-1', x: 87, z: 95.5, text: 'PILOTO: En cuanto marques el objetivo con el láser, entraré rasante.' },
       ],
     },
+
+    // =========================================================
+    //  FASE 6: INFILTRACIÓN NOCTURNA
+    // =========================================================
+    {
+      id: 'wave_stealth',
+      number: 6,
+      kind: 'stealth',
+      name: 'FASE 6 · INFILTRACIÓN NOCTURNA',
+      spawn: { x: 86, z: 68, yaw: 0.4 },
+      objective: {
+        id: 'obj_stealth',
+        title: 'INFÍLTRATE HASTA LA COLINA DEL PUESTO AA',
+        detail: 'Sigilo opcional ([E] por la espalda · [N] visión nocturna) · Sabotea la antena [E]',
+        type: 'reach',
+        target: { x: 42, y: 1.5, z: -42 },
+        radius: 6.5,
+      },
+      antennaPos: { x: 54, z: -48 },
+      patrols: [
+        { type: 'story_soldier', a: { x: 74, z: 32 }, b: { x: 64, z: 16 } },
+        { type: 'story_soldier', a: { x: 62, z: -12 }, b: { x: 48, z: -20 } },
+        { type: 'story_soldier', a: { x: 52, z: -38 }, b: { x: 40, z: -34 } },
+      ],
+      reinforcements: [
+        { type: 'story_soldier', x: 48, z: -44 },
+        { type: 'story_soldier', x: 56, z: -36 },
+        { type: 'story_grenadier', x: 44, z: -50 },
+      ],
+      openingDialogue: [
+        { speaker: 'CAPITÁN (RADIO)', faction: 'us', radio: true, text: 'Noche cerrada. Avanza al norte, evita los reflectores y sabotea la antena si puedes.', duration: 5.0 },
+      ],
+    },
   ],
 };

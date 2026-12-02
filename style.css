@@ -3377,6 +3377,15 @@ html, body {
   pointer-events: none;
 }
 .chase-hud.hidden { display: none; }
+.story-nv-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(40, 220, 90, 0.14), rgba(8, 50, 18, 0.42));
+  mix-blend-mode: screen;
+}
+.story-nv-overlay.hidden { display: none; }
 .chase-hud.danger {
   border-color: #ff4a3a;
   color: #ff8a75;
