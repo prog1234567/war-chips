@@ -159,7 +159,7 @@ export const ENEMIES = {
       name: 'Soldado enemigo (AK-47)', ai: 'assault',
       health: 105, speed: 4.2, meleeDamage: 12, armor: 0, scale: 1.0,
       uniform: 0x625a3e, vest: 0x423d2b, helmet: 0x4e4833,
-      coins: [0, 0], gear: { pads: true },
+      coins: [0, 0], gear: { pads: true, ak47: true },
       ranged: {
         range: 28,
         preferredRange: 10,
@@ -175,7 +175,7 @@ export const ENEMIES = {
       name: 'Ametrallador (Nido)', ai: 'assault',
       health: 185, speed: 2.3, meleeDamage: 14, armor: 0.15, scale: 1.08,
       uniform: 0x625a3e, vest: 0x423d2b, helmet: 0x4e4833,
-      coins: [0, 0], gear: { bigGun: true, pads: true, heavyHelmet: true },
+      coins: [0, 0], gear: { bigGun: true, pads: true, heavyHelmet: true, ammoBelt: true, ak47: true },
       ranged: {
         range: 34,
         preferredRange: 18,
@@ -191,7 +191,7 @@ export const ENEMIES = {
       name: 'Francotirador (Tejado)', ai: 'sniper',
       health: 90, speed: 2.8, meleeDamage: 10, armor: 0, scale: 1.0,
       uniform: 0x625a3e, vest: 0x423d2b, helmet: 0x4e4833,
-      coins: [0, 0], gear: { longGun: true, optic: true, goggles: true },
+      coins: [0, 0], gear: { longGun: true, optic: true, goggles: true, ghillie: true },
       ranged: { range: 75, preferredRange: 34, fireInterval: 0, burst: 1, burstInterval: 0, damage: 30, bulletSpeed: 135, spread: 0.005, style: 'sniper' },
       sniper: {
         aimTime: 1.9,
@@ -204,7 +204,7 @@ export const ENEMIES = {
       name: 'Granadero', ai: 'grenadier',
       health: 130, speed: 3.6, meleeDamage: 12, armor: 0.05, scale: 1.02,
       uniform: 0x625a3e, vest: 0x423d2b, helmet: 0x4e4833,
-      coins: [0, 0], gear: { tank: true, pads: true },
+      coins: [0, 0], gear: { tank: true, pads: true, satchel: true, ak47: true },
       ranged: null,
       grenade: {
         interval: 4.8,

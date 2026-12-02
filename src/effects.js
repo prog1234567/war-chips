@@ -457,7 +457,11 @@ export class Effects {
     } else {
       this._c.set(color ?? 0x555544);
       this.dust.burst(point, this._c, 0.4, n(2), 0.3, 1, 0.3, 0.6, 0.3);
-      this.debris.burst(point, this._c.multiplyScalar(0.6), 1, n(5), 1, 3.5, 0.3, 0.6, 0.5);
+      if (this.lowViolence) {
+        this.sparks.burst(point, this._spark, 1, n(4), 1.2, 3.2, 0.1, 0.25, 0.4);
+      } else {
+        this.debris.burst(point, this._c.set(0x7a1616), 0.85, n(3), 0.9, 2.8, 0.25, 0.5, 0.4);
+      }
     }
   }
 

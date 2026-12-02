@@ -421,7 +421,8 @@ export class EnemyManager {
     const dealt = Math.max(1, Math.round(amt * (1 - armor)));
     enemy.health -= dealt;
     enemy.flash = CONFIG.enemies.hitFlashTime;
-    enemy.soldier.hit((blocked ? 0.2 : 0.6) / enemy.cfg.scale);
+    const side = (dirX * Math.cos(enemy.yaw) - dirZ * Math.sin(enemy.yaw));
+    enemy.soldier.hit((blocked ? 0.2 : 0.6) / enemy.cfg.scale, side);
     if (enemy.cfg.cloak) enemy.revealT = enemy.cfg.cloak.revealTime;
     if (enemy.health <= 0) {
       this.kill(enemy, dirX, dirZ);
@@ -714,7 +715,7 @@ export class EnemyManager {
 
       e.flash -= dt;
       e.soldier.setFlash(e.flash > 0);
-      e.soldier.animate(dt, e.moveSpeed, !e.cfg.ranged);
+      e.soldier.animate(dt, e.moveSpeed, !e.cfg.ranged, { crouching: e.coverT > 0 });
 
       // Contacto cuerpo a cuerpo (los drones no)
       if (e.flying || e.meleeDamage <= 0 || e.stunT > 0) continue;

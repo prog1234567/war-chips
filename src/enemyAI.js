@@ -420,6 +420,7 @@ function grenadier(e, c) {
     const v = e.hasLOS ? c.player.velocity : { x: 0, z: 0 };
     const lead = g.flightTime * 0.6;
     e.soldier.fire();
+    e.soldier.triggerThrow?.();
     c.m.onThrowGrenade?.(e, c.px + v.x * lead, c.pz + v.z * lead, g);
   }
 }

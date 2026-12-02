@@ -4,26 +4,18 @@
 // =============================================================
 
 import chapter01 from './chapter01.js';
+import chapter02 from './chapter02.js';
 
 const CHAPTERS = [
   chapter01,
-  {
-    id: 'chapter02',
-    number: 2,
-    title: 'EXTRACCIÓN FALLIDA',
-    missionName: 'La carretera',
-    subtitle: 'CAPÍTULO 2 · PRÓXIMAMENTE',
-    description: 'Ábrete paso entre el convoy enemigo hacia el punto de extracción al norte de la estepa.',
-    status: 'locked',
-    badge: 'PRÓXIMAMENTE',
-  },
+  chapter02,
   {
     id: 'chapter03',
     number: 3,
-    title: 'EL BÚNKER',
-    missionName: 'Instalación 7',
+    title: 'EL PUESTO ANTIAÉREO',
+    missionName: 'Batería Noreste',
     subtitle: 'CAPÍTULO 3 · PRÓXIMAMENTE',
-    description: 'Descubre qué oculta la base subterránea bajo la estepa kazaja.',
+    description: 'Asalta el puesto de defensa antiaérea que derribó al Equipo Bravo en la estepa.',
     status: 'locked',
     badge: 'PRÓXIMAMENTE',
   },

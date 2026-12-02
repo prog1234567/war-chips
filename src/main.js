@@ -556,6 +556,7 @@ function applySetting(key, value) {
     case 'quality': applyQuality(value); break;
     case 'showFps': ui.setFps(value, currentFps); break;
     case 'reduceFlashes': document.body.classList.toggle('reduce-flashes', Boolean(value)); break;
+    case 'lowViolence': effects.lowViolence = Boolean(value); break;
   }
 }
 
@@ -1337,6 +1338,11 @@ enemies.onStatusFx = (e, kind) => {
  */
 function hurtPlayer(amount, knockX = 0, knockZ = 0, knockForce = 0) {
   if (!fsm.is(STATES.PLAYING) || player.isDead) return;
+  if (game.modeId === 'story' && storyMode.subState?.endsWith('cutscene')) return;
+  if (game.modeId === 'story' && storyMode.playerVehicle?.occupied) {
+    storyMode.playerVehicle.damage(amount);
+    return;
+  }
   if (game.modeId === 'coop' && coopSync.localStatus !== 'alive') return;
   // No recibes daño mientras juegas a la tragaperras o eliges mejora (el juego está "pausado")
   if (slots.busy || perkPicker.isOpen) return;
@@ -2507,7 +2513,11 @@ function updatePlaying(dt) {
   player.speedMul = (buffs.has('speed') ? CONFIG.buffs.speed.multiplier : 1) * perks.stats.moveSpeedMul;
   player.regenBonus = perks.stats.regen + (buffs.has('regenBoost') ? CONFIG.buffs.regenBoost.regen : 0);
 
-  player.update(gameDt, world);
+  const inStoryCutscene = game.modeId === 'story' && storyMode.subState?.endsWith('cutscene');
+  const driving = game.modeId === 'story' && storyMode.playerVehicle?.occupied;
+  if (!driving && !inStoryCutscene) {
+    player.update(gameDt, world);
+  }
 
   // Cámara de espectador si el jugador murió en cooperativo
   let spectateName = '';
@@ -2546,7 +2556,9 @@ function updatePlaying(dt) {
   const enemyHitboxes = isCoopClient ? coopSync.getRemoteEnemyBodies() : enemies.bodies;
   for (let i = 0; i < enemyHitboxes.length; i++) _rayTargets.push(enemyHitboxes[i]);
   for (let i = 0; i < world.solidMeshes.length; i++) _rayTargets.push(world.solidMeshes[i]);
-  weapons.update(gameDt, input, _rayTargets, player, !cantAct);
+  if (!driving && !inStoryCutscene) {
+    weapons.update(gameDt, input, _rayTargets, player, !cantAct);
+  }
   if (!fsm.is(STATES.PLAYING)) return; // una explosión propia puede haber matado al jugador
 
   // Reanimación en cooperativo (mantener E cerca de un aliado derribado)
@@ -2857,6 +2869,10 @@ function frame() {
     aiDebug.enabled = on;
     aiDebug.root.visible = on;
     ui.toast(on ? 'DEBUG COLISIONES + NAV: ON' : 'DEBUG COLISIONES + NAV: OFF', '#7dff6a');
+  }
+  if (CONFIG.debug.enabled && input.consumePress(CONFIG.debug.vehicleTestKey ?? 'F6')) {
+    storyMode.clearCheckpoint();
+    fsm.set(STATES.PLAYING, { modeId: 'story', chapterId: 'chapter01', vehicleTest: true, restart: true });
   }
   if (activeTrailer) {
     audioKeys();

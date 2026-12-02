@@ -53,6 +53,7 @@ const FLAT_PADS = [
   { x: 58, z: -58, rx: 9, rz: 9 },     // Puesto AA
   { x: 52, z: 36, rx: 7, rz: 7 },      // Yurta E
   { x: -64, z: 48, rx: 7, rz: 7 },     // Yurta O
+  { x: 24, z: 52, rx: 14, rz: 12 },    // Mini Base Amiga (Oleadas 3-4)
 ];
 
 export function steppeHeightAt(x, z) {
@@ -323,6 +324,8 @@ export default {
     trench_south: { x: -2, z: 42, heading: 0.25, label: 'Trinchera Sur' },
     camp_east: { x: 48, z: -42, heading: -0.4, label: 'Campamento Este' },
     village_north: { x: 10, z: -26, heading: 0.1, label: 'Cruce Norte' },
+    chase_road: { x: 4, z: -4, heading: 0, label: 'Carretera de la Aldea' },
+    base_perimeter: { x: 24, z: 34, heading: 0.1, label: 'Perímetro de la Base' },
   },
 
   spawns: {
@@ -710,6 +713,64 @@ export default {
     w.box(aaBarrels, 0.16, 0.16, 3.4, mats.tinRoof, -0.25, 0.4, 0.9).rotation.x = -0.55;
     w.box(aaBarrels, 0.16, 0.16, 3.4, mats.tinRoof, 0.25, 0.4, 0.9).rotation.x = -0.55;
 
+    // =========================================================
+    //  MINI BASE AMIGA (x = 24, z = 52) — Oleadas 2 (llegada), 3 y 4
+    // =========================================================
+    const bx = 24, bz = 52;
+    const by = steppeHeightAt(bx, bz);
+    // Muros de sacos perimetrales (puerta norte abierta en bx = 24, z = 44)
+    w.sandbags(bx - 6.5, bz - 8, 7, 0, 3);
+    w.sandbags(bx + 6.5, bz - 8, 7, 0, 3);
+    w.sandbags(bx, bz + 8, 20, 0, 3);
+    w.sandbags(bx - 10, bz, 16, Math.PI / 2, 3);
+    w.sandbags(bx + 10, bz, 16, Math.PI / 2, 3);
+    // Torre de vigilancia, tiendas, cobertizo con camión, antena y alambradas
+    w.watchtower(bx + 7.5, bz + 5.5);
+    w.tent(bx - 6, bz + 2, 0.2, 0x4b573b);
+    w.tent(bx + 5, bz + 3, -0.2, 0x4b573b);
+    w.truck(bx + 4.5, bz - 3, 0.1);
+    addWall(w, mats.rust, bx - 7.5, by + 4.5, bz + 6, 0.3, 9.0, 0.3, 'metal');
+    for (let ax = -9; ax <= 9; ax += 3) {
+      w.box(w.root, 0.08, 1.0, 0.08, mats.rust, bx + ax, by + 0.5, bz - 9.2);
+    }
+    // Depósito de munición (21, 52) y caja de botiquines (26, 52)
+    addWall(w, mats.olive, bx - 3, by + 0.45, bz, 1.5, 0.9, 1.0, 'metal');
+    addWall(w, mats.plaster, bx + 2, by + 0.4, bz, 1.1, 0.8, 0.8, 'wood');
+    // Nido de ametralladora fijo (20, 44.5)
+    const mgPed = w.box(w.root, 0.5, 1.1, 0.5, mats.rust, bx - 4, by + 0.55, bz - 7.3);
+    const mgGun = w.box(w.root, 0.16, 0.18, 1.35, mats.metalDoor, bx - 4, by + 1.25, bz - 7.6);
+    mgPed.userData.surface = 'metal';
+    // Barricada/puerta principal de la base (cerrable/reforzable con E)
+    const gateMesh = w.box(w.root, 5.2, 1.5, 0.4, mats.darkWood, bx, by + 0.75, bz - 8);
+    gateMesh.visible = false;
+    const gateCol = {
+      minX: bx - 2.6, maxX: bx + 2.6,
+      minY: 99, maxY: 100,
+      minZ: bz - 8.25, maxZ: bz - 7.75,
+      surface: 'wood',
+    };
+    w.colliders.push(gateCol);
+    w.miniBase = {
+      center: { x: bx, y: by, z: bz },
+      gate: { x: bx, y: by, z: bz - 8 },
+      ammoDepot: { x: bx - 3, y: by, z: bz },
+      medkitCrate: { x: bx + 2, y: by, z: bz },
+      mgNest: { x: bx - 4, y: by, z: bz - 7.3, gunMesh: mgGun },
+      gateMesh,
+      gateCol,
+      gateClosed: false,
+      setGate(closed) {
+        this.gateClosed = closed;
+        gateMesh.visible = closed;
+        gateCol.minY = closed ? by : 99;
+        gateCol.maxY = closed ? by + 1.5 : 100;
+      },
+      allyPositions: [
+        { x: bx - 2, z: bz - 5.5 },
+        { x: bx + 3, z: bz - 5.5 },
+      ],
+    };
+
     const addDestructibleOutpost = (id, name, dx, dz) => {
       const dy = steppeHeightAt(dx, dz);
       const intactGroup = new THREE.Group();
@@ -965,6 +1026,7 @@ export default {
     w.destructibleZones = [];
     w.breakableCovers = [];
     w._grassUniforms = [];
+    w.miniBase = null;
     w.releaseOwned();
   },
 };

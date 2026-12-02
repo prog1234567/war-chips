@@ -77,6 +77,7 @@ function sanitizeSettings(s) {
   out.mapOrder = src.mapOrder === 'random' || src.mapOrder === 'fixed' ? src.mapOrder : d.mapOrder;
   out.reduceFlashes = typeof src.reduceFlashes === 'boolean' ? src.reduceFlashes : d.reduceFlashes;
   out.reduceShake = typeof src.reduceShake === 'boolean' ? src.reduceShake : d.reduceShake;
+  out.lowViolence = typeof src.lowViolence === 'boolean' ? src.lowViolence : d.lowViolence;
   return out;
 }
 

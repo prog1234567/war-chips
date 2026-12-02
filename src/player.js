@@ -86,7 +86,7 @@ export class Player {
   /** Teletransporta al jugador a un punto de aparición sin tocar salud, armas ni fichas. */
   placeAt(spawn) {
     if (!spawn) return;
-    this.position.set(spawn.x ?? 0, 0, spawn.z ?? 0);
+    this.position.set(spawn.x ?? 0, spawn.y ?? 0, spawn.z ?? 0);
     this.velocity.set(0, 0, 0);
     this.yaw = spawn.yaw ?? 0;
     this.pitch = 0;

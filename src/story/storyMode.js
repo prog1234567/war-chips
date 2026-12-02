@@ -1,8 +1,10 @@
 // =============================================================
 //  Controlador de Modo Historia (src/story/storyMode.js)
-//  Campaña por tramos con puntos de control automáticos, objetivos 3D,
-//  botiquines y munición por tramo, puertas atrancables, detalles narrativos,
-//  aviación, bombardeos y designador láser en el tramo final.
+//  4 Oleadas con historia:
+//   1. La Casa (5 soldados AK-47)
+//   2. Rescate de Miller (pausa, recogida [E], cinemática saltable, persecución y llegada)
+//   3. Defensa de la Mini Base I (preparación, aliados, nido MG, ariete)
+//   4. Defensa de la Mini Base II (resistir 90 s hasta el apoyo aéreo)
 // =============================================================
 
 import * as THREE from 'three';
@@ -13,9 +15,14 @@ import { storyDialogue } from './dialogue.js';
 import { StoryAircraft } from './aircraft.js';
 import { StoryAirstrikes } from './airstrikes.js';
 import { StoryObjectives } from './objectives.js';
-import { getAudioCtx, getSfxGain } from '../audio.js';
+import { PlayerVehicle } from '../vehicles/playerVehicle.js';
+import { ChaseVehicles } from '../vehicles/chaseVehicles.js';
+import { Soldier } from '../soldier.js';
+import { getAudioCtx, getSfxGain, sfx } from '../audio.js';
 
 const _rayDir = new THREE.Vector3();
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
 
 export class StoryModeController {
   constructor() {
@@ -25,7 +32,7 @@ export class StoryModeController {
     this.ctx = null;
 
     this.stageIdx = 0;
-    this.checkpoint = null; // { stageIdx, health, mag, reserve, medkits, medkitsUsed, kills, elapsed, shotsFired, shotsHit, designatorUses, designatorUsed }
+    this.checkpoint = null;
 
     this.elapsed = 0;
     this.stunT = 0;
@@ -40,7 +47,7 @@ export class StoryModeController {
     this.shotsFired = 0;
     this.shotsHit = 0;
 
-    // Botiquines y designador aéreo
+    // Recursos
     this.medkits = 0;
     this.medkitsUsed = 0;
     this.medkitChannelT = 0;
@@ -49,11 +56,30 @@ export class StoryModeController {
     this.designatorUsed = 0;
     this.designatorCd = 0;
 
-    // Pickups, props narrativos y triggers del tramo activo
-    this._pickups = [];
-    this._storyProps = [];
-    this._triggerDone = false;
+    // Oleada 2: Rescate y persecución
+    this.subState = ''; // 'find_miller' | 'rescue_cutscene' | 'chase' | 'arrival_cutscene' | 'prep' | 'combat'
+    this._millerMesh = null;
+    this._millerHoldT = 0;
+    this._millerFound = false;
+    this._cutsceneT = 0;
+    this._cutsceneEl = null;
+    this._chaseAirstrikeDone = false;
+    this._millerCommentT = 8.0;
+    this._millerCommentIdx = 0;
+    this._carStatus = 'INTACTO';
 
+    // Oleadas 3-4: Mini Base Amiga
+    this.baseHealth = 400;
+    this.baseMaxHealth = 400;
+    this.prepTimer = 0;
+    this.airSupportTimer = -1;
+    this.mountedMg = false;
+    this._mgFireT = 0;
+    this._allies = [];
+    this._ramVehicles = null;
+    this._baseCrateUsed = false;
+
+    this._pickups = [];
     this._geos = [];
     this._mats = [];
     this._stunEl = null;
@@ -63,8 +89,12 @@ export class StoryModeController {
     this.aircraft = null;
     this.airstrikes = null;
     this.objectives = null;
+    this.playerVehicle = null;
+    this.chaseVehicles = null;
+    this._testRace = null;
     this._distantSfxT = 8.0;
     this._windNodes = null;
+    this._onCutsceneKey = null;
   }
 
   _trackGeo(g) { this._geos.push(g); return g; }
@@ -81,7 +111,6 @@ export class StoryModeController {
     this.chapter = getChapter(chapterId);
     this.cfg = CONFIG.story[this.chapter.id] ?? CONFIG.story.chapter01;
 
-    // Sincronizar colores de facción enemiga para todos los tipos story_*
     const ef = getFaction(this.chapter.enemyFaction || 'enemy');
     for (const key of ['story_soldier', 'story_mg', 'story_sniper', 'story_grenadier']) {
       const tc = CONFIG.enemies.types[key];
@@ -119,6 +148,8 @@ export class StoryModeController {
       this.medkitsUsed = cp.medkitsUsed;
       this.designatorUses = cp.designatorUses;
       this.designatorUsed = cp.designatorUsed;
+      this.baseHealth = cp.baseHealth ?? (this.cfg.baseMaxHealth ?? 400);
+      this.baseMaxHealth = this.cfg.baseMaxHealth ?? 400;
       ctx.player.health = cp.health;
       ctx.weapons.reset(this.chapter.rules?.startWeapon ?? 'rifle');
       if (ctx.weapons.current) {
@@ -136,6 +167,9 @@ export class StoryModeController {
       this.medkitsUsed = 0;
       this.designatorUses = this.cfg.designatorUses ?? 2;
       this.designatorUsed = 0;
+      this.baseMaxHealth = this.cfg.baseMaxHealth ?? 400;
+      this.baseHealth = this.baseMaxHealth;
+      this._carStatus = 'INTACTO';
       ctx.player.health = this.cfg.playerStartHealth;
       ctx.weapons.reset(this.chapter.rules?.startWeapon ?? 'rifle');
       if (ctx.weapons.current) {
@@ -147,28 +181,41 @@ export class StoryModeController {
     }
 
     ctx.ui.setHealth(ctx.player.health, ctx.player.maxHealth);
-    this._enterStage(startStage, { teleport: startStage > 0 || useCp });
+    if (options?.vehicleTest) {
+      this._startVehicleTest(ctx);
+      return;
+    }
+    const resumeChase = useCp && this.checkpoint?.subState === 'chase';
+    this._enterStage(startStage, { teleport: startStage > 0 || useCp, resumeChase });
   }
 
-  _enterStage(idx, { teleport = false } = {}) {
-    const stages = this.chapter.stages ?? [];
-    const stage = stages[idx];
-    if (!stage) return;
+  _startVehicleTest(ctx) {
+    this.stunT = 0;
+    this._updateStunOverlay();
+    this.playerVehicle = new PlayerVehicle(ctx);
+    this.playerVehicle.spawn(-34, 12, 0.2);
+    this.playerVehicle.enter();
+    this.chaseVehicles = new ChaseVehicles(ctx);
+    this.chaseVehicles.start(['jeep', 'technical', 'buggy'], this.playerVehicle);
 
-    this.stageIdx = idx;
-    this.waveIdx = 0;
-    this.waveSpawned = false;
-    this.stageClearing = false;
-    this.endingTriggered = false;
-    this._triggerDone = false;
-    this.waveTimer = stage.waves?.[0]?.delay ?? 1.5;
-    if (stage.unlockDesignator) this.designatorUnlocked = true;
+    const waypoints = [
+      { id: 'wp1', title: 'ENTRADA DE LA ALDEA', detail: 'Atraviesa el cruce oeste', type: 'reach', target: { x: -18, y: 1.5, z: -4 }, radius: 7 },
+      { id: 'wp2', title: 'PLAZA CENTRAL', detail: 'Cruza la plaza hacia el este', type: 'reach', target: { x: 12, y: 1.5, z: -4 }, radius: 7 },
+      { id: 'wp3', title: 'CAMINO ESTE', detail: 'Rodea las casas y gira al sur', type: 'reach', target: { x: 38, y: 1.5, z: 10 }, radius: 8 },
+      { id: 'wp4', title: 'MINI BASE ALIADA (META)', detail: 'Llega a la puerta de la base', type: 'reach', target: { x: 24, y: 1.5, z: 44 }, radius: 8 },
+    ];
+    this._testRace = { waypoints, idx: 0 };
+    this.objectives.set(waypoints[0]);
+    ctx.ui.toast('CARRERA DE PRUEBA: ¡ESCAPA DE LOS 3 PERSEGUIDORES!', '#f2c14e');
+    this._updateStoryHud();
+  }
 
-    // Guardar checkpoint automático al empezar el tramo
+  _saveCheckpoint(subState = '') {
     const w = this.ctx.weapons.current;
     this.checkpoint = {
-      stageIdx: idx,
-      health: Math.max(30, Math.round(this.ctx.player.health)),
+      stageIdx: this.stageIdx,
+      subState,
+      health: Math.max(35, Math.round(this.ctx.player.health)),
       mag: w ? w.mag : this.cfg.startMagAmmo,
       reserve: w ? (this.ctx.weapons.ammo[w.def.ammo] ?? 0) : this.cfg.startReserveAmmo,
       medkits: this.medkits,
@@ -179,30 +226,56 @@ export class StoryModeController {
       shotsHit: this.shotsHit,
       designatorUses: this.designatorUses,
       designatorUsed: this.designatorUsed,
+      baseHealth: this.baseHealth,
     };
+  }
 
-    if (teleport && stage.spawn) {
+  _enterStage(idx, { teleport = false, resumeChase = false } = {}) {
+    const stages = this.chapter.stages ?? [];
+    const stage = stages[idx];
+    if (!stage) return;
+
+    this.stageIdx = idx;
+    this.waveIdx = 0;
+    this.waveSpawned = false;
+    this.stageClearing = false;
+    this.endingTriggered = false;
+    this.mountedMg = false;
+    this.airSupportTimer = -1;
+    this.prepTimer = 0;
+    this.waveTimer = stage.waves?.[0]?.delay ?? 1.5;
+
+    this._clearStageObjects();
+    this.playerVehicle?.dispose(); this.playerVehicle = null;
+    this.chaseVehicles?.dispose(); this.chaseVehicles = null;
+    this._ramVehicles?.dispose(); this._ramVehicles = null;
+    this._clearAllies();
+
+    this._saveCheckpoint(resumeChase ? 'chase' : '');
+
+    if (teleport && stage.spawn && !resumeChase) {
       this.ctx.player.placeAt(stage.spawn);
     }
 
-    // Limpiar pickups/props del tramo anterior y crear los nuevos
-    this._clearStageObjects();
-    if (idx === 0 && this.chapter.rules?.hasInitialMedkitOnTable && this.ctx.world.currentMap?.medkitSpawn) {
-      const sp = this.ctx.world.currentMap.medkitSpawn;
-      this._spawnPickup({ kind: 'medkit', x: sp.x, y: sp.y, z: sp.z });
+    if (stage.kind === 'combat') {
+      this.subState = 'combat';
+      if (idx === 0 && this.chapter.rules?.hasInitialMedkitOnTable && this.ctx.world.currentMap?.medkitSpawn) {
+        const sp = this.ctx.world.currentMap.medkitSpawn;
+        this._spawnPickup({ kind: 'medkit', x: sp.x, y: sp.y, z: sp.z });
+      }
+      this.objectives.set(stage.objective);
+    } else if (stage.kind === 'rescue_chase') {
+      if (resumeChase) {
+        this._beginChase(stage);
+      } else {
+        this._beginFindMiller(stage);
+      }
+    } else if (stage.kind === 'base_defense' || stage.kind === 'base_survival') {
+      this._beginBaseWave(stage);
     }
-    for (const p of stage.pickups ?? []) this._spawnPickup(p);
-    for (const sp of stage.storyProps ?? []) this._spawnStoryProp(sp);
 
-    this.objectives.set(stage.objective);
-    if (stage.openingDialogue?.length) {
+    if (stage.openingDialogue?.length && !resumeChase) {
       storyDialogue.playSequence(stage.openingDialogue);
-    }
-    if (stage.onEnterFlyby) {
-      this.aircraft?.spawnFlyby(stage.onEnterFlyby);
-    }
-    if (stage.onEnterAirstrike) {
-      this.airstrikes?.triggerScripted(stage.onEnterAirstrike);
     }
 
     this.ctx.ui.setWave(idx + 1);
@@ -212,11 +285,166 @@ export class StoryModeController {
     this._updateStoryHud();
   }
 
+  // =========================================================
+  //  OLEADA 2: RESCATE DE MILLER Y PERSECUCIÓN
+  // =========================================================
+  _beginFindMiller(stage) {
+    this.subState = 'find_miller';
+    this._millerFound = false;
+    this._millerHoldT = 0;
+    this._chaseAirstrikeDone = false;
+
+    // Modelo de Miller herido en el suelo + todoterreno cercano
+    const mp = stage.millerPos;
+    const my = this.ctx.world.rampHeightAt(mp.x, mp.z);
+    const g = new THREE.Group();
+    const uMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x4b573b, roughness: 0.9 }));
+    const hMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x3e4733, roughness: 0.8 }));
+    const torso = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.45, 0.55, 0.28)), uMat);
+    torso.position.y = 0.28;
+    torso.rotation.x = -0.5;
+    const head = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.24, 0.24, 0.24)), hMat);
+    head.position.set(0, 0.56, -0.15);
+    g.add(torso, head);
+    g.position.set(mp.x, my, mp.z);
+    this.ctx.scene.add(g);
+    this._millerMesh = g;
+
+    this.playerVehicle = new PlayerVehicle(this.ctx);
+    this.playerVehicle.spawn(stage.carPos.x, stage.carPos.z, stage.carPos.yaw);
+    this.objectives.set(stage.objectiveFindMiller);
+  }
+
+  _startCutscene(kind, stage) {
+    this.subState = kind;
+    this._cutsceneT = 0;
+    this.ctx.weapons.root.visible = false;
+    this.ctx.ui.showPrompt(null);
+
+    if (!this._cutsceneEl) {
+      const el = document.createElement('div');
+      el.className = 'story-trailer-overlay';
+      el.innerHTML = `<button type="button" class="st-skip" id="sc-skip">[ESPACIO / ESC] SALTAR CINEMÁTICA ▸</button>`;
+      document.body.appendChild(el);
+      el.querySelector('#sc-skip')?.addEventListener('click', () => this._finishCutscene(stage));
+      this._cutsceneEl = el;
+    }
+    this._cutsceneEl.classList.remove('hidden');
+
+    this._onCutsceneKey = (e) => {
+      if (e.code === 'Space' || e.code === 'Escape') {
+        e.preventDefault();
+        this._finishCutscene(stage);
+      }
+    };
+    window.addEventListener('keydown', this._onCutsceneKey);
+
+    if (kind === 'rescue_cutscene') {
+      storyDialogue.playSequence([
+        { speaker: 'CABO MILLER', faction: 'us', text: 'Déjame, Bravo-2... os voy a retrasar...', duration: 3.2 },
+        { speaker: 'BRAVO-2', faction: 'us', text: 'Ni hablar. Subimos al coche y nos vamos de aquí.', duration: 3.2 },
+      ]);
+    } else if (kind === 'arrival_cutscene') {
+      storyDialogue.playSequence([
+        { speaker: 'VIGÍA ALIADO', faction: 'us', text: '¡Abrid la puerta! ¡Viene Bravo-2 con un herido!', duration: 3.0 },
+        { speaker: 'MÉDICO ALIADO', faction: 'us', text: '¡Sacadlo del coche! Nosotros nos encargamos de Miller.', duration: 3.2 },
+      ]);
+    }
+  }
+
+  _finishCutscene(stage) {
+    window.removeEventListener('keydown', this._onCutsceneKey);
+    this._onCutsceneKey = null;
+    this._cutsceneEl?.classList.add('hidden');
+    storyDialogue.clear();
+
+    if (this.subState === 'rescue_cutscene') {
+      if (this._millerMesh) {
+        this.ctx.scene.remove(this._millerMesh);
+        this._millerMesh = null;
+      }
+      this._beginChase(stage);
+    } else if (this.subState === 'arrival_cutscene') {
+      this.playerVehicle?.dispose(); this.playerVehicle = null;
+      this.chaseVehicles?.dispose(); this.chaseVehicles = null;
+      this._enterStage(this.stageIdx + 1, { teleport: true });
+    }
+  }
+
+  _beginChase(stage) {
+    this.subState = 'chase';
+    this._chaseAirstrikeDone = false;
+    this._millerCommentT = 6.0;
+    this._millerCommentIdx = 0;
+
+    if (!this.playerVehicle?.active) {
+      this.playerVehicle = new PlayerVehicle(this.ctx);
+      this.playerVehicle.spawn(stage.carPos.x, stage.carPos.z, stage.carPos.yaw);
+    }
+    this.playerVehicle.enter();
+    this.chaseVehicles = new ChaseVehicles(this.ctx);
+    this.chaseVehicles.start(stage.pursuers ?? ['jeep', 'technical', 'buggy'], this.playerVehicle);
+    this.objectives.set(stage.objectiveReachBase);
+    this._saveCheckpoint('chase'); // checkpoint automático al empezar la persecución
+    this.ctx.ui.toast('¡CONDUCE HASTA LA MINI BASE ALIADA!', '#f2c14e');
+  }
+
+  // =========================================================
+  //  OLEADAS 3 Y 4: DEFENSA DE LA MINI BASE
+  // =========================================================
+  _beginBaseWave(stage) {
+    this.subState = stage.hasPrep ? 'prep' : 'combat';
+    this.prepTimer = stage.hasPrep ? (this.cfg.prepTime ?? 16) : 0;
+    this.airSupportTimer = stage.airSupportWait ?? -1;
+    this._baseCrateUsed = false;
+    this.ctx.weapons.root.visible = true;
+
+    // Aliados defensores dentro de la base
+    const mb = this.ctx.world.miniBase;
+    if (mb) {
+      const us = getFaction('us');
+      const allyCfg = {
+        ...CONFIG.enemies.types.story_soldier,
+        uniform: us.colors.uniform, vest: us.colors.vest, helmet: us.colors.helmet,
+        gear: { pads: true },
+      };
+      for (const ap of mb.allyPositions) {
+        const s = new Soldier('story_ally', allyCfg);
+        const y = this.ctx.world.rampHeightAt(ap.x, ap.z);
+        s.root.position.set(ap.x, y, ap.z);
+        s.root.rotation.y = Math.PI;
+        this.ctx.scene.add(s.root);
+        this._allies.push({ soldier: s, hp: 140, fireT: 0.6, alive: true });
+      }
+    }
+
+    this.objectives.set(stage.objective);
+    if (!stage.hasPrep && stage.ramVehicle) {
+      this._spawnRamVehicle(stage.ramVehicle);
+    }
+  }
+
+  _spawnRamVehicle(rv) {
+    this._ramVehicles?.dispose();
+    this._ramVehicles = new ChaseVehicles(this.ctx);
+    this._ramVehicles.active = true;
+    this._ramVehicles.spawnOne(rv.kind, rv.x, rv.z, rv.yaw);
+  }
+
+  _clearAllies() {
+    for (const a of this._allies) {
+      this.ctx?.scene?.remove(a.soldier.root);
+    }
+    this._allies.length = 0;
+  }
+
   _clearStageObjects() {
+    if (this._millerMesh) {
+      this.ctx?.scene?.remove(this._millerMesh);
+      this._millerMesh = null;
+    }
     for (const p of this._pickups) this.ctx?.scene?.remove(p.mesh);
     this._pickups.length = 0;
-    for (const sp of this._storyProps) this.ctx?.scene?.remove(sp.mesh);
-    this._storyProps.length = 0;
   }
 
   _spawnPickup(p) {
@@ -247,31 +475,6 @@ export class StoryModeController {
       this.ctx.scene.add(mesh);
       this._pickups.push({ kind: 'ammo', amount: p.amount ?? 16, mesh, auto: true });
     }
-  }
-
-  _spawnStoryProp(sp) {
-    if (!this.ctx?.scene) return;
-    const g = new THREE.Group();
-    if (sp.kind === 'ally') {
-      const uMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x4b573b, roughness: 0.9 }));
-      const hMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x3e4733, roughness: 0.8 }));
-      const torso = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.45, 0.55, 0.28)), uMat);
-      torso.position.y = 0.32;
-      torso.rotation.x = -0.3;
-      const head = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.24, 0.24, 0.24)), hMat);
-      head.position.set(0, 0.68, -0.08);
-      g.add(torso, head);
-    } else {
-      const mMat = this._trackMat(new THREE.MeshStandardMaterial({
-        color: 0xd8cba8, emissive: new THREE.Color(0x5577aa), emissiveIntensity: 0.35,
-      }));
-      const sheet = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.55, 0.04, 0.4)), mMat);
-      sheet.position.y = 0.08;
-      g.add(sheet);
-    }
-    g.position.set(sp.x, 0, sp.z);
-    this.ctx.scene.add(g);
-    this._storyProps.push({ ...sp, mesh: g, triggered: false });
   }
 
   onWeaponFire() {
@@ -379,16 +582,18 @@ export class StoryModeController {
         ? `<span class="sh-ready">[H] BOTIQUÍN (${this.medkits})</span>`
         : `<span class="sh-none">SIN BOTIQUINES</span>`;
 
-    const desText = this.designatorUnlocked
-      ? (this.designatorCd > 0
-        ? `<span class="sh-none"> | [T] DESIGNADOR (${Math.ceil(this.designatorCd)}s)</span>`
-        : `<span class="sh-ready"> | [T] DESIGNADOR (${this.designatorUses})</span>`)
-      : '';
+    let extra = '';
+    if (stage?.kind === 'base_defense' || stage?.kind === 'base_survival') {
+      const pct = Math.max(0, Math.round((this.baseHealth / this.baseMaxHealth) * 100));
+      extra += ` | <span class="${pct < 35 ? 'sh-none' : 'sh-ready'}">BASE: ${pct}%</span>`;
+      if (this.subState === 'prep') extra += ` | <span class="sh-using">PREP: ${Math.ceil(this.prepTimer)}s</span>`;
+      if (this.airSupportTimer > 0) extra += ` | <span class="sh-using">APOYO AÉREO: ${Math.ceil(this.airSupportTimer)}s</span>`;
+    }
 
     this._hudEl.innerHTML = `
       <div class="sh-title">${stage?.name ?? this.chapter.subtitle}</div>
       ${obj ? `<div class="sh-obj">▸ ${obj.title}</div>` : ''}
-      <div class="sh-row">${medText}${desText}</div>
+      <div class="sh-row">${medText}${extra}</div>
     `;
   }
 
@@ -402,25 +607,6 @@ export class StoryModeController {
     this._hintEl.classList.remove('hidden');
   }
 
-  _useDesignator(ctx) {
-    if (!this.designatorUnlocked || this.designatorUses <= 0 || this.designatorCd > 0) return;
-    ctx.player.camera.getWorldDirection(_rayDir);
-    const origin = ctx.player.camera.position;
-    if (_rayDir.y >= -0.04) {
-      ctx.ui.toast('APUNTA AL SUELO PARA DESIGNAR OBJETIVO', '#ffb070');
-      return;
-    }
-    const t = -origin.y / _rayDir.y;
-    const dist = Math.min(75, Math.max(6, t));
-    const tx = origin.x + _rayDir.x * dist;
-    const tz = origin.z + _rayDir.z * dist;
-
-    this.designatorUses--;
-    this.designatorUsed++;
-    this.designatorCd = this.cfg.designatorCooldown ?? 14;
-    this.airstrikes?.triggerScripted({ x: tx, z: tz, heading: ctx.player.yaw, label: 'ZONA DESIGNADA' });
-  }
-
   update(dt, ctx) {
     if (!this.active) return;
     this.elapsed += dt;
@@ -429,7 +615,7 @@ export class StoryModeController {
     this.airstrikes?.update(dt);
     this.objectives?.update(dt, ctx.player.position);
 
-    // Atajo de depuración para saltar directamente a Tramo 1..4
+    // Atajo de depuración 1-4 para saltar a cualquier oleada
     if (CONFIG.debug.enabled) {
       for (let i = 0; i < (this.chapter.stages?.length ?? 0); i++) {
         if (ctx.input.consumePress(`Digit${i + 1}`)) {
@@ -440,7 +626,6 @@ export class StoryModeController {
       }
     }
 
-    // Disparos lejanos de ambiente
     this._distantSfxT -= dt;
     if (this._distantSfxT <= 0) {
       this._distantSfxT = 7 + Math.random() * 11;
@@ -451,19 +636,35 @@ export class StoryModeController {
       this.stunT = Math.max(0, this.stunT - dt);
       this._updateStunOverlay();
     }
-    if (this.designatorCd > 0) this.designatorCd = Math.max(0, this.designatorCd - dt);
-
-    // Atardecer que oscurece progresivamente con el avance del capítulo
     if (ctx.world.sunLight) {
       const dusk = Math.max(0.5, 1.0 - (this.stageIdx * 0.12 + this.elapsed / 420));
       ctx.world.sunLight.intensity = (ctx.world.currentMap?.lighting?.sunIntensity ?? 1.75) * dusk;
     }
 
+    // Carrera de prueba F6
+    if (this._testRace) {
+      this.playerVehicle?.update(dt);
+      this.chaseVehicles?.update(dt, this.playerVehicle);
+      if (this.objectives.isReached(ctx.player.position)) {
+        this._testRace.idx++;
+        if (this._testRace.idx >= this._testRace.waypoints.length) {
+          this._testRace = null;
+          ctx.ui.toast('¡CARRERA DE PRUEBA COMPLETADA!', '#7dff6a');
+          ctx.endRun('victory');
+          return;
+        }
+        this.objectives.set(this._testRace.waypoints[this._testRace.idx]);
+      }
+      this._updateStoryHud();
+      return;
+    }
+
+    const stage = this.chapter.stages?.[this.stageIdx];
     const pPos = ctx.player.position;
     let promptText = null;
     let hintText = null;
 
-    // 1. Pickups (botiquines manuales [E] o munición automática)
+    // --- Pickups y Botiquín [H] ---
     for (let i = this._pickups.length - 1; i >= 0; i--) {
       const pk = this._pickups[i];
       pk.mesh.rotation.y += dt * 1.6;
@@ -478,7 +679,6 @@ export class StoryModeController {
           this._pickups.splice(i, 1);
         } else {
           promptText = '[E] RECOGER BOTIQUÍN';
-          hintText = 'Pulsa [E] para recoger el botiquín';
           if (ctx.input.consumePress('KeyE')) {
             ctx.scene.remove(pk.mesh);
             this._pickups.splice(i, 1);
@@ -489,17 +689,7 @@ export class StoryModeController {
       }
     }
 
-    // 2. Props narrativos (aliado herido, mapa de inteligencia)
-    for (const sp of this._storyProps) {
-      if (sp.triggered) continue;
-      if (Math.hypot(pPos.x - sp.x, pPos.z - sp.z) <= 3.2) {
-        sp.triggered = true;
-        if (sp.dialogue) storyDialogue.show(sp.dialogue);
-      }
-    }
-
-    // 3. Usar botiquín con [H]
-    if (this.medkits > 0) {
+    if (this.medkits > 0 && !this.playerVehicle?.occupied) {
       if (ctx.player.health < ctx.player.maxHealth && ctx.input.isDown(this.cfg.medkitKey)) {
         this.medkitChannelT += dt;
         if (this.medkitChannelT >= this.cfg.medkitUseTime) {
@@ -515,12 +705,7 @@ export class StoryModeController {
       }
     }
 
-    // 4. Designador aéreo en Tramo 4 ([T])
-    if (this.designatorUnlocked && ctx.input.consumePress(this.cfg.designatorKey ?? 'KeyT')) {
-      this._useDesignator(ctx);
-    }
-
-    // 5. Puertas interactivas
+    // --- Puertas de La casa ---
     const doors = ctx.world.storyDoors ?? [];
     let nearDoor = null;
     let nearDoorDist = this.cfg.doorInteractRadius;
@@ -534,13 +719,11 @@ export class StoryModeController {
           if (Math.hypot(e.position.x - door.x, e.position.z - door.z) < 1.8) {
             if (door.state === 'closed') {
               door.setState('open');
-              ctx.ui.toast('¡HAN ABIERTO UNA PUERTA!', '#ff8844');
               ctx.enemies.nav?.build();
             } else {
               door.hp -= 35 * dt;
               if (door.hp <= 0) {
                 door.setState('broken');
-                ctx.ui.toast('¡HAN DERRIBADO LA BARRICADA!', '#ff5544');
                 ctx.enemies.nav?.build();
               }
             }
@@ -549,7 +732,7 @@ export class StoryModeController {
         }
       }
     }
-    if (!promptText && nearDoor) {
+    if (!promptText && nearDoor && !this.playerVehicle?.occupied) {
       if (nearDoor.state === 'open') promptText = '[E] CERRAR PUERTA';
       else if (nearDoor.state === 'closed') promptText = '[E] ATRANCAR PUERTA';
       else if (nearDoor.state === 'barricaded') promptText = '[E] ABRIR PUERTA';
@@ -561,99 +744,289 @@ export class StoryModeController {
       }
     }
 
-    // 6. Progresión de tramos y oleadas
-    const stage = this.chapter.stages?.[this.stageIdx];
+    // =========================================================
+    //  LÓGICA POR TIPO DE OLEADA
+    // =========================================================
+    if (stage?.kind === 'combat') {
+      this._updateCombatWave(dt, ctx, stage);
+    } else if (stage?.kind === 'rescue_chase') {
+      promptText = this._updateRescueChase(dt, ctx, stage, promptText);
+    } else if (stage?.kind === 'base_defense' || stage?.kind === 'base_survival') {
+      promptText = this._updateBaseDefense(dt, ctx, stage, promptText);
+    }
+
+    // Gritos tácticos enemigos
     const aliveCount = ctx.enemies.list.filter((e) => e.alive).length;
-
-    if (stage?.triggerAirstrike && !this._triggerDone) {
-      const ta = stage.triggerAirstrike;
-      if (Math.hypot(pPos.x - ta.triggerPos.x, pPos.z - ta.triggerPos.z) <= ta.radius) {
-        this._triggerDone = true;
-        if (ta.dialogue) storyDialogue.show(ta.dialogue);
-        this.airstrikes?.triggerScripted(ta.targetId);
-      }
-    }
-
-    if (!this.endingTriggered && stage) {
-      const waves = stage.waves ?? [];
-      if (this.waveIdx < waves.length) {
-        const wDef = waves[this.waveIdx];
-        if (!this.waveSpawned) {
-          this.waveTimer -= dt;
-          if (this.waveTimer <= 0) {
-            this._spawnWave(wDef, ctx);
-            this.waveSpawned = true;
-          }
-        } else if (aliveCount === 0) {
-          this.waveIdx++;
-          this.waveSpawned = false;
-          if (this.waveIdx < waves.length) {
-            this.waveTimer = waves[this.waveIdx].delay ?? 3.5;
-          }
-        }
-      } else {
-        const objDone = stage.objective?.type === 'reach'
-          ? this.objectives.isReached(pPos)
-          : aliveCount === 0;
-
-        if (objDone && !this.stageClearing) {
-          this.stageClearing = true;
-          const nextIdx = this.stageIdx + 1;
-          if (nextIdx < this.chapter.stages.length) {
-            const dlg = stage.completionDialogue;
-            if (dlg?.length) {
-              storyDialogue.playSequence(dlg, () => this._enterStage(nextIdx));
-            } else {
-              this._enterStage(nextIdx);
-            }
-          } else {
-            // Fin del capítulo (Tramo 4 completado)
-            this.endingTriggered = true;
-            this.endingTimer = 10.5;
-            if (stage.endingDialogue?.length) {
-              storyDialogue.playSequence(stage.endingDialogue, () => {
-                this.endingTimer = Math.min(this.endingTimer, 1.2);
-              });
-            }
-          }
-        }
-      }
-    } else if (this.endingTriggered) {
-      this.endingTimer -= dt;
-      if (this.endingTimer <= 0) {
-        ctx.endRun('victory');
-        return;
-      }
-    }
-
-    // Gritos tácticos en idioma enemigo
-    if (aliveCount > 0) {
+    if (aliveCount > 0 && this.subState !== 'chase') {
       this.shoutTimer -= dt;
       if (this.shoutTimer <= 0) {
         const [minS, maxS] = this.cfg.shoutInterval;
         this.shoutTimer = minS + Math.random() * (maxS - minS);
         const ef = getFaction(this.chapter.enemyFaction || 'enemy');
         if (ef.shouts?.length && !storyDialogue.current) {
-          const text = ef.shouts[Math.floor(Math.random() * ef.shouts.length)];
-          storyDialogue.show({ speaker: ef.name.toUpperCase(), faction: ef.id, text, duration: 3.4 });
+          storyDialogue.show({ speaker: ef.name.toUpperCase(), faction: ef.id, text: ef.shouts[Math.floor(Math.random() * ef.shouts.length)], duration: 3.4 });
         }
       }
     }
 
-    // Tutorial contextual ligero
-    if (!hintText) {
-      if (nearDoor) hintText = 'Pulsa [E] para cerrar o atrancar puertas';
-      else if (this.medkits > 0 && ctx.player.health < 70) hintText = 'Mantén [H] para usar el botiquín';
-      else if (this.designatorUnlocked && this.designatorUses > 0 && this.designatorCd <= 0) {
-        hintText = 'Apunta al suelo y pulsa [T] para pedir ataque aéreo';
-      } else if (this.elapsed < 18) {
-        hintText = 'Clic der. apuntar · [R] recargar · [C] agacharse · [Q] dash';
+    if (!this.playerVehicle?.occupied) ctx.ui.showPrompt(promptText, false);
+    this._setHint(hintText);
+    this._updateStoryHud();
+  }
+
+  _updateCombatWave(dt, ctx, stage) {
+    const aliveCount = ctx.enemies.list.filter((e) => e.alive).length;
+    const waves = stage.waves ?? [];
+    if (this.waveIdx < waves.length) {
+      const wDef = waves[this.waveIdx];
+      if (!this.waveSpawned) {
+        this.waveTimer -= dt;
+        if (this.waveTimer <= 0) {
+          this._spawnWave(wDef, ctx);
+          this.waveSpawned = true;
+        }
+      } else if (aliveCount === 0) {
+        this.waveIdx++;
+        this.waveSpawned = false;
+        if (this.waveIdx < waves.length) this.waveTimer = waves[this.waveIdx].delay ?? 3.5;
+      }
+    } else if (aliveCount === 0 && !this.stageClearing) {
+      this.stageClearing = true;
+      const nextIdx = this.stageIdx + 1;
+      if (stage.completionDialogue?.length) {
+        storyDialogue.playSequence(stage.completionDialogue, () => this._enterStage(nextIdx));
+      } else {
+        this._enterStage(nextIdx);
+      }
+    }
+  }
+
+  _updateRescueChase(dt, ctx, stage, promptText) {
+    const pPos = ctx.player.position;
+    if (this.subState === 'find_miller') {
+      const mp = stage.millerPos;
+      const d = Math.hypot(pPos.x - mp.x, pPos.z - mp.z);
+      if (d <= 4.5 && !this._millerFound) {
+        this._millerFound = true;
+        storyDialogue.show({ speaker: 'BRAVO-2 (RADIO)', faction: 'us', radio: true, text: 'Está vivo, pero no puede andar. Lo subo al todoterreno.', duration: 3.8 });
+      }
+      if (d <= 3.0) {
+        promptText = '[E] MANTENER PARA RECOGER A MILLER';
+        if (ctx.input.isDown('KeyE')) {
+          this._millerHoldT += dt;
+          if (this._millerHoldT >= 0.9) this._startCutscene('rescue_cutscene', stage);
+        } else {
+          this._millerHoldT = 0;
+        }
+      }
+    } else if (this.subState === 'rescue_cutscene') {
+      this._cutsceneT += dt;
+      const cam = ctx.player.camera;
+      const k = Math.min(1, this._cutsceneT / 6.2);
+      _v1.set(stage.millerPos.x, 2.2, stage.millerPos.z + 3.5);
+      _v2.set(stage.carPos.x - 4.0, 2.5, stage.carPos.z + 4.5);
+      cam.position.lerpVectors(_v1, _v2, k);
+      cam.lookAt(stage.carPos.x, 1.2, stage.carPos.z);
+      if (this._cutsceneT >= 6.4) this._finishCutscene(stage);
+    } else if (this.subState === 'chase') {
+      this.playerVehicle?.update(dt);
+      this.chaseVehicles?.update(dt, this.playerVehicle);
+      if (this.playerVehicle) {
+        const hp = this.playerVehicle.health;
+        this._carStatus = hp <= 0 ? 'DESTRUIDO' : hp < this.playerVehicle.maxHealth * 0.55 ? 'DAÑADO' : 'INTACTO';
+      }
+
+      // Comentarios de Miller y apoyo aéreo en la aldea
+      this._millerCommentT -= dt;
+      if (this._millerCommentT <= 0 && stage.millerComments?.length) {
+        this._millerCommentT = 11;
+        const line = stage.millerComments[this._millerCommentIdx % stage.millerComments.length];
+        this._millerCommentIdx++;
+        storyDialogue.show(line);
+      }
+      if (!this._chaseAirstrikeDone && pPos.x > (stage.airstrikeTriggerX ?? -2)) {
+        this._chaseAirstrikeDone = true;
+        this.airstrikes?.triggerScripted('chase_road');
+      }
+      if (this.objectives.isReached(pPos)) {
+        this._startCutscene('arrival_cutscene', stage);
+      }
+    } else if (this.subState === 'arrival_cutscene') {
+      this._cutsceneT += dt;
+      const cam = ctx.player.camera;
+      cam.position.set(stage.baseGatePos.x - 6, 3.2, stage.baseGatePos.z - 8);
+      cam.lookAt(stage.baseGatePos.x, 1.2, stage.baseGatePos.z + 2);
+      if (this._cutsceneT >= 5.5) this._finishCutscene(stage);
+    }
+    return promptText;
+  }
+
+  _updateBaseDefense(dt, ctx, stage, promptText) {
+    const pPos = ctx.player.position;
+    const mb = this.ctx.world.miniBase;
+
+    // Interacciones en la mini base (munición, botiquín, puerta, nido MG)
+    if (mb) {
+      if (Math.hypot(pPos.x - mb.ammoDepot.x, pPos.z - mb.ammoDepot.z) <= 2.4) {
+        promptText = '[E] REPONER MUNICIÓN';
+        if (ctx.input.consumePress('KeyE')) {
+          ctx.weapons.addAmmo(ctx.weapons.current?.def?.ammo ?? 'rifle', 45);
+          ctx.weapons.onChange?.();
+          ctx.ui.toast('+45 MUNICIÓN', '#f2c14e');
+        }
+      } else if (!this._baseCrateUsed && Math.hypot(pPos.x - mb.medkitCrate.x, pPos.z - mb.medkitCrate.z) <= 2.4) {
+        promptText = '[E] COGER BOTIQUÍN DE LA BASE';
+        if (ctx.input.consumePress('KeyE')) {
+          this._baseCrateUsed = true;
+          this.medkits++;
+          ctx.ui.toast('+1 BOTIQUÍN ([H] PARA USAR)', '#6fe388');
+        }
+      } else if (Math.hypot(pPos.x - mb.gate.x, pPos.z - mb.gate.z) <= 3.2) {
+        promptText = mb.gateClosed ? '[E] ABRIR PUERTA DE LA BASE' : '[E] CERRAR BARRICADA DE LA BASE';
+        if (ctx.input.consumePress('KeyE')) {
+          mb.setGate(!mb.gateClosed);
+          ctx.enemies.nav?.build();
+        }
+      } else if (Math.hypot(pPos.x - mb.mgNest.x, pPos.z - mb.mgNest.z) <= 2.4) {
+        promptText = this.mountedMg ? '[E] SOLTAR NIDO MG' : '[E] USAR NIDO DE AMETRALLADORA';
+        if (ctx.input.consumePress('KeyE')) {
+          this.mountedMg = !this.mountedMg;
+          ctx.weapons.root.visible = !this.mountedMg;
+        }
       }
     }
 
-    ctx.ui.showPrompt(promptText, false);
-    this._setHint(hintText);
-    this._updateStoryHud();
+    // Disparo del nido MG fijo
+    if (this.mountedMg && mb) {
+      this._mgFireT = Math.max(0, this._mgFireT - dt);
+      if (ctx.input.isDown('Mouse0') && this._mgFireT <= 0) {
+        this._mgFireT = this.cfg.mgFireInterval ?? 0.11;
+        sfx.shot('lmg');
+        ctx.player.camera.getWorldDirection(_rayDir);
+        const orig = ctx.player.camera.position;
+        let bestE = null;
+        let bestD = 95;
+        for (const e of ctx.enemies.list) {
+          if (!e.alive) continue;
+          _v1.set(e.position.x - orig.x, (e.position.y + 1.0) - orig.y, e.position.z - orig.z);
+          const proj = _v1.dot(_rayDir);
+          if (proj < 0 || proj > bestD) continue;
+          const perp = Math.hypot(_v1.x - _rayDir.x * proj, _v1.y - _rayDir.y * proj, _v1.z - _rayDir.z * proj);
+          if (perp < 0.95) { bestD = proj; bestE = e; }
+        }
+        if (bestE) {
+          ctx.enemies.damage(bestE, this.cfg.mgDamage ?? 34, _rayDir.x, _rayDir.z);
+          this.shotsHit++;
+        }
+        this.shotsFired++;
+      }
+    }
+
+    // Aliados de la base disparan a enemigos cercanos
+    for (const a of this._allies) {
+      if (!a.alive) continue;
+      a.soldier.animate(dt, 0, false);
+      a.fireT -= dt;
+      if (a.fireT <= 0) {
+        a.fireT = 1.4 + Math.random() * 0.7;
+        let target = null;
+        let bestD = 38;
+        for (const e of ctx.enemies.list) {
+          if (!e.alive) continue;
+          const d = Math.hypot(e.position.x - a.soldier.root.position.x, e.position.z - a.soldier.root.position.z);
+          if (d < bestD) { bestD = d; target = e; }
+        }
+        if (target) {
+          a.soldier.root.rotation.y = Math.atan2(target.position.x - a.soldier.root.position.x, target.position.z - a.soldier.root.position.z);
+          a.soldier.fire();
+          ctx.enemies.damage(target, 22);
+        }
+      }
+    }
+
+    // Fase de preparación (Oleada 3)
+    if (this.subState === 'prep') {
+      this.prepTimer -= dt;
+      if (this.prepTimer <= 0) {
+        this.subState = 'combat';
+        if (stage.ramVehicle) this._spawnRamVehicle(stage.ramVehicle);
+      }
+      return promptText;
+    }
+
+    // Vehículo enemigo embistiendo la puerta de la base
+    if (this._ramVehicles?.active && mb) {
+      this._ramVehicles.update(dt, { active: true, pos: new THREE.Vector3(mb.gate.x, mb.gate.y, mb.gate.z), yaw: 0, vel: new THREE.Vector3(), speed: 0, damage: () => {} });
+      for (const rv of this._ramVehicles.list) {
+        if (Math.hypot(rv.pos.x - mb.gate.x, rv.pos.z - mb.gate.z) <= 5.5) {
+          this.baseHealth = Math.max(0, this.baseHealth - 22 * dt);
+        }
+      }
+    }
+
+    // Enemigos atacando la puerta de la base
+    if (mb) {
+      for (const e of ctx.enemies.list) {
+        if (!e.alive) continue;
+        if (Math.hypot(e.position.x - mb.gate.x, e.position.z - mb.gate.z) <= 3.6) {
+          this.baseHealth = Math.max(0, this.baseHealth - 10 * dt);
+        }
+      }
+    }
+    if (this.baseHealth <= 0) {
+      ctx.ui.toast('¡HAN DESTRUIDO LA PUERTA DE LA BASE!', '#ff4433');
+      ctx.endRun('death');
+      return promptText;
+    }
+
+    // Oleadas de enemigos + cuenta atrás 90 s (Oleada 4)
+    const waves = stage.waves ?? [];
+    if (this.waveIdx < waves.length) {
+      const wDef = waves[this.waveIdx];
+      if (!this.waveSpawned) {
+        this.waveTimer -= dt;
+        if (this.waveTimer <= 0) {
+          this._spawnWave(wDef, ctx);
+          this.waveSpawned = true;
+        }
+      } else if (this.waveIdx + 1 < waves.length) {
+        this.waveIdx++;
+        this.waveSpawned = false;
+        this.waveTimer = waves[this.waveIdx].delay ?? 20;
+      }
+    }
+
+    if (stage.kind === 'base_survival' && !this.endingTriggered) {
+      this.airSupportTimer = Math.max(0, this.airSupportTimer - dt);
+      if (this.airSupportTimer <= 0) {
+        this.endingTriggered = true;
+        this.endingTimer = 10.5;
+        this.airstrikes?.triggerScripted('base_perimeter');
+        for (const e of ctx.enemies.list) {
+          if (e.alive) ctx.enemies.damage(e, 999);
+        }
+        if (stage.endingDialogue?.length) {
+          storyDialogue.playSequence(stage.endingDialogue, () => { this.endingTimer = Math.min(this.endingTimer, 1.2); });
+        }
+      }
+    } else if (stage.kind === 'base_defense' && !this.stageClearing) {
+      const aliveCount = ctx.enemies.list.filter((e) => e.alive).length;
+      const vehCount = this._ramVehicles?.list?.length ?? 0;
+      if (this.waveIdx >= waves.length - 1 && this.waveSpawned && aliveCount === 0 && vehCount === 0) {
+        this.stageClearing = true;
+        if (stage.completionDialogue?.length) {
+          storyDialogue.playSequence(stage.completionDialogue, () => this._enterStage(this.stageIdx + 1));
+        } else {
+          this._enterStage(this.stageIdx + 1);
+        }
+      }
+    }
+
+    if (this.endingTriggered) {
+      this.endingTimer -= dt;
+      if (this.endingTimer <= 0) ctx.endRun('victory');
+    }
+    return promptText;
   }
 
   _spawnWave(wDef, ctx) {
@@ -661,21 +1034,21 @@ export class StoryModeController {
       ctx.enemies.spawn(entry.type, entry.x, entry.z, 1, entry.inX ?? 0, entry.inZ ?? 1, null, { ground: true });
     }
     if (wDef.onStartDialogue) storyDialogue.show(wDef.onStartDialogue);
-    if (wDef.airstrikeTarget) this.airstrikes?.triggerScripted(wDef.airstrikeTarget);
   }
 
   end(ctx, reason = 'death') {
     const victory = reason === 'victory';
     if (victory) this.clearCheckpoint();
     const healthLeft = Math.max(0, Math.round(ctx.player.health));
+    const basePct = Math.max(0, Math.round((this.baseHealth / this.baseMaxHealth) * 100));
     const accuracy = this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 0;
 
     let stars = 0;
     if (victory) {
       stars = 1;
       const s = this.cfg.stars;
-      if (this.elapsed <= s.twoMaxTime || healthLeft >= s.threeMinHealth) stars = 2;
-      if (this.elapsed <= s.threeMaxTime && healthLeft >= s.threeMinHealth) stars = 3;
+      if (this.elapsed <= s.twoMaxTime || (healthLeft >= s.threeMinHealth && basePct >= (s.threeMinBasePct ?? 60))) stars = 2;
+      if (this.elapsed <= s.threeMaxTime && healthLeft >= s.threeMinHealth && basePct >= (s.threeMinBasePct ?? 60)) stars = 3;
     }
 
     const res = {
@@ -687,14 +1060,13 @@ export class StoryModeController {
       missionName: this.chapter.missionName,
       time: this.elapsed,
       kills: this.kills,
-      totalEnemies: this.cfg.totalEnemies,
       healthLeft,
-      medkitUsed: this.medkitsUsed > 0,
+      carStatus: this._carStatus,
+      basePct,
       medkitsUsed: this.medkitsUsed,
-      designatorUsed: this.designatorUsed,
       accuracy,
       stars,
-      score: victory ? Math.round(stars * 1000 + healthLeft * 10 + accuracy * 5) : this.kills * 100,
+      score: victory ? Math.round(stars * 1000 + healthLeft * 10 + basePct * 5) : this.kills * 100,
       wave: this.stageIdx + 1,
       bestCombo: 0,
       coins: 0,
@@ -707,11 +1079,20 @@ export class StoryModeController {
 
   dispose() {
     this.active = false;
+    window.removeEventListener('keydown', this._onCutsceneKey);
+    this._onCutsceneKey = null;
+    this._cutsceneEl?.remove(); this._cutsceneEl = null;
     this.ctx?.ui?.showPrompt?.(null);
+    if (this.ctx?.weapons?.root) this.ctx.weapons.root.visible = true;
     storyDialogue.clear();
     this.aircraft?.dispose(); this.aircraft = null;
     this.airstrikes?.dispose(); this.airstrikes = null;
     this.objectives?.dispose(); this.objectives = null;
+    this.playerVehicle?.dispose(); this.playerVehicle = null;
+    this.chaseVehicles?.dispose(); this.chaseVehicles = null;
+    this._ramVehicles?.dispose(); this._ramVehicles = null;
+    this._testRace = null;
+    this._clearAllies();
     if (this._windNodes) {
       try { this._windNodes.src.stop(); } catch { /* ignore */ }
       try { this._windNodes.src.disconnect(); } catch { /* ignore */ }

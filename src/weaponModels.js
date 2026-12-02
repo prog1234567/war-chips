@@ -359,6 +359,19 @@ const BUILDERS = {
     b.box(0.026, 0.014, 0.03, M.darkMetal, 0, 0.062, 0.2);                           // palanca de montar
     b.box(0.008, 0.01, 0.012, M.steel, 0, 0.062, 0.218);
     b.box(0.004, 0.03, 0.06, M.rubber, 0.0355, 0.012, 0.02);                         // ventana de expulsión
+    // Cerrojo móvil (retrocede al disparar)
+    const slide = b.sub(0, 0.012, 0.02);
+    slide.box(0.012, 0.026, 0.056, M.steel, 0.032, 0, 0);
+    slide.box(0.022, 0.012, 0.012, M.darkMetal, 0.044, 0, 0.02);
+    // Mira réflex con punto rojo
+    b.rbox(0.038, 0.016, 0.07, 0.003, M.darkMetal, 0, 0.064, 0.02);
+    b.box(0.005, 0.032, 0.045, M.darkMetal, -0.017, 0.086, 0.02);
+    b.box(0.005, 0.032, 0.045, M.darkMetal, 0.017, 0.086, 0.02);
+    b.box(0.038, 0.005, 0.045, M.darkMetal, 0, 0.102, 0.02);
+    b.box(0.028, 0.026, 0.004, M.tube, 0, 0.086, 0.02);
+    b.sph(0.0025, M.redDot, 0, 0.086, 0.02, 6);
+    // Empuñadura angular bajo el guardamanos
+    b.rbox(0.036, 0.045, 0.09, 0.006, M.polymer, 0, -0.058, -0.28, 0.22);
     b.cyl(0.01, 0.02, M.darkMetal, 0.042, -0.012, 0.08, 8, 'x');                     // asistente de cierre
     b.rbox(0.058, 0.03, 0.1, 0.004, M.darkMetal, 0, -0.05, -0.08);                   // boca del cargador
     b.box(0.012, 0.024, 0.04, M.metal, 0.04, 0.01, 0.1);                             // deflector de casquillos
@@ -380,7 +393,7 @@ const BUILDERS = {
     b.rbox(0.05, 0.08, 0.24, 0.012, M.polymer, 0, -0.02, 0.29);                      // culata
     b.rbox(0.04, 0.018, 0.12, 0.006, M.polymer, 0, 0.028, 0.31);                     // moflete
     b.rbox(0.052, 0.086, 0.016, 0.005, M.rubber, 0, -0.02, 0.418);                   // culatín de goma
-    return { muzzle: b.point(0, 0.005, -0.72), eject: b.point(0.045, 0.02, -0.02), parts: { mag }, hands: [0.12, -0.32] };
+    return { muzzle: b.point(0, 0.005, -0.72), eject: b.point(0.045, 0.02, -0.02), parts: { mag, slide: slide.group }, hands: [0.12, -0.32] };
   },
 
   burstRifle(g) {

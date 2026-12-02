@@ -1,16 +1,18 @@
 // =============================================================
-//  Capítulo 1: TERRITORIO ENEMIGO — Campaña de 4 Tramos
-//  Cada tramo tiene su propio bloque de datos: punto de control,
-//  objetivos, diálogos por radio, enemigos, recursos y eventos aéreos.
+//  Capítulo 1: TERRITORIO ENEMIGO — 4 Oleadas con Historia
+//   1. La Casa (5 soldados AK-47)
+//   2. El Rescate de Miller y la Persecución en vehículo
+//   3. Defensa de la Mini Base I (preparación + asalto + vehículo ariete)
+//   4. Defensa de la Mini Base II (resistir 90 s hasta el apoyo aéreo)
 // =============================================================
 
 export default {
   id: 'chapter01',
   number: 1,
   title: 'TERRITORIO ENEMIGO',
-  missionName: 'De la casa a las trincheras',
+  missionName: 'La casa, el rescate y la base',
   subtitle: 'CAPÍTULO 1 · TERRITORIO ENEMIGO',
-  description: 'Avanza por la estepa kazaja en 4 tramos: resiste en la casa, cruza el camino, toma la aldea y asalta las trincheras con apoyo aéreo.',
+  description: 'Resiste en la casa, rescata al cabo Miller en coche huyendo por la aldea y defiende la mini base aliada hasta el apoyo aéreo.',
   status: 'available',
   mapId: 'steppe_village',
   hasTrailer: true,
@@ -27,17 +29,18 @@ export default {
 
   stages: [
     // =========================================================
-    //  TRAMO 1: LA CASA
+    //  OLEADA 1: LA CASA
     // =========================================================
     {
-      id: 'stage_house',
+      id: 'wave_house',
       number: 1,
-      name: 'TRAMO 1 · LA CASA',
+      kind: 'combat',
+      name: 'OLEADA 1 · LA CASA',
       spawn: { x: -40.2, z: 27.4, yaw: 0.4 },
       objective: {
         id: 'obj_house',
         title: 'RESISTE EN LA CASA',
-        detail: 'Recoge el botiquín de la mesa y elimina a los 5 atacantes',
+        detail: 'Recoge el botiquín de la mesa y elimina a los 5 soldados',
         type: 'eliminate',
         target: { x: -36, y: 1.5, z: 24 },
       },
@@ -86,138 +89,99 @@ export default {
           speaker: 'CAPITÁN (RADIO)',
           faction: 'us',
           radio: true,
-          text: 'Buen trabajo. Enviamos apoyo aéreo ligero. Sal hacia el camino y avanza hasta la aldea.',
-          duration: 5.0,
-        },
-      ],
-    },
-
-    // =========================================================
-    //  TRAMO 2: EL CAMINO
-    // =========================================================
-    {
-      id: 'stage_road',
-      number: 2,
-      name: 'TRAMO 2 · EL CAMINO',
-      spawn: { x: -34, z: 12, yaw: 0 },
-      objective: {
-        id: 'obj_road',
-        title: 'CRUZA EL CAMINO HACIA LA ALDEA',
-        detail: 'Usa los muros y vehículos como cobertura hasta llegar a la entrada oeste',
-        type: 'reach',
-        target: { x: -18, y: 1.5, z: -4 },
-        radius: 5.5,
-      },
-      openingDialogue: [
-        {
-          speaker: 'ÁGUILA-1 (PILOTO)',
-          faction: 'us',
-          radio: true,
-          text: 'Bravo-2, aquí Águila-1 en vuelo bajo. Te abrimos paso sobre la estepa.',
-          duration: 4.6,
-        },
-      ],
-      onEnterFlyby: { formation: true },
-      pickups: [
-        { kind: 'medkit', x: -30, y: 0.2, z: -2 },
-        { kind: 'ammo', x: -24, y: 0.2, z: -9, amount: 24 },
-      ],
-      storyProps: [
-        {
-          id: 'wounded_ally',
-          kind: 'ally',
-          x: -34, z: 2,
-          dialogue: {
-            speaker: 'CABO MILLER (HERIDO)',
-            faction: 'us',
-            text: 'Sigue hacia la aldea, Bravo-2... Han montado nidos de ametralladora en las casas.',
-            duration: 5.0,
-          },
-        },
-        {
-          id: 'intel_map',
-          kind: 'intel',
-          x: -26, z: -6,
-          dialogue: {
-            speaker: 'BRAVO-2',
-            faction: 'us',
-            text: 'Mapa enemigo: marcan una batería antiaérea al noreste... La que nos derribó.',
-            duration: 4.6,
-          },
-        },
-      ],
-      waves: [
-        {
-          delay: 1.5,
-          enemies: [
-            { type: 'story_soldier', x: -29, z: -4, inX: -1, inZ: 0 },
-            { type: 'story_soldier', x: -20, z: -12, inX: -0.6, inZ: 0.8 },
-            { type: 'story_grenadier', x: -15, z: -2, inX: -1, inZ: 0 },
-            { type: 'story_soldier', x: -12, z: -14, inX: -1, inZ: 0.3 },
-          ],
-        },
-      ],
-      completionDialogue: [
-        {
-          speaker: 'BRAVO-1 (COMPAÑERO)',
-          faction: 'us',
-          radio: true,
-          text: '¡Te vemos entrando en la aldea, Bravo-2! Cuidado con los tejados y el nido del norte.',
+          text: 'Bien hecho, Bravo-2, qué alivio oírte. Tienes un respiro: recarga y recoge munición.',
           duration: 4.8,
         },
       ],
     },
 
     // =========================================================
-    //  TRAMO 3: LA ALDEA
+    //  OLEADA 2: EL RESCATE DE MILLER Y LA PERSECUCIÓN
     // =========================================================
     {
-      id: 'stage_village',
-      number: 3,
-      name: 'TRAMO 3 · LA ALDEA',
-      spawn: { x: -18, z: -4, yaw: -Math.PI / 2 },
-      objective: {
-        id: 'obj_village',
-        title: 'TOMA LA ALDEA',
-        detail: 'Despeja las casas, francotiradores en tejados y el nido de ametralladora',
-        type: 'eliminate',
-        target: { x: 8, y: 1.5, z: -8 },
+      id: 'wave_rescue_chase',
+      number: 2,
+      kind: 'rescue_chase',
+      name: 'OLEADA 2 · RESCATE Y PERSECUCIÓN',
+      spawn: { x: -34, z: 16, yaw: Math.PI },
+      millerPos: { x: -32, z: 6 },
+      carPos: { x: -34, z: 11, yaw: 0.15 },
+      baseGatePos: { x: 24, z: 44 },
+      airstrikeTriggerX: -2,
+      pursuers: ['jeep', 'technical', 'buggy'],
+      objectiveFindMiller: {
+        id: 'obj_miller',
+        title: 'ENCUENTRA AL CABO MILLER',
+        detail: 'Sigue la baliza y mantén [E] para recogerlo',
+        type: 'reach',
+        target: { x: -32, y: 1.0, z: 6 },
+        radius: 3.0,
+      },
+      objectiveReachBase: {
+        id: 'obj_base',
+        title: 'CONDUCE HASTA LA MINI BASE ALIADA',
+        detail: 'Esquiva a los perseguidores por la aldea hasta la puerta de la base',
+        type: 'reach',
+        target: { x: 24, y: 1.5, z: 44 },
+        radius: 9.0,
       },
       openingDialogue: [
         {
           speaker: 'CAPITÁN (RADIO)',
           faction: 'us',
           radio: true,
-          text: 'Asegura la plaza y las casas. Águila-1 está listo para bombardear el nido norte cuando te acerques.',
+          text: 'Detectamos la baliza del cabo Miller al norte de la casa. Ve a buscarlo antes de que vuelvan.',
           duration: 5.0,
         },
       ],
-      pickups: [
-        { kind: 'ammo', x: -4, y: 0.2, z: -4, amount: 26 },
-        { kind: 'medkit', x: 14, y: 0.2, z: -14 },
+      millerComments: [
+        { speaker: 'CABO MILLER', faction: 'us', text: '¡A la izquierda, entre las casas! ¡Corta por los patios!', duration: 3.6 },
+        { speaker: 'CABO MILLER', faction: 'us', text: '¡Detrás de ti! ¡No sueltes el acelerador!', duration: 3.4 },
+        { speaker: 'ÁGUILA-1 (RADIO)', faction: 'us', radio: true, text: 'Bravo-2, barremos la carretera detrás de vosotros. ¡Seguid hacia la base!', duration: 4.0 },
       ],
-      triggerAirstrike: {
-        triggerPos: { x: -2, z: -4 },
-        radius: 10,
-        targetId: 'village_north',
-        dialogue: {
-          speaker: 'ÁGUILA-1 (PILOTO)',
-          faction: 'us',
-          radio: true,
-          text: '¡Objetivo fijado en el edificio norte! ¡Ponte a cubierto, bombas en camino!',
-          duration: 4.2,
-        },
+    },
+
+    // =========================================================
+    //  OLEADA 3: DEFENSA DE LA BASE I
+    // =========================================================
+    {
+      id: 'wave_base_1',
+      number: 3,
+      kind: 'base_defense',
+      name: 'OLEADA 3 · DEFENSA DE LA BASE I',
+      spawn: { x: 23, z: 50, yaw: Math.PI },
+      hasPrep: true,
+      objective: {
+        id: 'obj_defend_1',
+        title: 'DEFIENDE LA MINI BASE',
+        detail: 'Repón munición, atranca la puerta [E], usa el nido MG [E] y repele el ataque',
+        type: 'eliminate',
+        target: { x: 24, y: 1.5, z: 44 },
       },
+      openingDialogue: [
+        {
+          speaker: 'SARGENTO VANCE',
+          faction: 'us',
+          text: 'Miller está a salvo. Preparaos: reponed munición en la caja, cerrad la puerta [E] o tomad la MG fija [E].',
+          duration: 5.2,
+        },
+      ],
+      ramVehicle: { kind: 'jeep', x: 8, z: 12, yaw: 0.4 },
       waves: [
         {
           delay: 1.0,
           enemies: [
-            { type: 'story_soldier', x: 2, z: -16, inX: -0.5, inZ: 0.8 },
-            { type: 'story_soldier', x: 16, z: -16, inX: -1, inZ: 0.4 },
-            { type: 'story_sniper', x: 26, z: -30, inX: -0.6, inZ: 0.8 },
-            { type: 'story_grenadier', x: 14, z: 6, inX: -1, inZ: -0.3 },
-            { type: 'story_mg', x: 10, z: -21, inX: -0.3, inZ: 1 },
+            { type: 'story_soldier', x: 10, z: 24, inX: 0.5, inZ: 0.8 },
+            { type: 'story_soldier', x: 36, z: 26, inX: -0.4, inZ: 0.9 },
+            { type: 'story_soldier', x: 42, z: 44, inX: -1, inZ: 0.2 },
+            { type: 'story_sniper', x: 14, z: 18, inX: 0.4, inZ: 0.9 },
           ],
+          onStartDialogue: {
+            speaker: 'VIGÍA ALIADO',
+            faction: 'us',
+            text: '¡Enemigos desde el norte y francotirador en las casas! ¡Un todoterreno viene hacia la puerta!',
+            duration: 4.6,
+          },
         },
       ],
       completionDialogue: [
@@ -225,66 +189,77 @@ export default {
           speaker: 'CAPITÁN (RADIO)',
           faction: 'us',
           radio: true,
-          text: 'Aldea asegurada. Última línea enemiga en las trincheras del sur. Te autorizo el designador láser [T].',
-          duration: 5.2,
+          text: 'Primer asalto rechazado. ¡Reorganizaos, detectamos blindados ligeros aproximándose!',
+          duration: 4.6,
         },
       ],
     },
 
     // =========================================================
-    //  TRAMO 4: LAS TRINCHERAS
+    //  OLEADA 4: DEFENSA DE LA BASE II (AGUANTAR 90 S)
     // =========================================================
     {
-      id: 'stage_trenches',
+      id: 'wave_base_2',
       number: 4,
-      name: 'TRAMO 4 · LAS TRINCHERAS',
-      spawn: { x: 0, z: 22, yaw: Math.PI },
-      unlockDesignator: true,
+      kind: 'base_survival',
+      name: 'OLEADA 4 · ASALTO FINAL (90 S)',
+      spawn: { x: 23, z: 50, yaw: Math.PI },
+      airSupportWait: 90,
       objective: {
-        id: 'obj_trenches',
-        title: 'ASALTA LAS TRINCHERAS',
-        detail: 'Aprovecha la brecha aérea y usa [T] para pedir ataques aéreos',
-        type: 'eliminate',
-        target: { x: -2, y: 1.5, z: 42 },
+        id: 'obj_defend_2',
+        title: 'AGUANTA HASTA EL APOYO AÉREO',
+        detail: 'Protege la puerta de la base durante la cuenta atrás',
+        type: 'survive',
+        target: { x: 24, y: 1.5, z: 44 },
       },
       openingDialogue: [
-        {
-          speaker: 'ÁGUILA-1 (PILOTO)',
-          faction: 'us',
-          radio: true,
-          text: '¡Abriendo brecha en la trinchera sur! ¡Entra antes de que se reorganicen!',
-          duration: 4.8,
-        },
-      ],
-      onEnterAirstrike: 'trench_south',
-      pickups: [
-        { kind: 'ammo', x: 4, y: 0.2, z: 28, amount: 30 },
-      ],
-      waves: [
-        {
-          delay: 2.0,
-          enemies: [
-            { type: 'story_mg', x: -12, z: 45.5, inX: 0.3, inZ: -1 },
-            { type: 'story_mg', x: 8, z: 44.5, inX: -0.3, inZ: -1 },
-            { type: 'story_soldier', x: -5, z: 47, inX: 0, inZ: -1 },
-            { type: 'story_grenadier', x: 14, z: 38, inX: -0.5, inZ: -1 },
-            { type: 'story_soldier', x: 28, z: 26, inX: -1, inZ: 0.3 },
-          ],
-        },
-      ],
-      endingDialogue: [
         {
           speaker: 'CAPITÁN (RADIO)',
           faction: 'us',
           radio: true,
-          text: '¡Trincheras limpias! Equipo de extracción en tierra. Sube al helicóptero, Bravo-2.',
+          text: '¡Aguantad! El apoyo aéreo llegará en 90 segundos para barrer el perímetro.',
+          duration: 5.0,
+        },
+      ],
+      ramVehicle: { kind: 'technical', x: 12, z: 8, yaw: 0.3 },
+      waves: [
+        {
+          delay: 2.0,
+          enemies: [
+            { type: 'story_grenadier', x: 14, z: 24, inX: 0.4, inZ: 0.9 },
+            { type: 'story_mg', x: 28, z: 22, inX: -0.2, inZ: 1 },
+            { type: 'story_soldier', x: 40, z: 36, inX: -0.8, inZ: 0.5 },
+            { type: 'story_soldier', x: 6, z: 38, inX: 0.9, inZ: 0.4 },
+          ],
+        },
+        {
+          delay: 32.0,
+          enemies: [
+            { type: 'story_grenadier', x: 20, z: 20, inX: 0.2, inZ: 1 },
+            { type: 'story_soldier', x: 36, z: 28, inX: -0.5, inZ: 0.8 },
+            { type: 'story_mg', x: 10, z: 34, inX: 0.8, inZ: 0.5 },
+          ],
+          onStartDialogue: {
+            speaker: 'SARGENTO VANCE',
+            faction: 'us',
+            text: '¡Segunda oleada sobre la puerta! ¡No dejéis que la derriben!',
+            duration: 4.0,
+          },
+        },
+      ],
+      endingDialogue: [
+        {
+          speaker: 'ÁGUILA-1 (RADIO)',
+          faction: 'us',
+          radio: true,
+          text: '¡Apoyo aéreo sobre el objetivo! ¡Perímetro despejado, extracción en tierra!',
           duration: 4.8,
         },
         {
-          speaker: 'BRAVO-1 (COMPAÑERO)',
+          speaker: 'CAPITÁN (RADIO)',
           faction: 'us',
           radio: true,
-          text: 'El puesto antiaéreo al noreste sigue activo... En el próximo asalto vamos a por él.',
+          text: 'Buen trabajo, Bravo-2. Ahora toca ir a por el puesto antiaéreo al noreste. Continuará...',
           duration: 5.0,
         },
       ],

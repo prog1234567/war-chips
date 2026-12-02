@@ -1200,7 +1200,8 @@ export class Menu {
     if ($('sr-time')) $('sr-time').textContent = timeStr;
     if ($('sr-kills')) $('sr-kills').textContent = `${result?.kills ?? 0}`;
     if ($('sr-health')) $('sr-health').textContent = `${result?.healthLeft ?? 0}`;
-    if ($('sr-medkit')) $('sr-medkit').textContent = `BOT:${result?.medkitsUsed ?? 0} · LÁS:${result?.designatorUsed ?? 0}`;
+    if ($('sr-car')) $('sr-car').textContent = result?.carStatus ?? 'INTACTO';
+    if ($('sr-base')) $('sr-base').textContent = `${result?.basePct ?? 100}%`;
     if ($('sr-accuracy')) $('sr-accuracy').textContent = `${result?.accuracy ?? 0}%`;
 
     const retryBtn = $('btn-story-retry');

@@ -470,6 +470,7 @@ export const CONFIG = {
       mapOrder: 'fixed',       // 'fixed' | 'random'
       reduceFlashes: false,    // accesibilidad: reduce parpadeos intensos
       reduceShake: false,      // accesibilidad: reduce vibraciones de cámara
+      lowViolence: false,      // contenido: sustituye sangre mínima por chispas/polvo
     },
     ranges: {
       sensitivity: [0.2, 3, 0.05],
@@ -489,6 +490,7 @@ export const CONFIG = {
     showStats: true,          // arranca con el panel de rendimiento visible
     perfKey: 'F3',            // panel de rendimiento (funciona aunque `enabled` sea false)
     collisionKey: 'F4',       // muestra/oculta cajas de colisión + malla de navegación (con `enabled: true`)
+    vehicleTestKey: 'F6',     // carrera de prueba en coche con 3 perseguidores (con `enabled: true`)
     autotestKey: 'F8',        // inicia/detiene el test automático con bot
     eventKey: 'KeyU',         // lanza el siguiente evento del mapa (los recorre en orden)
     perkKey: 'KeyY',          // abre una elección de mejora de prueba
@@ -753,15 +755,21 @@ export const CONFIG = {
       doorInteractRadius: 2.6, // distancia para abrir/cerrar/atrancar puertas
       doorBarricadeHp: 90,     // resistencia de una puerta atrancada frente a enemigos
       stunDuration: 4.0,       // segundos de aturdimiento/desenfoque inicial
-      totalEnemies: 18,        // total aproximado de la campaña (4 tramos)
+      totalEnemies: 20,        // total aproximado de la campaña (4 oleadas)
       shoutInterval: [5.5, 9.5], // intervalo entre gritos tácticos enemigos
-      designatorKey: 'KeyT',   // tecla del designador láser aéreo en el tramo 4
+      designatorKey: 'KeyT',   // tecla del designador láser aéreo
       designatorUses: 2,       // usos limitados del designador aéreo
       designatorCooldown: 14,  // espera entre llamadas aéreas
+      baseMaxHealth: 400,      // integridad de la puerta/muro principal de la mini base
+      prepTime: 16,            // segundos de preparación antes de la oleada 3
+      airSupportWait: 90,      // cuenta atrás de apoyo aéreo en la oleada 4 (segundos)
+      mgFireInterval: 0.11,    // cadencia del nido de ametralladora fijo
+      mgDamage: 34,            // daño por bala del nido fijo
       stars: {
         threeMinHealth: 45,    // vida mínima para 3 estrellas
-        threeMaxTime: 360,     // tiempo máximo (s) para 3 estrellas
-        twoMaxTime: 520,       // tiempo máximo (s) para 2 estrellas
+        threeMinBasePct: 60,   // integridad mínima de la base (%) para 3 estrellas
+        threeMaxTime: 420,     // tiempo máximo (s) para 3 estrellas
+        twoMaxTime: 600,       // tiempo máximo (s) para 2 estrellas
       },
     },
     air: {
@@ -797,6 +805,54 @@ export const CONFIG = {
       propDensity: 1.0,        // multiplicador de props (neumáticos, palés, cajas, etc.)
       terrainRes: 112,         // resolución de la malla de terreno (segmentos por lado)
       texSize: 512,            // resolución de textura procedural y normal map del suelo
+    },
+    vehicles: {
+      player: {
+        maxHealth: 220,
+        maxSpeed: 28,          // m/s (~100 km/h arcade)
+        reverseMaxSpeed: 12,
+        accel: 24,
+        brakeDecel: 34,
+        drag: 3.0,
+        turnSpeed: 2.4,
+        normalGrip: 0.88,
+        handbrakeGrip: 0.34,   // derrape controlable con Espacio
+        turboSpeedMul: 1.38,
+        turboDuration: 1.6,
+        turboCooldown: 6.5,
+        gravity: 26,
+        bounceRestitution: 0.32,
+        crashDamageThreshold: 13,
+        stuckRelocateDelay: 2.5,
+        radius: 1.65,
+        height: 1.8,
+        hornKey: 'KeyF',
+      },
+      chase: {
+        maxSimultaneous: 3,
+        rubberBandDist: 65,
+        dangerWarnDist: 18,
+        types: {
+          jeep: {
+            name: 'Todoterreno Hostil',
+            maxHealth: 110, maxSpeed: 31, accel: 26, turnRate: 2.5,
+            fireInterval: 1.7, burst: 3, burstInterval: 0.12, damage: 6, bulletSpeed: 42, spread: 0.14,
+            ramDamage: 14,
+          },
+          technical: {
+            name: 'Camioneta MG',
+            maxHealth: 150, maxSpeed: 29, accel: 22, turnRate: 2.1,
+            fireInterval: 2.0, burst: 5, burstInterval: 0.09, damage: 7, bulletSpeed: 44, spread: 0.16,
+            ramDamage: 18,
+          },
+          buggy: {
+            name: 'Buggy de Asalto',
+            maxHealth: 85, maxSpeed: 34, accel: 30, turnRate: 2.9,
+            fireInterval: 0, burst: 0, burstInterval: 0, damage: 0, bulletSpeed: 0, spread: 0,
+            ramDamage: 22,
+          },
+        },
+      },
     },
   },
 };
