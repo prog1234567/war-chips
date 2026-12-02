@@ -752,12 +752,15 @@ export const CONFIG = {
       doorInteractRadius: 2.6, // distancia para abrir/cerrar/atrancar puertas
       doorBarricadeHp: 90,     // resistencia de una puerta atrancada frente a enemigos
       stunDuration: 4.0,       // segundos de aturdimiento/desenfoque inicial
-      totalEnemies: 5,
+      totalEnemies: 18,        // total aproximado de la campaña (4 tramos)
       shoutInterval: [5.5, 9.5], // intervalo entre gritos tácticos enemigos
+      designatorKey: 'KeyT',   // tecla del designador láser aéreo en el tramo 4
+      designatorUses: 2,       // usos limitados del designador aéreo
+      designatorCooldown: 14,  // espera entre llamadas aéreas
       stars: {
-        threeMinHealth: 50,    // vida mínima para 3 estrellas
-        threeMaxTime: 135,     // tiempo máximo (s) para 3 estrellas
-        twoMaxTime: 210,       // tiempo máximo (s) para 2 estrellas
+        threeMinHealth: 45,    // vida mínima para 3 estrellas
+        threeMaxTime: 360,     // tiempo máximo (s) para 3 estrellas
+        twoMaxTime: 520,       // tiempo máximo (s) para 2 estrellas
       },
     },
     air: {

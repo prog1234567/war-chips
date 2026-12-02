@@ -1198,10 +1198,17 @@ export class Menu {
     const sec = Math.max(0, Math.round(result?.time ?? 0));
     const timeStr = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
     if ($('sr-time')) $('sr-time').textContent = timeStr;
-    if ($('sr-kills')) $('sr-kills').textContent = `${result?.kills ?? 0}/${result?.totalEnemies ?? 5}`;
+    if ($('sr-kills')) $('sr-kills').textContent = `${result?.kills ?? 0}`;
     if ($('sr-health')) $('sr-health').textContent = `${result?.healthLeft ?? 0}`;
-    if ($('sr-medkit')) $('sr-medkit').textContent = result?.medkitUsed ? 'SÍ' : 'NO';
+    if ($('sr-medkit')) $('sr-medkit').textContent = `BOT:${result?.medkitsUsed ?? 0} · LÁS:${result?.designatorUsed ?? 0}`;
     if ($('sr-accuracy')) $('sr-accuracy').textContent = `${result?.accuracy ?? 0}%`;
+
+    const retryBtn = $('btn-story-retry');
+    if (retryBtn) {
+      retryBtn.textContent = (!victory && result?.hasCheckpoint)
+        ? 'REINTENTAR CHECKPOINT'
+        : 'REINTENTAR MISIÓN';
+    }
 
     this.show('storyResults');
   }

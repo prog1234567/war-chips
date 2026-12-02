@@ -1,8 +1,8 @@
 // =============================================================
 //  Controlador de Modo Historia (src/story/storyMode.js)
-//  Ejecuta capítulos definidos por datos (src/story/chapters/),
-//  gestionando botiquín, munición escasa, puertas atrancables,
-//  aturdimiento inicial, oleadas narrativas, gritos enemigos y resultados.
+//  Campaña por tramos con puntos de control automáticos, objetivos 3D,
+//  botiquines y munición por tramo, puertas atrancables, detalles narrativos,
+//  aviación, bombardeos y designador láser en el tramo final.
 // =============================================================
 
 import * as THREE from 'three';
@@ -12,7 +12,10 @@ import { getFaction } from './factions.js';
 import { storyDialogue } from './dialogue.js';
 import { StoryAircraft } from './aircraft.js';
 import { StoryAirstrikes } from './airstrikes.js';
+import { StoryObjectives } from './objectives.js';
 import { getAudioCtx, getSfxGain } from '../audio.js';
+
+const _rayDir = new THREE.Vector3();
 
 export class StoryModeController {
   constructor() {
@@ -21,11 +24,15 @@ export class StoryModeController {
     this.cfg = null;
     this.ctx = null;
 
+    this.stageIdx = 0;
+    this.checkpoint = null; // { stageIdx, health, mag, reserve, medkits, medkitsUsed, kills, elapsed, shotsFired, shotsHit, designatorUses, designatorUsed }
+
     this.elapsed = 0;
     this.stunT = 0;
     this.waveIdx = 0;
     this.waveTimer = 0;
     this.waveSpawned = false;
+    this.stageClearing = false;
     this.endingTriggered = false;
     this.endingTimer = 0;
     this.shoutTimer = 4.0;
@@ -33,99 +40,258 @@ export class StoryModeController {
     this.shotsFired = 0;
     this.shotsHit = 0;
 
-    // Botiquín
-    this.hasMedkit = false;
-    this.medkitUsed = false;
+    // Botiquines y designador aéreo
+    this.medkits = 0;
+    this.medkitsUsed = 0;
     this.medkitChannelT = 0;
-    this._medkitMesh = null;
+    this.designatorUnlocked = false;
+    this.designatorUses = 0;
+    this.designatorUsed = 0;
+    this.designatorCd = 0;
 
-    // Cajas de munición soltadas por enemigos caídos
-    this._ammoDrops = [];
-    this._dropGeo = null;
-    this._dropMat = null;
-    this._medkitGeo = null;
-    this._medkitMat = null;
+    // Pickups, props narrativos y triggers del tramo activo
+    this._pickups = [];
+    this._storyProps = [];
+    this._triggerDone = false;
 
-    // Overlays DOM temporales
+    this._geos = [];
+    this._mats = [];
     this._stunEl = null;
     this._hudEl = null;
     this._hintEl = null;
 
-    // Aviación, bombardeos y audio ambiental
     this.aircraft = null;
     this.airstrikes = null;
+    this.objectives = null;
     this._distantSfxT = 8.0;
     this._windNodes = null;
   }
 
-  start(ctx, chapterId = 'chapter01') {
+  _trackGeo(g) { this._geos.push(g); return g; }
+  _trackMat(m) { this._mats.push(m); return m; }
+
+  clearCheckpoint() {
+    this.checkpoint = null;
+  }
+
+  start(ctx, chapterId = 'chapter01', options = null) {
     this.dispose();
     this.active = true;
     this.ctx = ctx;
     this.chapter = getChapter(chapterId);
     this.cfg = CONFIG.story[this.chapter.id] ?? CONFIG.story.chapter01;
 
-    this.elapsed = 0;
-    this.stunT = this.cfg.stunDuration;
-    this.waveIdx = 0;
-    this.waveTimer = this.chapter.waves[0]?.delay ?? 5.0;
-    this.waveSpawned = false;
-    this.endingTriggered = false;
-    this.endingTimer = 0;
-    this.shoutTimer = 5.0;
-    this.kills = 0;
-    this.shotsFired = 0;
-    this.shotsHit = 0;
-
-    this.hasMedkit = false;
-    this.medkitUsed = false;
-    this.medkitChannelT = 0;
-
-    // Sincronizar colores de la facción enemiga con CONFIG.enemies.types.story_soldier
-    const enemyFaction = getFaction(this.chapter.enemyFaction || 'enemy');
-    const stCfg = CONFIG.enemies.types.story_soldier;
-    if (stCfg && enemyFaction) {
-      stCfg.uniform = enemyFaction.colors.uniform;
-      stCfg.vest = enemyFaction.colors.vest;
-      stCfg.helmet = enemyFaction.colors.helmet;
+    // Sincronizar colores de facción enemiga para todos los tipos story_*
+    const ef = getFaction(this.chapter.enemyFaction || 'enemy');
+    for (const key of ['story_soldier', 'story_mg', 'story_sniper', 'story_grenadier']) {
+      const tc = CONFIG.enemies.types[key];
+      if (tc && ef) {
+        tc.uniform = ef.colors.uniform;
+        tc.vest = ef.colors.vest;
+        tc.helmet = ef.colors.helmet;
+      }
     }
 
-    // Sin casino, ruleta, cofres ni regeneración pasiva
     ctx.waves.locked = true;
     ctx.slots.reset();
     ctx.chests.reset();
     ctx.player.maxHealth = this.cfg.playerMaxHealth;
-    ctx.player.health = this.cfg.playerStartHealth;
     ctx.player.regenMul = 0;
-    ctx.ui.setHealth(ctx.player.health, ctx.player.maxHealth);
 
-    // Solo fusil de asalto con munición limitada
-    ctx.weapons.reset(this.chapter.rules?.startWeapon ?? 'rifle');
-    if (ctx.weapons.current) {
-      ctx.weapons.current.mag = this.cfg.startMagAmmo;
-      ctx.weapons.ammo[ctx.weapons.current.def.ammo] = this.cfg.startReserveAmmo;
-      ctx.weapons.onChange?.();
-    }
-
-    // Crear botiquín inicial sobre la mesa
-    this._spawnTableMedkit(ctx);
-    this._ensureOverlays();
-    this._updateStunOverlay();
-    this._updateStoryHud();
-
-    // Diálogo inicial por radio
-    if (this.chapter.openingDialogue?.length) {
-      storyDialogue.playSequence(this.chapter.openingDialogue);
-    }
     this.aircraft = new StoryAircraft(ctx.scene, ctx.settings);
     this.aircraft.start();
     this.airstrikes = new StoryAirstrikes(ctx, this.aircraft);
     this.airstrikes.start();
-    this._distantSfxT = 9.0;
+    this.objectives = new StoryObjectives(ctx.scene, ctx.player.camera);
     this._startWindAmbience();
+    this._ensureOverlays();
 
-    ctx.ui.setWave(1);
-    ctx.ui.setStatus(`OBJETIVO: SOBREVIVIR (0/${this.cfg.totalEnemies})`);
+    const useCp = Boolean(options?.fromCheckpoint && this.checkpoint);
+    const startStage = options?.startStageIdx ?? (useCp ? this.checkpoint.stageIdx : 0);
+
+    if (useCp) {
+      const cp = this.checkpoint;
+      this.elapsed = cp.elapsed;
+      this.kills = cp.kills;
+      this.shotsFired = cp.shotsFired;
+      this.shotsHit = cp.shotsHit;
+      this.medkits = cp.medkits;
+      this.medkitsUsed = cp.medkitsUsed;
+      this.designatorUses = cp.designatorUses;
+      this.designatorUsed = cp.designatorUsed;
+      ctx.player.health = cp.health;
+      ctx.weapons.reset(this.chapter.rules?.startWeapon ?? 'rifle');
+      if (ctx.weapons.current) {
+        ctx.weapons.current.mag = cp.mag;
+        ctx.weapons.ammo[ctx.weapons.current.def.ammo] = cp.reserve;
+        ctx.weapons.onChange?.();
+      }
+      this.stunT = 0;
+    } else {
+      this.elapsed = 0;
+      this.kills = 0;
+      this.shotsFired = 0;
+      this.shotsHit = 0;
+      this.medkits = 0;
+      this.medkitsUsed = 0;
+      this.designatorUses = this.cfg.designatorUses ?? 2;
+      this.designatorUsed = 0;
+      ctx.player.health = this.cfg.playerStartHealth;
+      ctx.weapons.reset(this.chapter.rules?.startWeapon ?? 'rifle');
+      if (ctx.weapons.current) {
+        ctx.weapons.current.mag = this.cfg.startMagAmmo;
+        ctx.weapons.ammo[ctx.weapons.current.def.ammo] = this.cfg.startReserveAmmo;
+        ctx.weapons.onChange?.();
+      }
+      this.stunT = startStage === 0 ? this.cfg.stunDuration : 0;
+    }
+
+    ctx.ui.setHealth(ctx.player.health, ctx.player.maxHealth);
+    this._enterStage(startStage, { teleport: startStage > 0 || useCp });
+  }
+
+  _enterStage(idx, { teleport = false } = {}) {
+    const stages = this.chapter.stages ?? [];
+    const stage = stages[idx];
+    if (!stage) return;
+
+    this.stageIdx = idx;
+    this.waveIdx = 0;
+    this.waveSpawned = false;
+    this.stageClearing = false;
+    this.endingTriggered = false;
+    this._triggerDone = false;
+    this.waveTimer = stage.waves?.[0]?.delay ?? 1.5;
+    if (stage.unlockDesignator) this.designatorUnlocked = true;
+
+    // Guardar checkpoint automático al empezar el tramo
+    const w = this.ctx.weapons.current;
+    this.checkpoint = {
+      stageIdx: idx,
+      health: Math.max(30, Math.round(this.ctx.player.health)),
+      mag: w ? w.mag : this.cfg.startMagAmmo,
+      reserve: w ? (this.ctx.weapons.ammo[w.def.ammo] ?? 0) : this.cfg.startReserveAmmo,
+      medkits: this.medkits,
+      medkitsUsed: this.medkitsUsed,
+      kills: this.kills,
+      elapsed: this.elapsed,
+      shotsFired: this.shotsFired,
+      shotsHit: this.shotsHit,
+      designatorUses: this.designatorUses,
+      designatorUsed: this.designatorUsed,
+    };
+
+    if (teleport && stage.spawn) {
+      this.ctx.player.position.set(stage.spawn.x, 0, stage.spawn.z);
+      this.ctx.player.yaw = stage.spawn.yaw ?? 0;
+      this.ctx.player.vel.set(0, 0, 0);
+    }
+
+    // Limpiar pickups/props del tramo anterior y crear los nuevos
+    this._clearStageObjects();
+    if (idx === 0 && this.chapter.rules?.hasInitialMedkitOnTable && this.ctx.world.currentMap?.medkitSpawn) {
+      const sp = this.ctx.world.currentMap.medkitSpawn;
+      this._spawnPickup({ kind: 'medkit', x: sp.x, y: sp.y, z: sp.z });
+    }
+    for (const p of stage.pickups ?? []) this._spawnPickup(p);
+    for (const sp of stage.storyProps ?? []) this._spawnStoryProp(sp);
+
+    this.objectives.set(stage.objective);
+    if (stage.openingDialogue?.length) {
+      storyDialogue.playSequence(stage.openingDialogue);
+    }
+    if (stage.onEnterFlyby) {
+      this.aircraft?.spawnFlyby(stage.onEnterFlyby);
+    }
+    if (stage.onEnterAirstrike) {
+      this.airstrikes?.triggerScripted(stage.onEnterAirstrike);
+    }
+
+    this.ctx.ui.setWave(idx + 1);
+    this.ctx.ui.setStatus(stage.name);
+    this.ctx.ui.toast(`PUNTO DE CONTROL · ${stage.name}`, '#f2c14e');
+    this._updateStunOverlay();
+    this._updateStoryHud();
+  }
+
+  _clearStageObjects() {
+    for (const p of this._pickups) this.ctx?.scene?.remove(p.mesh);
+    this._pickups.length = 0;
+    for (const sp of this._storyProps) this.ctx?.scene?.remove(sp.mesh);
+    this._storyProps.length = 0;
+  }
+
+  _spawnPickup(p) {
+    if (!this.ctx?.scene) return;
+    if (p.kind === 'medkit') {
+      const geo = this._trackGeo(new THREE.BoxGeometry(0.42, 0.18, 0.3));
+      const mat = this._trackMat(new THREE.MeshStandardMaterial({
+        color: 0xe8e8e8, emissive: new THREE.Color(0x22aa44), emissiveIntensity: 0.45, roughness: 0.5,
+      }));
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(p.x, (p.y ?? 0.2) + 0.09, p.z);
+      const cm = this._trackMat(new THREE.MeshBasicMaterial({ color: 0xdd2222 }));
+      const c1 = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.18, 0.02, 0.06)), cm);
+      c1.position.y = 0.095;
+      const c2 = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.06, 0.02, 0.18)), cm);
+      c2.position.y = 0.095;
+      mesh.add(c1, c2);
+      this.ctx.scene.add(mesh);
+      this._pickups.push({ kind: 'medkit', mesh, auto: false });
+    } else {
+      const geo = this._trackGeo(new THREE.BoxGeometry(0.36, 0.2, 0.24));
+      const mat = this._trackMat(new THREE.MeshStandardMaterial({
+        color: 0x4b5c34, emissive: new THREE.Color(0xd4a438), emissiveIntensity: 0.4, roughness: 0.6,
+      }));
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(p.x, p.y ?? 0.14, p.z);
+      this.ctx.scene.add(mesh);
+      this._pickups.push({ kind: 'ammo', amount: p.amount ?? 16, mesh, auto: true });
+    }
+  }
+
+  _spawnStoryProp(sp) {
+    if (!this.ctx?.scene) return;
+    const g = new THREE.Group();
+    if (sp.kind === 'ally') {
+      const uMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x4b573b, roughness: 0.9 }));
+      const hMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x3e4733, roughness: 0.8 }));
+      const torso = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.45, 0.55, 0.28)), uMat);
+      torso.position.y = 0.32;
+      torso.rotation.x = -0.3;
+      const head = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.24, 0.24, 0.24)), hMat);
+      head.position.set(0, 0.68, -0.08);
+      g.add(torso, head);
+    } else {
+      const mMat = this._trackMat(new THREE.MeshStandardMaterial({
+        color: 0xd8cba8, emissive: new THREE.Color(0x5577aa), emissiveIntensity: 0.35,
+      }));
+      const sheet = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.55, 0.04, 0.4)), mMat);
+      sheet.position.y = 0.08;
+      g.add(sheet);
+    }
+    g.position.set(sp.x, 0, sp.z);
+    this.ctx.scene.add(g);
+    this._storyProps.push({ ...sp, mesh: g, triggered: false });
+  }
+
+  onWeaponFire() {
+    if (this.active) this.shotsFired++;
+  }
+
+  onWeaponHit() {
+    if (this.active) this.shotsHit++;
+  }
+
+  onEnemyKilled(enemy) {
+    if (!this.active || !this.ctx?.scene) return;
+    this.kills++;
+    if (this.chapter.rules?.allowAmmoDrops) {
+      const amount = Math.floor(
+        this.cfg.ammoDropMin + Math.random() * (this.cfg.ammoDropMax - this.cfg.ammoDropMin + 1)
+      );
+      this._spawnPickup({ kind: 'ammo', x: enemy.position.x, y: 0.14, z: enemy.position.z, amount });
+    }
   }
 
   _startWindAmbience() {
@@ -145,7 +311,7 @@ export class StoryModeController {
       filt.frequency.value = 340;
       filt.Q.value = 1.2;
       const g = ac.createGain();
-      g.gain.value = 0.028;
+      g.gain.value = 0.026;
       src.connect(filt).connect(g).connect(out);
       src.start();
       this._windNodes = { src, g };
@@ -163,70 +329,12 @@ export class StoryModeController {
       osc.frequency.setValueAtTime(160 + Math.random() * 60, t);
       osc.frequency.exponentialRampToValueAtTime(45, t + 0.09);
       const g = ac.createGain();
-      g.gain.setValueAtTime(0.035, t);
+      g.gain.setValueAtTime(0.032, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
       osc.connect(g).connect(out);
       osc.start(t);
       osc.stop(t + 0.12);
     } catch { /* ignore */ }
-  }
-
-  _spawnTableMedkit(ctx) {
-    const sp = ctx.world.currentMap?.medkitSpawn;
-    if (!sp || !ctx.scene) return;
-    this._medkitGeo = new THREE.BoxGeometry(0.42, 0.18, 0.3);
-    this._medkitMat = new THREE.MeshStandardMaterial({
-      color: 0xe8e8e8,
-      emissive: new THREE.Color(0x22aa44),
-      emissiveIntensity: 0.45,
-      roughness: 0.5,
-    });
-    const mesh = new THREE.Mesh(this._medkitGeo, this._medkitMat);
-    mesh.position.set(sp.x, sp.y + 0.09, sp.z);
-    // Cruz roja encima
-    const crossMat = new THREE.MeshBasicMaterial({ color: 0xdd2222 });
-    const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.02, 0.06), crossMat);
-    c1.position.y = 0.095;
-    const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.02, 0.18), crossMat);
-    c2.position.y = 0.095;
-    mesh.add(c1, c2);
-    mesh.userData._extraMat = crossMat;
-    ctx.scene.add(mesh);
-    this._medkitMesh = mesh;
-  }
-
-  onWeaponFire() {
-    if (!this.active) return;
-    this.shotsFired++;
-  }
-
-  onWeaponHit() {
-    if (!this.active) return;
-    this.shotsHit++;
-  }
-
-  onEnemyKilled(enemy) {
-    if (!this.active || !this.ctx?.scene) return;
-    this.kills++;
-    this.ctx.ui.setStatus(`OBJETIVO: SOBREVIVIR (${this.kills}/${this.cfg.totalEnemies})`);
-
-    if (!this.chapter.rules?.allowAmmoDrops) return;
-    if (!this._dropGeo) {
-      this._dropGeo = new THREE.BoxGeometry(0.32, 0.18, 0.22);
-      this._dropMat = new THREE.MeshStandardMaterial({
-        color: 0x4b5c34,
-        emissive: new THREE.Color(0xd4a438),
-        emissiveIntensity: 0.4,
-        roughness: 0.6,
-      });
-    }
-    const mesh = new THREE.Mesh(this._dropGeo, this._dropMat);
-    mesh.position.set(enemy.position.x, 0.14, enemy.position.z);
-    this.ctx.scene.add(mesh);
-    const amount = Math.floor(
-      this.cfg.ammoDropMin + Math.random() * (this.cfg.ammoDropMax - this.cfg.ammoDropMin + 1)
-    );
-    this._ammoDrops.push({ mesh, amount, age: 0 });
   }
 
   _ensureOverlays() {
@@ -264,17 +372,24 @@ export class StoryModeController {
 
   _updateStoryHud() {
     if (!this._hudEl) return;
-    const medStatus = this.medkitUsed
-      ? '<span class="sh-used">BOTIQUÍN: USADO</span>'
-      : this.hasMedkit
-        ? (this.medkitChannelT > 0
-          ? `<span class="sh-using">APLICANDO BOTIQUÍN... ${Math.round((this.medkitChannelT / this.cfg.medkitUseTime) * 100)}%</span>`
-          : '<span class="sh-ready">[H] USAR BOTIQUÍN (1/1)</span>')
-        : '<span class="sh-none">RECOGE EL BOTIQUÍN DE LA MESA</span>';
+    const stage = this.chapter.stages?.[this.stageIdx];
+    const obj = this.objectives?.current;
+    const medText = this.medkitChannelT > 0
+      ? `<span class="sh-using">APLICANDO BOTIQUÍN... ${Math.round((this.medkitChannelT / this.cfg.medkitUseTime) * 100)}%</span>`
+      : this.medkits > 0
+        ? `<span class="sh-ready">[H] BOTIQUÍN (${this.medkits})</span>`
+        : `<span class="sh-none">SIN BOTIQUINES</span>`;
+
+    const desText = this.designatorUnlocked
+      ? (this.designatorCd > 0
+        ? `<span class="sh-none"> | [T] DESIGNADOR (${Math.ceil(this.designatorCd)}s)</span>`
+        : `<span class="sh-ready"> | [T] DESIGNADOR (${this.designatorUses})</span>`)
+      : '';
 
     this._hudEl.innerHTML = `
-      <div class="sh-title">${this.chapter.subtitle}</div>
-      <div class="sh-row">${medStatus}</div>
+      <div class="sh-title">${stage?.name ?? this.chapter.subtitle}</div>
+      ${obj ? `<div class="sh-obj">▸ ${obj.title}</div>` : ''}
+      <div class="sh-row">${medText}${desText}</div>
     `;
   }
 
@@ -288,60 +403,110 @@ export class StoryModeController {
     this._hintEl.classList.remove('hidden');
   }
 
+  _useDesignator(ctx) {
+    if (!this.designatorUnlocked || this.designatorUses <= 0 || this.designatorCd > 0) return;
+    ctx.player.camera.getWorldDirection(_rayDir);
+    const origin = ctx.player.camera.position;
+    if (_rayDir.y >= -0.04) {
+      ctx.ui.toast('APUNTA AL SUELO PARA DESIGNAR OBJETIVO', '#ffb070');
+      return;
+    }
+    const t = -origin.y / _rayDir.y;
+    const dist = Math.min(75, Math.max(6, t));
+    const tx = origin.x + _rayDir.x * dist;
+    const tz = origin.z + _rayDir.z * dist;
+
+    this.designatorUses--;
+    this.designatorUsed++;
+    this.designatorCd = this.cfg.designatorCooldown ?? 14;
+    this.airstrikes?.triggerScripted({ x: tx, z: tz, heading: ctx.player.yaw, label: 'ZONA DESIGNADA' });
+  }
+
   update(dt, ctx) {
     if (!this.active) return;
     this.elapsed += dt;
     storyDialogue.update(dt);
     this.aircraft?.update(dt, ctx.player.position);
     this.airstrikes?.update(dt);
+    this.objectives?.update(dt, ctx.player.position);
 
-    // Disparos lejanos de ambiente en la estepa
+    // Atajo de depuración para saltar directamente a Tramo 1..4
+    if (CONFIG.debug.enabled) {
+      for (let i = 0; i < (this.chapter.stages?.length ?? 0); i++) {
+        if (ctx.input.consumePress(`Digit${i + 1}`)) {
+          ctx.enemies.clear();
+          this._enterStage(i, { teleport: true });
+          return;
+        }
+      }
+    }
+
+    // Disparos lejanos de ambiente
     this._distantSfxT -= dt;
     if (this._distantSfxT <= 0) {
       this._distantSfxT = 7 + Math.random() * 11;
       this._playDistantGunshot();
     }
 
-    // Aturdimiento inicial que se aclara
     if (this.stunT > 0) {
       this.stunT = Math.max(0, this.stunT - dt);
       this._updateStunOverlay();
     }
+    if (this.designatorCd > 0) this.designatorCd = Math.max(0, this.designatorCd - dt);
 
-    // Atardecer que oscurece progresivamente
+    // Atardecer que oscurece progresivamente con el avance del capítulo
     if (ctx.world.sunLight) {
-      const dusk = Math.max(0.55, 1.0 - this.elapsed / 260);
-      ctx.world.sunLight.intensity = (ctx.world.currentMap?.lighting?.sunIntensity ?? 1.55) * dusk;
+      const dusk = Math.max(0.5, 1.0 - (this.stageIdx * 0.12 + this.elapsed / 420));
+      ctx.world.sunLight.intensity = (ctx.world.currentMap?.lighting?.sunIntensity ?? 1.75) * dusk;
     }
 
     const pPos = ctx.player.position;
     let promptText = null;
     let hintText = null;
 
-    // 1. Recoger botiquín inicial de la mesa
-    if (this._medkitMesh) {
-      this._medkitMesh.rotation.y += dt * 1.4;
-      const d = Math.hypot(pPos.x - this._medkitMesh.position.x, pPos.z - this._medkitMesh.position.z);
+    // 1. Pickups (botiquines manuales [E] o munición automática)
+    for (let i = this._pickups.length - 1; i >= 0; i--) {
+      const pk = this._pickups[i];
+      pk.mesh.rotation.y += dt * 1.6;
+      const d = Math.hypot(pPos.x - pk.mesh.position.x, pPos.z - pk.mesh.position.z);
       if (d <= this.cfg.ammoPickupRadius) {
-        promptText = '[E] RECOGER BOTIQUÍN';
-        hintText = 'Pulsa [E] para recoger el botiquín de la mesa';
-        if (ctx.input.consumePress('KeyE')) {
-          ctx.scene.remove(this._medkitMesh);
-          this._medkitMesh = null;
-          this.hasMedkit = true;
-          ctx.ui.toast('+1 BOTIQUÍN (PULSA [H] PARA USAR)', '#6fe388');
+        if (pk.auto) {
+          const ammoType = ctx.weapons.current?.def?.ammo ?? 'rifle';
+          ctx.weapons.addAmmo(ammoType, pk.amount);
+          ctx.weapons.onChange?.();
+          ctx.ui.toast(`+${pk.amount} MUNICIÓN`, '#f2c14e');
+          ctx.scene.remove(pk.mesh);
+          this._pickups.splice(i, 1);
+        } else {
+          promptText = '[E] RECOGER BOTIQUÍN';
+          hintText = 'Pulsa [E] para recoger el botiquín';
+          if (ctx.input.consumePress('KeyE')) {
+            ctx.scene.remove(pk.mesh);
+            this._pickups.splice(i, 1);
+            this.medkits++;
+            ctx.ui.toast('+1 BOTIQUÍN ([H] PARA USAR)', '#6fe388');
+          }
         }
       }
     }
 
-    // 2. Usar botiquín con [H]
-    if (this.hasMedkit && !this.medkitUsed) {
+    // 2. Props narrativos (aliado herido, mapa de inteligencia)
+    for (const sp of this._storyProps) {
+      if (sp.triggered) continue;
+      if (Math.hypot(pPos.x - sp.x, pPos.z - sp.z) <= 3.2) {
+        sp.triggered = true;
+        if (sp.dialogue) storyDialogue.show(sp.dialogue);
+      }
+    }
+
+    // 3. Usar botiquín con [H]
+    if (this.medkits > 0) {
       if (ctx.player.health < ctx.player.maxHealth && ctx.input.isDown(this.cfg.medkitKey)) {
         this.medkitChannelT += dt;
         if (this.medkitChannelT >= this.cfg.medkitUseTime) {
           this.medkitChannelT = 0;
-          this.hasMedkit = false;
-          this.medkitUsed = true;
+          this.medkits--;
+          this.medkitsUsed++;
           ctx.player.heal(this.cfg.medkitHeal);
           ctx.ui.setHealth(ctx.player.health, ctx.player.maxHealth);
           ctx.ui.toast(`+${this.cfg.medkitHeal} SALUD`, '#6fe388');
@@ -351,23 +516,23 @@ export class StoryModeController {
       }
     }
 
-    // 3. Puertas interactivas (cerrar / atrancar / abrir) y daño enemigo a puertas
+    // 4. Designador aéreo en Tramo 4 ([T])
+    if (this.designatorUnlocked && ctx.input.consumePress(this.cfg.designatorKey ?? 'KeyT')) {
+      this._useDesignator(ctx);
+    }
+
+    // 5. Puertas interactivas
     const doors = ctx.world.storyDoors ?? [];
     let nearDoor = null;
     let nearDoorDist = this.cfg.doorInteractRadius;
     for (const door of doors) {
       if (door.state === 'broken') continue;
       const d = Math.hypot(pPos.x - door.x, pPos.z - door.z);
-      if (d < nearDoorDist) {
-        nearDoorDist = d;
-        nearDoor = door;
-      }
-      // Enemigos golpean puertas cerradas o atrancadas
+      if (d < nearDoorDist) { nearDoorDist = d; nearDoor = door; }
       if (door.state === 'closed' || door.state === 'barricaded') {
         for (const e of ctx.enemies.list) {
           if (!e.alive) continue;
-          const ed = Math.hypot(e.position.x - door.x, e.position.z - door.z);
-          if (ed < 1.8) {
+          if (Math.hypot(e.position.x - door.x, e.position.z - door.z) < 1.8) {
             if (door.state === 'closed') {
               door.setState('open');
               ctx.ui.toast('¡HAN ABIERTO UNA PUERTA!', '#ff8844');
@@ -383,7 +548,6 @@ export class StoryModeController {
         }
       }
     }
-
     if (!promptText && nearDoor) {
       if (nearDoor.state === 'open') promptText = '[E] CERRAR PUERTA';
       else if (nearDoor.state === 'closed') promptText = '[E] ATRANCAR PUERTA';
@@ -395,27 +559,21 @@ export class StoryModeController {
       }
     }
 
-    // 4. Recoger munición soltada por enemigos caídos
-    for (let i = this._ammoDrops.length - 1; i >= 0; i--) {
-      const drop = this._ammoDrops[i];
-      drop.age += dt;
-      drop.mesh.rotation.y += dt * 1.8;
-      const d = Math.hypot(pPos.x - drop.mesh.position.x, pPos.z - drop.mesh.position.z);
-      if (d <= this.cfg.ammoPickupRadius) {
-        const ammoType = ctx.weapons.current?.def?.ammo ?? 'rifle';
-        ctx.weapons.addAmmo(ammoType, drop.amount);
-        ctx.weapons.onChange?.();
-        ctx.ui.toast(`+${drop.amount} MUNICIÓN`, '#f2c14e');
-        ctx.scene.remove(drop.mesh);
-        this._ammoDrops.splice(i, 1);
+    // 6. Progresión de tramos y oleadas
+    const stage = this.chapter.stages?.[this.stageIdx];
+    const aliveCount = ctx.enemies.list.filter((e) => e.alive).length;
+
+    if (stage?.triggerAirstrike && !this._triggerDone) {
+      const ta = stage.triggerAirstrike;
+      if (Math.hypot(pPos.x - ta.triggerPos.x, pPos.z - ta.triggerPos.z) <= ta.radius) {
+        this._triggerDone = true;
+        if (ta.dialogue) storyDialogue.show(ta.dialogue);
+        this.airstrikes?.triggerScripted(ta.targetId);
       }
     }
 
-    // 5. Oleadas de historia y gritos enemigos
-    const waves = this.chapter.waves;
-    const aliveCount = ctx.enemies.list.filter((e) => e.alive).length;
-
-    if (!this.endingTriggered) {
+    if (!this.endingTriggered && stage) {
+      const waves = stage.waves ?? [];
       if (this.waveIdx < waves.length) {
         const wDef = waves[this.waveIdx];
         if (!this.waveSpawned) {
@@ -428,20 +586,37 @@ export class StoryModeController {
           this.waveIdx++;
           this.waveSpawned = false;
           if (this.waveIdx < waves.length) {
-            this.waveTimer = waves[this.waveIdx].delay ?? 4.0;
+            this.waveTimer = waves[this.waveIdx].delay ?? 3.5;
           }
         }
-      } else if (aliveCount === 0) {
-        // Todos eliminados -> diálogo final y extracción
-        this.endingTriggered = true;
-        this.endingTimer = 9.5;
-        if (this.chapter.endingDialogue?.length) {
-          storyDialogue.playSequence(this.chapter.endingDialogue, () => {
-            this.endingTimer = Math.min(this.endingTimer, 1.2);
-          });
+      } else {
+        const objDone = stage.objective?.type === 'reach'
+          ? this.objectives.isReached(pPos)
+          : aliveCount === 0;
+
+        if (objDone && !this.stageClearing) {
+          this.stageClearing = true;
+          const nextIdx = this.stageIdx + 1;
+          if (nextIdx < this.chapter.stages.length) {
+            const dlg = stage.completionDialogue;
+            if (dlg?.length) {
+              storyDialogue.playSequence(dlg, () => this._enterStage(nextIdx));
+            } else {
+              this._enterStage(nextIdx);
+            }
+          } else {
+            // Fin del capítulo (Tramo 4 completado)
+            this.endingTriggered = true;
+            this.endingTimer = 10.5;
+            if (stage.endingDialogue?.length) {
+              storyDialogue.playSequence(stage.endingDialogue, () => {
+                this.endingTimer = Math.min(this.endingTimer, 1.2);
+              });
+            }
+          }
         }
       }
-    } else {
+    } else if (this.endingTriggered) {
       this.endingTimer -= dt;
       if (this.endingTimer <= 0) {
         ctx.endRun('victory');
@@ -449,7 +624,7 @@ export class StoryModeController {
       }
     }
 
-    // Gritos tácticos en el idioma enemigo
+    // Gritos tácticos en idioma enemigo
     if (aliveCount > 0) {
       this.shoutTimer -= dt;
       if (this.shoutTimer <= 0) {
@@ -466,8 +641,12 @@ export class StoryModeController {
     // Tutorial contextual ligero
     if (!hintText) {
       if (nearDoor) hintText = 'Pulsa [E] para cerrar o atrancar puertas';
-      else if (this.hasMedkit && ctx.player.health < 70) hintText = 'Mantén [H] para usar el botiquín';
-      else if (this.elapsed < 18) hintText = 'Clic der. apuntar · [R] recargar · [C] agacharse · [Q] dash';
+      else if (this.medkits > 0 && ctx.player.health < 70) hintText = 'Mantén [H] para usar el botiquín';
+      else if (this.designatorUnlocked && this.designatorUses > 0 && this.designatorCd <= 0) {
+        hintText = 'Apunta al suelo y pulsa [T] para pedir ataque aéreo';
+      } else if (this.elapsed < 18) {
+        hintText = 'Clic der. apuntar · [R] recargar · [C] agacharse · [Q] dash';
+      }
     }
 
     ctx.ui.setPrompt(promptText);
@@ -476,21 +655,16 @@ export class StoryModeController {
   }
 
   _spawnWave(wDef, ctx) {
-    const spawns = ctx.world.currentMap?.spawns?.enemies ?? [];
     for (const entry of wDef.enemies) {
-      const sp = spawns[entry.spawnIndex % spawns.length] ?? { x: -20, z: 0, inX: 1, inZ: 0 };
-      ctx.enemies.spawn(entry.type, sp.x, sp.z, 1, sp.inX ?? 0, sp.inZ ?? 1, null, { ground: true });
+      ctx.enemies.spawn(entry.type, entry.x, entry.z, 1, entry.inX ?? 0, entry.inZ ?? 1, null, { ground: true });
     }
-    if (wDef.onStartDialogue) {
-      storyDialogue.show(wDef.onStartDialogue);
-    }
-    if (wDef.airstrikeTarget) {
-      this.airstrikes?.triggerScripted(wDef.airstrikeTarget);
-    }
+    if (wDef.onStartDialogue) storyDialogue.show(wDef.onStartDialogue);
+    if (wDef.airstrikeTarget) this.airstrikes?.triggerScripted(wDef.airstrikeTarget);
   }
 
   end(ctx, reason = 'death') {
     const victory = reason === 'victory';
+    if (victory) this.clearCheckpoint();
     const healthLeft = Math.max(0, Math.round(ctx.player.health));
     const accuracy = this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 0;
 
@@ -504,6 +678,8 @@ export class StoryModeController {
 
     const res = {
       victory,
+      hasCheckpoint: !victory && Boolean(this.checkpoint),
+      stageName: this.chapter.stages?.[this.stageIdx]?.name ?? '',
       chapterId: this.chapter.id,
       chapterTitle: this.chapter.title,
       missionName: this.chapter.missionName,
@@ -511,11 +687,13 @@ export class StoryModeController {
       kills: this.kills,
       totalEnemies: this.cfg.totalEnemies,
       healthLeft,
-      medkitUsed: this.medkitUsed,
+      medkitUsed: this.medkitsUsed > 0,
+      medkitsUsed: this.medkitsUsed,
+      designatorUsed: this.designatorUsed,
       accuracy,
       stars,
       score: victory ? Math.round(stars * 1000 + healthLeft * 10 + accuracy * 5) : this.kills * 100,
-      wave: 1,
+      wave: this.stageIdx + 1,
       bestCombo: 0,
       coins: 0,
       coinsLost: 0,
@@ -528,35 +706,20 @@ export class StoryModeController {
   dispose() {
     this.active = false;
     storyDialogue.clear();
-    this.aircraft?.dispose();
-    this.aircraft = null;
-    this.airstrikes?.dispose();
-    this.airstrikes = null;
+    this.aircraft?.dispose(); this.aircraft = null;
+    this.airstrikes?.dispose(); this.airstrikes = null;
+    this.objectives?.dispose(); this.objectives = null;
     if (this._windNodes) {
       try { this._windNodes.src.stop(); } catch { /* ignore */ }
       try { this._windNodes.src.disconnect(); } catch { /* ignore */ }
       try { this._windNodes.g.disconnect(); } catch { /* ignore */ }
       this._windNodes = null;
     }
-    if (this._medkitMesh && this.ctx?.scene) {
-      this.ctx.scene.remove(this._medkitMesh);
-      this._medkitMesh.userData?._extraMat?.dispose();
-    }
-    this._medkitMesh = null;
-    this._medkitGeo?.dispose();
-    this._medkitMat?.dispose();
-    this._medkitGeo = null;
-    this._medkitMat = null;
-
-    for (const d of this._ammoDrops) {
-      this.ctx?.scene?.remove(d.mesh);
-    }
-    this._ammoDrops.length = 0;
-    this._dropGeo?.dispose();
-    this._dropMat?.dispose();
-    this._dropGeo = null;
-    this._dropMat = null;
-
+    this._clearStageObjects();
+    for (const g of this._geos) g.dispose();
+    for (const m of this._mats) m.dispose();
+    this._geos.length = 0;
+    this._mats.length = 0;
     this._stunEl?.remove(); this._stunEl = null;
     this._hudEl?.remove(); this._hudEl = null;
     this._hintEl?.remove(); this._hintEl = null;

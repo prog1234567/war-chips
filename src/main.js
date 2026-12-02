@@ -2255,6 +2255,7 @@ menu.onPlay = (modeId) => {
 };
 menu.onPlayStoryChapter = (chapterId) => {
   initAudio();
+  storyMode.clearCheckpoint();
   game.storyChapterId = chapterId;
   const ch = getChapter(chapterId);
   const watched = records.getStoryProgress().trailerWatched;
@@ -2280,7 +2281,12 @@ menu.onWatchTrailer = () => {
 };
 menu.onRetryStory = () => {
   initAudio();
-  fsm.set(STATES.PLAYING, { modeId: 'story', chapterId: game.storyChapterId ?? 'chapter01', restart: true });
+  fsm.set(STATES.PLAYING, {
+    modeId: 'story',
+    chapterId: game.storyChapterId ?? 'chapter01',
+    fromCheckpoint: true,
+    restart: true,
+  });
 };
 menu.onResume = () => {
   initAudio();
