@@ -14,6 +14,21 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import * as TX from '../textures.js';
+import { createHelicopterModel, createMountainRange } from '../story/models.js';
+import {
+  buildGableRoof,
+  buildDetailedSteppeHouse,
+  buildLaCasaArchitecture,
+  buildSovietBlock,
+  buildDetailedMosque,
+  buildPlazaMonument,
+  buildDetailedGasStation,
+  buildDetailedSilo,
+  buildDetailedWell,
+  buildDetailedYurt,
+  buildDetailedAAGun,
+  buildDetailedSovietVehicle,
+} from '../story/cityModels.js';
 
 // =============================================================
 //  Heightmap determinista (O(1), sin asignaciones)
@@ -177,88 +192,6 @@ function addDoorway(w, wallMat, doorMat, plankMat, id, x, z, alongX, width = 1.8
   rec.setState('open');
   (w.storyDoors ??= []).push(rec);
   return rec;
-}
-
-/** Casa regional con chimenea, aleros, porche, desconchones, contraventanas y luz tenue interior. */
-function buildSteppeHouse(w, mats, { x, z, w: width = 9, d: depth = 7, wallMat, shutterMat, accessible = false, lit = false }) {
-  const H = 3.1;
-  const y0 = steppeHeightAt(x, z);
-
-  if (accessible) {
-    const hw = width / 2, hd = depth / 2;
-    addWall(w, wallMat, x - hw, y0 + H / 2, z, 0.28, H, depth, 'concrete');
-    addWall(w, wallMat, x + hw, y0 + H / 2, z, 0.28, H, depth, 'concrete');
-    addWall(w, wallMat, x - hw * 0.6, y0 + H / 2, z + hd, width * 0.4, H, 0.28, 'concrete');
-    addWall(w, wallMat, x + hw * 0.6, y0 + H / 2, z + hd, width * 0.4, H, 0.28, 'concrete');
-    addWindowWall(w, wallMat, x, z - hd, width * 0.45, true, H, 1.0, 1.2, shutterMat, y0);
-    addWall(w, wallMat, x - hw * 0.65, y0 + H / 2, z - hd, width * 0.3, H, 0.28, 'concrete');
-    addWall(w, wallMat, x + hw * 0.65, y0 + H / 2, z - hd, width * 0.3, H, 0.28, 'concrete');
-    const roof = w.box(w.root, width + 1.0, 0.24, depth + 1.0, mats.tinRoof, x, y0 + H + 0.14, z);
-    roof.userData.surface = 'metal';
-    w.solidMeshes.push(roof);
-    addWall(w, mats.wood, x - 1.2, y0 + 0.42, z, 1.8, 0.84, 1.0, 'wood');
-  } else {
-    addWall(w, wallMat, x, y0 + H / 2, z, width, H, depth, 'concrete');
-    // Aleros y tejado a dos aguas
-    w.box(w.root, width + 1.0, 0.22, depth + 1.0, mats.tinRoof, x, y0 + H + 0.12, z).userData.noCast = true;
-    w.box(w.root, width + 0.4, 0.8, depth * 0.55, mats.tinRoof, x, y0 + H + 0.56, z).userData.noCast = true;
-    // Contraventanas y ventanas
-    for (const sx of [-width * 0.26, width * 0.26]) {
-      w.box(w.root, 0.9, 1.0, 0.08, lit ? mats.litWindow : mats.darkGlass, x + sx, y0 + 1.65, z + depth / 2 + 0.04);
-      w.box(w.root, 0.28, 1.04, 0.1, shutterMat, x + sx - 0.55, y0 + 1.65, z + depth / 2 + 0.05);
-      w.box(w.root, 0.28, 1.04, 0.1, shutterMat, x + sx + 0.55, y0 + 1.65, z + depth / 2 + 0.05);
-    }
-    w.box(w.root, 1.1, 2.1, 0.1, mats.metalDoor, x, y0 + 1.05, z + depth / 2 + 0.05);
-  }
-
-  // Chimenea, antena y desconchones de humedad en fachada
-  w.box(w.root, 0.65, 1.4, 0.65, mats.sovietBrick, x + width * 0.28, y0 + H + 1.0, z - depth * 0.2);
-  w.box(w.root, 0.08, 1.8, 0.08, mats.metalDoor, x - width * 0.3, y0 + H + 1.3, z);
-  w.box(w.root, 1.1, 0.05, 0.05, mats.metalDoor, x - width * 0.3, y0 + H + 2.0, z);
-  // Manchas de humedad en la base de la pared
-  w.box(w.root, width * 0.98, 0.55, depth * 0.98, mats.moisture, x, y0 + 0.28, z).userData.noCast = true;
-  // Porche delantero sencillo
-  w.box(w.root, 3.2, 0.12, 1.8, mats.wood, x, y0 + 0.08, z + depth / 2 + 0.9).userData.noCast = true;
-  w.box(w.root, 3.4, 0.12, 1.9, mats.tinRoof, x, y0 + 2.55, z + depth / 2 + 0.95).userData.noCast = true;
-  for (const px of [-1.45, 1.45]) {
-    w.box(w.root, 0.14, 2.5, 0.14, mats.darkWood, x + px, y0 + 1.25, z + depth / 2 + 1.75);
-  }
-}
-
-function buildSovietVehicle(w, mats, x, z, ry, kind = 'van') {
-  const y0 = steppeHeightAt(x, z);
-  const g = w.group(x, y0, z, ry);
-  const bodyColor = kind === 'van' ? mats.uazBlue : mats.olive;
-  const len = kind === 'van' ? 4.2 : 3.6;
-  const h = kind === 'van' ? 1.55 : 1.15;
-  w.box(g, 1.9, 0.65, len, bodyColor, 0, 0.68, 0);
-  w.box(g, 1.82, h - 0.65, kind === 'van' ? 3.5 : 2.0, bodyColor, 0, 0.68 + (h - 0.65) / 2 + 0.25, kind === 'van' ? -0.1 : -0.2);
-  w.box(g, 1.72, 0.45, 0.1, mats.darkGlass, 0, 1.32, len * 0.36);
-  for (const [wx, wz] of [[-0.9, -1.25], [0.9, -1.25], [-0.9, 1.25], [0.9, 1.25]]) {
-    w.cyl(g, 0.36, 0.26, 8, mats.rubber, wx, 0.36, wz).rotation.z = Math.PI / 2;
-  }
-  w.addCollider(x, y0 + 0.9, z, 2.0, 1.8, len, ry, 'metal');
-}
-
-function buildYurt(w, mats, x, z) {
-  const y0 = steppeHeightAt(x, z);
-  const cyl = w.cyl(w.root, 3.2, 1.9, 12, mats.yurtFelt, x, y0 + 0.95, z);
-  cyl.userData.surface = 'wood';
-  w.solidMeshes.push(cyl);
-  const cone = new THREE.Mesh(w.trackGeo(new THREE.ConeGeometry(3.4, 1.5, 12)), mats.yurtRoof);
-  cone.position.set(x, y0 + 2.65, z);
-  w.root.add(cone);
-  w.box(w.root, 0.95, 1.65, 0.18, mats.darkWood, x, y0 + 0.85, z + 3.15);
-  w.addCollider(x, y0 + 1.2, z, 6.2, 2.4, 6.2, 0, 'wood');
-}
-
-function buildWell(w, mats, x, z) {
-  const y0 = steppeHeightAt(x, z);
-  const base = w.cyl(w.root, 0.95, 1.0, 10, mats.stone, x, y0 + 0.5, z);
-  w.solidMeshes.push(base);
-  w.addCollider(x, y0 + 0.6, z, 1.9, 1.2, 1.9, 0, 'concrete');
-  for (const sx of [-0.75, 0.75]) w.box(w.root, 0.14, 1.8, 0.14, mats.darkWood, x + sx, y0 + 1.4, z);
-  w.box(w.root, 1.9, 0.2, 1.3, mats.tinRoof, x, y0 + 2.35, z);
 }
 
 function buildClothesline(w, mats, x, z, ry = 0) {
@@ -537,10 +470,8 @@ export default {
     shedFloor.userData.noCast = true;
     w.solidMeshes.push(shedFloor);
 
-    w.solidMeshes.push(w.box(w.root, 21.4, 0.25, 15.4, mats.tinRoof, hx, hy + H + 0.15, hz));
-    w.box(w.root, 20.4, 0.8, 8.5, mats.tinRoof, hx, hy + H + 0.65, hz).userData.noCast = true;
-    w.box(w.root, 0.7, 1.4, 0.7, mats.sovietBrick, hx - 6, hy + H + 1.1, hz - 3);
-    w.solidMeshes.push(w.box(w.root, 5.8, 0.22, 7.0, mats.tinRoof, hx + 12.5, hy + 2.85, hz));
+    // Tejado a dos aguas, vigas interiores, chimenea, antena, porche y faroles detallados
+    buildLaCasaArchitecture(w, mats, hx, hy, hz, H);
 
     addWall(w, mats.plaster, hx - 10, hy + H / 2, hz - 4.5, 0.3, H, 5.0);
     addWindowWall(w, mats.plaster, hx - 10, hz, 4.0, false, H, 1.0, 1.25, mats.shutterBlue, hy);
@@ -602,88 +533,55 @@ export default {
     // =========================================================
     //  2. ZONA INTERMEDIA (TRAMO 2): GRANJA, POZO, MUROS DE PIEDRA, VEHÍCULO
     // =========================================================
-    buildWell(w, mats, -28, 6);
+    buildDetailedWell(w, mats, steppeHeightAt, -28, 6);
     addWall(w, mats.stone, -31, steppeHeightAt(-31, 9) + 0.55, 9, 6.5, 1.1, 0.55, 'concrete');
     addWall(w, mats.stone, -23, steppeHeightAt(-23, 9) + 0.55, 9, 5.0, 1.1, 0.55, 'concrete');
     buildClothesline(w, mats, -26, 9.5, -0.2);
-    buildSovietVehicle(w, mats, -29, -8, 0.45, 'van');
+    buildDetailedSovietVehicle(w, mats, steppeHeightAt, -29, -8, 0.45, 'van');
 
     // =========================================================
     //  3. ALDEA (TRAMO 3): CASAS, BLOQUES SOVIÉTICOS, MEZQUITA, PLAZA, SILO, GASOLINERA
     // =========================================================
-    buildSteppeHouse(w, mats, { x: -18, z: -18, w: 9, d: 7, wallMat: mats.pastelBlue, shutterMat: mats.shutterBlue, accessible: true, lit: true });
-    buildSteppeHouse(w, mats, { x: 16, z: -18, w: 9, d: 7, wallMat: mats.pastelOchre, shutterMat: mats.shutterGreen, accessible: true, lit: true });
-    buildSteppeHouse(w, mats, { x: 34, z: 12, w: 8.5, d: 6.5, wallMat: mats.plaster, shutterMat: mats.shutterBlue, lit: true });
-    buildSteppeHouse(w, mats, { x: -50, z: -14, w: 8, d: 6.5, wallMat: mats.pastelOchre, shutterMat: mats.shutterGreen });
-    buildSteppeHouse(w, mats, { x: 14, z: 26, w: 8, d: 6.5, wallMat: mats.pastelBlue, shutterMat: mats.shutterBlue, lit: true });
+    buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: -18, z: -18, w: 9, d: 7, wallMat: mats.pastelBlue, shutterMat: mats.shutterBlue, accessible: true, lit: true });
+    buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: 16, z: -18, w: 9, d: 7, wallMat: mats.pastelOchre, shutterMat: mats.shutterGreen, accessible: true, lit: true });
+    buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: 34, z: 12, w: 8.5, d: 6.5, wallMat: mats.plaster, shutterMat: mats.shutterBlue, lit: true });
+    buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: -50, z: -14, w: 8, d: 6.5, wallMat: mats.pastelOchre, shutterMat: mats.shutterGreen });
+    buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: 14, z: 26, w: 8, d: 6.5, wallMat: mats.pastelBlue, shutterMat: mats.shutterBlue, lit: true });
 
-    // Bloques soviéticos (3-4 plantas, con escaleras exteriores, antenas y depósitos)
+    // Bloques soviéticos (3-4 plantas, balcones, escalera metálica, entrada y depósito)
     for (const [bx, bz, floors] of [[-16, -38, 3], [28, -38, 4]]) {
-      const by = steppeHeightAt(bx, bz);
-      const bh = floors * 3.1;
-      addWall(w, mats.sovietBrick, bx, by + bh / 2, bz, 15, bh, 9, 'concrete');
-      w.box(w.root, 15.5, 0.35, 9.5, mats.sovietTrim, bx, by + bh + 0.17, bz).userData.noCast = true;
-      // Depósito de agua y antenas en azotea (visibles como silueta desde el Tramo 1)
-      w.cyl(w.root, 1.1, 1.8, 10, mats.tinRoof, bx - 4, by + bh + 1.2, bz);
-      w.box(w.root, 0.1, 3.2, 0.1, mats.metalDoor, bx + 4, by + bh + 1.8, bz);
-      // Escalera exterior lateral
-      for (let st = 0; st < floors; st++) {
-        w.box(w.root, 1.2, 0.2, 2.2, mats.metalDoor, bx + 8.1, by + 1.6 + st * 3.1, bz);
-      }
-      for (let fl = 0; fl < floors; fl++) {
-        for (const wx of [-5, -1.7, 1.7, 5]) {
-          const litWin = (fl === 1 && wx === -1.7) || (fl === 2 && wx === 5);
-          w.box(w.root, 1.3, 1.2, 0.1, litWin ? mats.litWindow : mats.darkGlass, bx + wx, by + 1.6 + fl * 3.1, bz + 4.53);
-        }
-      }
+      buildSovietBlock(w, mats, addWall, steppeHeightAt, { x: bx, z: bz, floors });
     }
 
-    // Almacén (-24, 4)
+    // Almacén (-24, 4) con tejado a dos aguas y portones metálicos
     const wy = steppeHeightAt(-24, 4);
     addWall(w, mats.sovietTrim, -24, wy + 2.2, 4, 10, 4.4, 8, 'metal');
-    w.box(w.root, 10.6, 0.3, 8.6, mats.tinRoof, -24, wy + 4.55, 4).userData.noCast = true;
+    buildGableRoof(w, mats.tinRoof, mats.sovietTrim, mats.metalDoor, {
+      x: -24, baseY: wy + 4.4, z: 4, width: 10, depth: 8, peakH: 1.6, overhang: 0.5, ridgeAlongX: true,
+    });
+    w.box(w.root, 3.8, 3.2, 0.14, mats.metalDoor, -24, wy + 1.6, 8.04).userData.noCast = true;
+    w.box(w.root, 4.2, 0.14, 0.18, mats.rust, -24, wy + 3.28, 8.08).userData.noCast = true;
 
     // Silo de grano (48, -18)
-    const sy = steppeHeightAt(48, -18);
-    const silo = w.cyl(w.root, 3.6, 12.0, 14, mats.tinRoof, 48, sy + 6.0, -18);
-    silo.userData.surface = 'metal';
-    w.solidMeshes.push(silo);
-    w.addCollider(48, sy + 6.0, -18, 7.0, 12.0, 7.0, 0, 'metal');
+    buildDetailedSilo(w, mats, steppeHeightAt, 48, -18);
 
     // Gasolinera (-54, -28)
-    const gy = steppeHeightAt(-54, -28);
-    addWall(w, mats.plaster, -54, gy + 1.7, -31, 7, 3.4, 4.5, 'concrete');
-    w.box(w.root, 9.5, 0.3, 6.5, mats.tinRoof, -54, gy + 4.1, -24.5).userData.noCast = true;
-    addWall(w, mats.rust, -57.5, gy + 2.0, -24.5, 0.35, 4.0, 0.35, 'metal');
-    addWall(w, mats.rust, -50.5, gy + 2.0, -24.5, 0.35, 4.0, 0.35, 'metal');
-    w.explosiveBarrel(-52.5, -24.5);
-    w.explosiveBarrel(-55.5, -24.5);
+    buildDetailedGasStation(w, mats, addWall, steppeHeightAt, -54, -28);
 
-    // Mezquita con cúpula dorada y minarete (18, 8)
-    const my = steppeHeightAt(18, 8);
-    addWall(w, mats.plaster, 18, my + 2.2, 8, 9, 4.4, 9, 'concrete');
-    const dome = new THREE.Mesh(w.trackGeo(new THREE.SphereGeometry(2.8, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)), mats.mosqueGold);
-    dome.position.set(18, my + 4.4, 8);
-    w.root.add(dome);
-    addWall(w, mats.plaster, 22.8, my + 5.2, 12.2, 1.5, 10.4, 1.5, 'concrete');
-    const spire = new THREE.Mesh(w.trackGeo(new THREE.ConeGeometry(1.1, 2.4, 8)), mats.mosqueGold);
-    spire.position.set(22.8, my + 11.5, 12.2);
-    w.root.add(spire);
+    // Mezquita con pórtico, cúpula dorada y minarete (18, 8)
+    buildDetailedMosque(w, mats, addWall, steppeHeightAt, 18, 8);
 
-    // Plaza central con monumento y farola cálida (0, -4)
-    const py = steppeHeightAt(0, -4);
-    addWall(w, mats.sovietTrim, 0, py + 0.6, -4, 3.6, 1.2, 3.6, 'concrete');
-    addWall(w, mats.sovietTrim, 0, py + 2.4, -4, 1.2, 2.8, 1.2, 'concrete');
-    w.box(w.root, 0.9, 1.6, 0.9, mats.rust, 0, py + 4.6, -4);
+    // Plaza central con monumento, bancos y farolas cálidas (0, -4)
+    buildPlazaMonument(w, mats, addWall, steppeHeightAt, 0, -4);
     w.streetLamp(-7, -7, 0xffaa44, 4.8);
     w.streetLamp(7, -1, 0xffaa44, 4.8);
 
-    // Yurtas, vehículos y fogatas en la aldea (visibles desde lejos)
-    buildYurt(w, mats, 52, 36);
-    buildYurt(w, mats, -64, 48);
-    buildSovietVehicle(w, mats, -48, -19, 0.3, 'van');
-    buildSovietVehicle(w, mats, 4, 16, -0.8, 'jeep');
-    buildSovietVehicle(w, mats, 40, -28, 1.2, 'van');
+    // Yurtas, vehículos y fogatas en la aldea
+    buildDetailedYurt(w, mats, steppeHeightAt, 52, 36);
+    buildDetailedYurt(w, mats, steppeHeightAt, -64, 48);
+    buildDetailedSovietVehicle(w, mats, steppeHeightAt, -48, -19, 0.3, 'van');
+    buildDetailedSovietVehicle(w, mats, steppeHeightAt, 4, 16, -0.8, 'jeep');
+    buildDetailedSovietVehicle(w, mats, steppeHeightAt, 40, -28, 1.2, 'van');
     w.fireBarrel(-8, -12);
     w.fireBarrel(12, 2);
 
@@ -704,14 +602,11 @@ export default {
     w.truck(40, -48, 0.4);
     addWall(w, mats.rust, 54, 4.5, -48, 0.35, 9.0, 0.35, 'metal');
 
-    // Puesto de defensa antiaérea (58, -58)
+    // Puesto de defensa antiaérea bitubo (58, -58)
     w.sandbags(58, -54, 5, 0, 2);
     w.sandbags(54, -58, 5, Math.PI / 2, 2);
     w.sandbags(62, -58, 5, Math.PI / 2, 2);
-    addWall(w, mats.olive, 58, 0.7, -58, 1.8, 1.4, 1.8, 'metal');
-    const aaBarrels = w.group(58, 1.5, -58, 0.6);
-    w.box(aaBarrels, 0.16, 0.16, 3.4, mats.tinRoof, -0.25, 0.4, 0.9).rotation.x = -0.55;
-    w.box(aaBarrels, 0.16, 0.16, 3.4, mats.tinRoof, 0.25, 0.4, 0.9).rotation.x = -0.55;
+    buildDetailedAAGun(w, mats, steppeHeightAt, 58, -58);
 
     // =========================================================
     //  MINI BASE AMIGA (x = 92, z = 92) — Oleadas 2 (llegada), 3 y 4
@@ -736,10 +631,14 @@ export default {
     // Depósito de munición (21, 52) y caja de botiquines (26, 52)
     addWall(w, mats.olive, bx - 3, by + 0.45, bz, 1.5, 0.9, 1.0, 'metal');
     addWall(w, mats.plaster, bx + 2, by + 0.4, bz, 1.1, 0.8, 0.8, 'wood');
-    // Nido de ametralladora fijo (20, 44.5)
-    const mgPed = w.box(w.root, 0.5, 1.1, 0.5, mats.rust, bx - 4, by + 0.55, bz - 7.3);
-    const mgGun = w.box(w.root, 0.16, 0.18, 1.35, mats.metalDoor, bx - 4, by + 1.25, bz - 7.6);
+    // Nido de ametralladora fijo con trípode, escudo blindado, cañón y caja de munición
+    const mgPed = w.box(w.root, 0.45, 0.95, 0.45, mats.rust, bx - 4, by + 0.48, bz - 7.3);
     mgPed.userData.surface = 'metal';
+    const mgGun = w.group(bx - 4, by + 1.25, bz - 7.3, 0);
+    w.box(mgGun, 0.72, 0.45, 0.06, mats.olive, 0, 0.06, -0.22); // escudo
+    w.box(mgGun, 0.16, 0.18, 0.55, mats.metalDoor, 0, 0.02, -0.1);
+    w.cyl(mgGun, 0.032, 0.95, 8, mats.metalDoor, 0, 0.04, -0.78).rotation.x = Math.PI / 2;
+    w.box(mgGun, 0.2, 0.18, 0.24, mats.olive, -0.22, -0.02, -0.05); // caja munición
     // Barricada/puerta principal de la base (cerrable/reforzable con E)
     const gateMesh = w.box(w.root, 5.2, 1.5, 0.4, mats.darkWood, bx, by + 0.75, bz - 8);
     gateMesh.visible = false;
@@ -799,11 +698,14 @@ export default {
     addDestructibleOutpost('outpost_south', 'Puesto Sur', -2, 42);
     addDestructibleOutpost('outpost_north', 'Depósito Norte', 10, -26);
 
-    // Restos del helicóptero ardiendo (-68, -56)
+    // Restos del helicóptero ardiendo (-68, -56) con fuselaje detallado
     const hwy = steppeHeightAt(-68, -56);
-    const wreck = w.group(-68, hwy, -56, 0.55);
-    w.box(wreck, 5.4, 1.6, 1.9, mats.rust, 0, 0.85, 0, 0.18).rotation.z = -0.22;
-    w.box(wreck, 6.2, 0.08, 0.35, mats.tinRoof, 0.2, 1.7, 0, 0.6);
+    const wreckRig = createHelicopterModel(w, { mode: 'wreck', crew: false });
+    wreckRig.root.position.set(-68, hwy + 0.9, -56);
+    wreckRig.root.rotation.set(0.14, 0.55, -0.22);
+    wreckRig.root.userData.noMerge = true;
+    w.root.add(wreckRig.root);
+    w.addCollider(-68, hwy, -56, 4.4, 2.2, 7.0, 0.55, 'metal');
     w.fireBarrel(-67.5, -55.5);
     w.fireBarrel(-69.2, -57.0);
 
@@ -814,7 +716,7 @@ export default {
     this._buildPowerLinesAndRailway(w, mats);
 
     // =========================================================
-    //  6. HORIZONTE: ESTEPA EXTERIOR Y MONTAÑAS NEVADAS
+    //  6. HORIZONTE: ESTEPA EXTERIOR Y CORDILLERA NEVADA (SIN CONOS)
     // =========================================================
     const outerGeo = w.trackGeo(new THREE.RingGeometry(129, 380, 48));
     const outerMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x6b5a42, roughness: 0.97 }));
@@ -824,24 +726,20 @@ export default {
     outer.userData.noCast = true;
     w.root.add(outer);
 
-    const mtnMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x3b3538, roughness: 0.95 }));
-    const snowMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0xdcdbe0, roughness: 0.85 }));
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      const dist = 165 + (i % 3) * 35;
-      const mh = 28 + (i % 4) * 14;
-      const mr = 32 + (i % 3) * 12;
-      const cone = new THREE.Mesh(w.trackGeo(new THREE.ConeGeometry(mr, mh, 6)), mtnMat);
-      cone.position.set(Math.cos(ang) * dist, mh * 0.45, Math.sin(ang) * dist);
-      cone.rotation.y = i * 0.6;
-      cone.userData.noCast = true;
-      w.root.add(cone);
-      const cap = new THREE.Mesh(w.trackGeo(new THREE.ConeGeometry(mr * 0.36, mh * 0.36, 6)), snowMat);
-      cap.position.set(cone.position.x, mh * 0.78, cone.position.z);
-      cap.rotation.y = cone.rotation.y;
-      cap.userData.noCast = true;
-      w.root.add(cap);
-    }
+    const mountainRing = createMountainRange(w, {
+      innerRadius: 135,
+      outerRadius: 345,
+      radialSegs: 20,
+      angularSegs: 120,
+      baseY: -0.5,
+      maxHeight: 62,
+      snowStart: 0.52,
+      baseColor: 0x5d4c3b,
+      rockColor: 0x3b3436,
+      snowColor: 0xdcdbe0,
+      seedOffset: 7.5,
+    });
+    w.root.add(mountainRing);
   },
 
   _buildInstancedVegetationAndProps(w, mats) {
@@ -915,14 +813,17 @@ export default {
     instBush.instanceMatrix.needsUpdate = true;
     w.root.add(instBush);
 
-    // 3. Árboles (álamos altos y abedules blancos) instanciados
+    // 3. Árboles (abedules con copa orgánica multicapa) instanciados
     const treeN = Math.round((cfg.treeCount ?? 48) * (cfg.propDensity ?? 1));
-    const trunkGeo = w.trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 4.6, 6));
-    const crownGeo = w.trackGeo(new THREE.ConeGeometry(1.4, 4.2, 7));
+    const trunkGeo = w.trackGeo(new THREE.CylinderGeometry(0.12, 0.22, 4.4, 7));
+    const crownLowGeo = w.trackGeo(new THREE.DodecahedronGeometry(1.55, 1));
+    const crownTopGeo = w.trackGeo(new THREE.DodecahedronGeometry(1.15, 1));
     const trunkMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0xd8d2c5, roughness: 0.92 })); // abedul claro
     const crownMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x5c6e3b, roughness: 0.9 }));
+    const crownTopMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x6f8246, roughness: 0.88 }));
     const instTrunk = w.trackInst(new THREE.InstancedMesh(trunkGeo, trunkMat, treeN));
-    const instCrown = w.trackInst(new THREE.InstancedMesh(crownGeo, crownMat, treeN));
+    const instCrown = w.trackInst(new THREE.InstancedMesh(crownLowGeo, crownMat, treeN));
+    const instCrownTop = w.trackInst(new THREE.InstancedMesh(crownTopGeo, crownTopMat, treeN));
     let tIdx = 0;
     for (let i = 0; i < treeN * 3 && tIdx < treeN; i++) {
       const tx = (Math.random() - 0.5) * 162;
@@ -932,23 +833,31 @@ export default {
       if (Math.abs(tx) < 25 && Math.abs(tz + 4) < 22) continue;
       const ty = steppeHeightAt(tx, tz);
       const s = 0.8 + Math.random() * 0.7;
-      dummy.position.set(tx, ty + 2.3 * s, tz);
-      dummy.rotation.set(0, Math.random() * Math.PI, 0);
+      const rot = Math.random() * Math.PI;
+      dummy.position.set(tx, ty + 2.2 * s, tz);
+      dummy.rotation.set(0, rot, 0);
       dummy.scale.set(s, s, s);
       dummy.updateMatrix();
       instTrunk.setMatrixAt(tIdx, dummy.matrix);
 
-      dummy.position.set(tx, ty + 4.8 * s, tz);
-      dummy.scale.set(s * 0.95, s * 1.15, s * 0.95);
+      dummy.position.set(tx, ty + 4.3 * s, tz);
+      dummy.scale.set(s * 1.05, s * 1.25, s * 0.98);
       dummy.updateMatrix();
       instCrown.setMatrixAt(tIdx, dummy.matrix);
-      w.addCollider(tx, ty + 2.0, tz, 0.5 * s, 4.0, 0.5 * s, 0, 'wood');
+
+      dummy.position.set(tx + 0.25 * s, ty + 5.7 * s, tz - 0.15 * s);
+      dummy.scale.set(s * 0.9, s * 1.15, s * 0.9);
+      dummy.updateMatrix();
+      instCrownTop.setMatrixAt(tIdx, dummy.matrix);
+
+      w.addCollider(tx, ty, tz, 0.5 * s, 4.0, 0.5 * s, 0, 'wood');
       tIdx++;
     }
-    instTrunk.count = instCrown.count = tIdx;
+    instTrunk.count = instCrown.count = instCrownTop.count = tIdx;
     instTrunk.instanceMatrix.needsUpdate = true;
     instCrown.instanceMatrix.needsUpdate = true;
-    w.root.add(instTrunk, instCrown);
+    instCrownTop.instanceMatrix.needsUpdate = true;
+    w.root.add(instTrunk, instCrown, instCrownTop);
 
     // 4. Rocas instanciadas + props de aldea (neumáticos, palés, bidones, cajas)
     const rockN = Math.round((cfg.rockCount ?? 95) * (cfg.propDensity ?? 1));
@@ -992,33 +901,61 @@ export default {
 
   _buildPowerLinesAndRailway(w, mats) {
     const poleGeo = w.trackGeo(new THREE.CylinderGeometry(0.11, 0.14, 6.5, 6));
+    const armGeo = w.trackGeo(new THREE.BoxGeometry(0.12, 0.12, 1.9));
     const polePositions = [];
     for (let px = -78; px <= 78; px += 18) polePositions.push([px, -8.5]);
     const poles = w.trackInst(new THREE.InstancedMesh(poleGeo, mats.darkWood, polePositions.length));
+    const arms = w.trackInst(new THREE.InstancedMesh(armGeo, mats.darkWood, polePositions.length));
     const dummy = new THREE.Object3D();
     polePositions.forEach(([px, pz], idx) => {
-      dummy.position.set(px, steppeHeightAt(px, pz) + 3.25, pz);
+      const py = steppeHeightAt(px, pz);
+      dummy.position.set(px, py + 3.25, pz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       poles.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(px, py + 6.1, pz);
+      dummy.updateMatrix();
+      arms.setMatrixAt(idx, dummy.matrix);
     });
-    w.root.add(poles);
+    w.root.add(poles, arms);
+
+    // Cables eléctricos colgando en catenaria entre los postes
+    const wireMat = w.lineMat('sv-wire', { color: 0x1a1c1e });
+    for (const zOff of [-0.75, 0.75]) {
+      const pts = [];
+      for (let i = 0; i < polePositions.length - 1; i++) {
+        const [x0, z0] = polePositions[i];
+        const [x1, z1] = polePositions[i + 1];
+        const y0 = steppeHeightAt(x0, z0) + 6.12;
+        const y1 = steppeHeightAt(x1, z1) + 6.12;
+        for (let s = 0; s <= 6; s++) {
+          const t = s / 6;
+          const sag = Math.sin(t * Math.PI) * 0.55;
+          pts.push(new THREE.Vector3(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t - sag, z0 + zOff));
+        }
+      }
+      w.root.add(new THREE.Line(w.trackGeo(new THREE.BufferGeometry().setFromPoints(pts)), wireMat));
+    }
+
+    // Lecho de grava bajo las vías del tren (z = -84)
+    w.box(w.root, 178, 0.14, 3.0, mats.stone, 0, 0.04, -84).userData.noCast = true;
 
     const sleeperGeo = w.trackGeo(new THREE.BoxGeometry(0.28, 0.12, 2.2));
     const sleeperCount = 90;
     const sleepers = w.trackInst(new THREE.InstancedMesh(sleeperGeo, mats.darkWood, sleeperCount));
     for (let i = 0; i < sleeperCount; i++) {
       const sx = -88 + i * 1.95;
-      dummy.position.set(sx, steppeHeightAt(sx, -84) + 0.06, -84);
+      dummy.position.set(sx, steppeHeightAt(sx, -84) + 0.12, -84);
       dummy.updateMatrix();
       sleepers.setMatrixAt(i, dummy.matrix);
     }
     sleepers.userData.noCast = true;
     w.root.add(sleepers);
 
-    w.box(w.root, 178, 0.1, 0.1, mats.tinRoof, 0, 0.16, -83.3).userData.noCast = true;
-    w.box(w.root, 178, 0.1, 0.1, mats.tinRoof, 0, 0.16, -84.7).userData.noCast = true;
+    w.box(w.root, 178, 0.12, 0.1, mats.tinRoof, 0, 0.22, -83.3).userData.noCast = true;
+    w.box(w.root, 178, 0.12, 0.1, mats.tinRoof, 0, 0.22, -84.7).userData.noCast = true;
   },
 
   dispose(w) {

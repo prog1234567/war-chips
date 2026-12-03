@@ -29,7 +29,7 @@ export class ChaseVehicles {
     this.cfg = CONFIG.story.vehicles.chase;
     this.active = false;
     this.list = [];
-    this.tracker = { geos: [], mats: [] };
+    this.tracker = { geos: [], mats: [], texs: [] };
     this._hudEl = null;
   }
 
@@ -266,8 +266,10 @@ export class ChaseVehicles {
     this.list.length = 0;
     for (const g of this.tracker.geos) g.dispose();
     for (const m of this.tracker.mats) m.dispose();
+    for (const t of this.tracker.texs ?? []) t.dispose();
     this.tracker.geos.length = 0;
     this.tracker.mats.length = 0;
+    if (this.tracker.texs) this.tracker.texs.length = 0;
     this._hudEl?.remove();
     this._hudEl = null;
   }

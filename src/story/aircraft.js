@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { getAudioCtx, getSfxGain } from '../audio.js';
+import { createSupportPlaneModel } from './models.js';
 
 function randRange(min, max) {
   return min + Math.random() * (max - min);
@@ -28,47 +29,8 @@ export class StoryAircraft {
     this._sharedBuilt = false;
   }
 
-  _ensureShared() {
-    if (this._sharedBuilt) return;
-    this._sharedBuilt = true;
-    const g = (geo) => { this._geos.push(geo); return geo; };
-    const m = (mat) => { this._mats.push(mat); return mat; };
-
-    this._bodyMat = m(new THREE.MeshStandardMaterial({ color: 0x5d664f, roughness: 0.7 }));
-    this._wingMat = m(new THREE.MeshStandardMaterial({ color: 0x7a8268, roughness: 0.75 }));
-    this._propMat = m(new THREE.MeshBasicMaterial({ color: 0x222222 }));
-    this._trailMat = m(new THREE.MeshBasicMaterial({ color: 0xdddddd, transparent: true, opacity: 0.25 }));
-
-    this._fuselageGeo = g(new THREE.BoxGeometry(0.9, 0.8, 4.2));
-    this._wingGeo = g(new THREE.BoxGeometry(6.8, 0.12, 1.1));
-    this._tailGeo = g(new THREE.BoxGeometry(2.2, 0.1, 0.6));
-    this._finGeo = g(new THREE.BoxGeometry(0.12, 0.9, 0.7));
-    this._propGeo = g(new THREE.BoxGeometry(1.7, 0.14, 0.08));
-    this._trailGeo = g(new THREE.BoxGeometry(0.14, 0.06, 9.0));
-  }
-
-  _createPlaneMesh(scale = 1) {
-    this._ensureShared();
-    const root = new THREE.Group();
-    const body = new THREE.Mesh(this._fuselageGeo, this._bodyMat);
-    const wing = new THREE.Mesh(this._wingGeo, this._wingMat);
-    wing.position.set(0, 0.2, 0.2);
-    const tail = new THREE.Mesh(this._tailGeo, this._wingMat);
-    tail.position.set(0, 0.15, -1.8);
-    const fin = new THREE.Mesh(this._finGeo, this._bodyMat);
-    fin.position.set(0, 0.55, -1.75);
-
-    const prop = new THREE.Mesh(this._propGeo, this._propMat);
-    prop.position.set(0, 0, 2.2);
-
-    const trailL = new THREE.Mesh(this._trailGeo, this._trailMat);
-    trailL.position.set(-3.1, 0.15, -4.8);
-    const trailR = new THREE.Mesh(this._trailGeo, this._trailMat);
-    trailR.position.set(3.1, 0.15, -4.8);
-
-    root.add(body, wing, tail, fin, prop, trailL, trailR);
-    root.scale.setScalar(scale);
-    return { root, prop };
+  _createPlaneMesh(scale = 1, isJet = false) {
+    return createSupportPlaneModel({ geos: this._geos, mats: this._mats }, isJet, scale);
   }
 
   _startEngineAudio(isJet = false) {
@@ -119,7 +81,7 @@ export class StoryAircraft {
     const lateral = (Math.random() - 0.5) * 60;
 
     for (let i = 0; i < count; i++) {
-      const { root, prop } = this._createPlaneMesh(isJet ? 1.35 : 1.0);
+      const { root, prop } = this._createPlaneMesh(isJet ? 1.35 : 1.0, isJet);
       const offsetLat = lateral + (i === 1 ? 10 : 0);
       const offsetBack = i === 1 ? -11 : 0;
       const startPos = new THREE.Vector3()

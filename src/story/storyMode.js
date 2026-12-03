@@ -8,6 +8,7 @@
 // =============================================================
 
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CONFIG } from '../config.js';
 import { getChapter } from './chapters/index.js';
 import { getFaction } from './factions.js';
@@ -19,6 +20,7 @@ import { PlayerVehicle } from '../vehicles/playerVehicle.js';
 import { ChaseVehicles } from '../vehicles/chaseVehicles.js';
 import { Soldier } from '../soldier.js';
 import { getAudioCtx, getSfxGain, sfx } from '../audio.js';
+import { createHelicopterModel, createDetailedSoldier } from './models.js';
 
 const _rayDir = new THREE.Vector3();
 const _v1 = new THREE.Vector3();
@@ -89,6 +91,8 @@ export class StoryModeController {
     this._currentCutsceneStage = null;
     this._geos = [];
     this._mats = [];
+    this._texs = [];
+    this._heliRig = null;
     this._stunEl = null;
     this._hudEl = null;
     this._hintEl = null;
@@ -106,6 +110,7 @@ export class StoryModeController {
 
   _trackGeo(g) { this._geos.push(g); return g; }
   _trackMat(m) { this._mats.push(m); return m; }
+  _trackTex(t) { this._texs.push(t); return t; }
 
   clearCheckpoint() {
     this.checkpoint = null;
@@ -325,19 +330,19 @@ export class StoryModeController {
     this._millerHoldT = 0;
     this._chaseAirstrikeDone = false;
 
-    // Modelo de Miller herido en el suelo + todoterreno cercano
+    // Modelo detallado de Miller herido sentado en el suelo + todoterreno cercano
     const mp = stage.millerPos;
     const my = this.ctx.world.rampHeightAt(mp.x, mp.z);
-    const g = new THREE.Group();
-    const uMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x4b573b, roughness: 0.9 }));
-    const hMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x3e4733, roughness: 0.8 }));
-    const torso = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.45, 0.55, 0.28)), uMat);
-    torso.position.y = 0.28;
-    torso.rotation.x = -0.5;
-    const head = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.24, 0.24, 0.24)), hMat);
-    head.position.set(0, 0.56, -0.15);
-    g.add(torso, head);
+    const us = getFaction('us');
+    const g = createDetailedSoldier(this, {
+      uniformColor: us.colors.uniform,
+      vestColor: us.colors.vest,
+      helmetColor: us.colors.helmet,
+      pose: 'wounded',
+      hasRifle: false,
+    });
     g.position.set(mp.x, my, mp.z);
+    g.rotation.y = 0.4;
     this.ctx.scene.add(g);
     this._millerMesh = g;
 
@@ -458,12 +463,30 @@ export class StoryModeController {
     this._applyNightAtmosphere(0.55);
     this.objectives.set(stage.objective);
 
-    // Personajes alrededor de la mesa táctica en la tienda de mando
+    // Mesa táctica detallada en la tienda de mando (tablero, patas, mapa desplegado y radio)
     const y0 = this.ctx.world.rampHeightAt(87, 94);
-    const tbl = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(1.6, 0.8, 1.1)), this._trackMat(new THREE.MeshStandardMaterial({ color: 0x5c422e })));
-    tbl.position.set(87, y0 + 0.4, 94.5);
-    this.ctx.scene.add(tbl);
-    this._stageProps.push(tbl);
+    const tblGrp = new THREE.Group();
+    tblGrp.position.set(87, y0, 94.5);
+    const woodMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x5c422e, roughness: 0.85 }));
+    const mapMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0xd9cfa8, roughness: 0.92 }));
+    const radioMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x2a2f28, roughness: 0.6, metalness: 0.4 }));
+    const top = new THREE.Mesh(this._trackGeo(new RoundedBoxGeometry(1.65, 0.08, 1.15, 1, 0.02)), woodMat);
+    top.position.y = 0.78;
+    tblGrp.add(top);
+    const legGeo = this._trackGeo(new THREE.BoxGeometry(0.09, 0.76, 0.09));
+    for (const [lx, lz] of [[-0.72, -0.48], [0.72, -0.48], [-0.72, 0.48], [0.72, 0.48]]) {
+      const leg = new THREE.Mesh(legGeo, woodMat);
+      leg.position.set(lx, 0.38, lz);
+      tblGrp.add(leg);
+    }
+    const mapSheet = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(1.05, 0.015, 0.75)), mapMat);
+    mapSheet.position.set(-0.1, 0.825, 0);
+    mapSheet.rotation.y = 0.08;
+    const radio = new THREE.Mesh(this._trackGeo(new RoundedBoxGeometry(0.28, 0.22, 0.18, 1, 0.02)), radioMat);
+    radio.position.set(0.55, 0.93, -0.25);
+    tblGrp.add(mapSheet, radio);
+    this.ctx.scene.add(tblGrp);
+    this._stageProps.push(tblGrp);
 
     const us = getFaction('us');
     const cfg = { ...CONFIG.enemies.types.story_soldier, uniform: us.colors.uniform, vest: us.colors.vest, helmet: us.colors.helmet };
@@ -717,6 +740,7 @@ export class StoryModeController {
     this.extractTimer = this.cfg.extractionWait ?? 120;
     this._mortarTimer = 8.0;
     this._heliMesh = null;
+    this._heliRig = null;
     this.ctx.weapons.root.visible = true;
     this.objectives.set(stage.objective);
 
@@ -735,12 +759,16 @@ export class StoryModeController {
     if (this.subState === 'extraction_cutscene') {
       this._cutsceneT += dt;
       if (this._heliMesh) {
-        this._heliMesh.position.y = Math.max(0.5, 22 - this._cutsceneT * 3.5);
-        this._heliMesh.userData.rotor.rotation.y += dt * 24;
+        this._heliMesh.position.y = Math.max(1.5, 24 - this._cutsceneT * 3.4);
+        if (this._heliRig) {
+          this._heliRig.mainRotor.rotation.y += dt * 26;
+          this._heliRig.tailRotor.rotation.x += dt * 36;
+          if (this._heliRig.strobeLight) this._heliRig.strobeLight.visible = (this._cutsceneT % 0.9) < 0.16;
+        }
       }
       const cam = ctx.player.camera;
       cam.position.set(stage.lzPos.x - 14 - this._cutsceneT * 1.4, 4.5 + this._cutsceneT * 0.8, stage.lzPos.z + 14);
-      cam.lookAt(stage.lzPos.x, 1.5, stage.lzPos.z);
+      cam.lookAt(stage.lzPos.x, 1.8, stage.lzPos.z);
       if (this._cutsceneT >= 9.0) this._finishCutscene(stage);
       return;
     }
@@ -789,15 +817,12 @@ export class StoryModeController {
 
     this.extractTimer = Math.max(0, this.extractTimer - dt);
     if (this.extractTimer <= 0) {
-      // Crear helicóptero de extracción y lanzar cinemática final
-      const hg = new THREE.Group();
-      const hMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x3f4738, roughness: 0.75 }));
-      const hull = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(2.6, 1.8, 6.2)), hMat);
-      const rotor = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(9.0, 0.08, 0.35)), hMat);
-      rotor.position.y = 1.1;
-      hg.add(hull, rotor);
-      hg.userData.rotor = rotor;
-      hg.position.set(stage.lzPos.x, 22, stage.lzPos.z);
+      // Crear helicóptero táctico de extracción detallado y lanzar cinemática final
+      const rig = createHelicopterModel(this, { mode: 'extraction', crew: true });
+      this._heliRig = rig;
+      const hg = rig.root;
+      hg.position.set(stage.lzPos.x, 24, stage.lzPos.z);
+      hg.rotation.y = 0.65;
       ctx.scene.add(hg);
       this._heliMesh = hg;
       this._stageProps.push(hg);
@@ -865,6 +890,7 @@ export class StoryModeController {
     for (const sp of this._stageProps) this.ctx?.scene?.remove(sp);
     this._stageProps.length = 0;
     this._heliMesh = null;
+    this._heliRig = null;
     for (const pt of this._patrols) {
       if (pt.cone && pt.enemy?.root) pt.enemy.root.remove(pt.cone);
     }
@@ -875,26 +901,37 @@ export class StoryModeController {
     if (!this.ctx?.scene) return;
     const baseH = this.ctx.world?.rampHeightAt(p.x, p.z) ?? 0;
     if (p.kind === 'medkit') {
-      const geo = this._trackGeo(new THREE.BoxGeometry(0.42, 0.18, 0.3));
+      const mesh = new THREE.Group();
+      const geo = this._trackGeo(new RoundedBoxGeometry(0.44, 0.18, 0.32, 2, 0.03));
       const mat = this._trackMat(new THREE.MeshStandardMaterial({
-        color: 0xe8e8e8, emissive: new THREE.Color(0x22aa44), emissiveIntensity: 0.45, roughness: 0.5,
+        color: 0xeaeaea, emissive: new THREE.Color(0x22aa44), emissiveIntensity: 0.35, roughness: 0.45,
       }));
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(p.x, (p.y ?? baseH + 0.2) + 0.09, p.z);
-      const cm = this._trackMat(new THREE.MeshBasicMaterial({ color: 0xdd2222 }));
-      const c1 = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.18, 0.02, 0.06)), cm);
+      const box = new THREE.Mesh(geo, mat);
+      const handleMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x33373b, roughness: 0.7 }));
+      const handle = new THREE.Mesh(this._trackGeo(new RoundedBoxGeometry(0.16, 0.04, 0.05, 1, 0.01)), handleMat);
+      handle.position.set(0, 0.04, 0.17);
+      const cm = this._trackMat(new THREE.MeshBasicMaterial({ color: 0xd82020 }));
+      const c1 = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.18, 0.025, 0.06)), cm);
       c1.position.y = 0.095;
-      const c2 = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.06, 0.02, 0.18)), cm);
+      const c2 = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.06, 0.025, 0.18)), cm);
       c2.position.y = 0.095;
-      mesh.add(c1, c2);
+      mesh.add(box, handle, c1, c2);
+      mesh.position.set(p.x, (p.y ?? baseH + 0.2) + 0.09, p.z);
       this.ctx.scene.add(mesh);
       this._pickups.push({ kind: 'medkit', mesh, auto: false });
     } else {
-      const geo = this._trackGeo(new THREE.BoxGeometry(0.36, 0.2, 0.24));
+      const mesh = new THREE.Group();
+      const geo = this._trackGeo(new RoundedBoxGeometry(0.38, 0.21, 0.25, 2, 0.025));
       const mat = this._trackMat(new THREE.MeshStandardMaterial({
-        color: 0x4b5c34, emissive: new THREE.Color(0xd4a438), emissiveIntensity: 0.4, roughness: 0.6,
+        color: 0x4b5c34, emissive: new THREE.Color(0xd4a438), emissiveIntensity: 0.32, roughness: 0.62, metalness: 0.25,
       }));
-      const mesh = new THREE.Mesh(geo, mat);
+      const box = new THREE.Mesh(geo, mat);
+      const strapMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x262922, roughness: 0.5, metalness: 0.6 }));
+      const strap = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.39, 0.04, 0.26)), strapMat);
+      strap.position.y = 0.07;
+      const latch = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.08, 0.07, 0.03)), strapMat);
+      latch.position.set(0, 0.04, 0.13);
+      mesh.add(box, strap, latch);
       mesh.position.set(p.x, p.y ?? (baseH + 0.14), p.z);
       this.ctx.scene.add(mesh);
       this._pickups.push({ kind: 'ammo', amount: p.amount ?? 16, mesh, auto: true });
@@ -1597,8 +1634,10 @@ export class StoryModeController {
     this._clearStageObjects();
     for (const g of this._geos) g.dispose();
     for (const m of this._mats) m.dispose();
+    for (const t of this._texs) t.dispose();
     this._geos.length = 0;
     this._mats.length = 0;
+    this._texs.length = 0;
     this._stunEl?.remove(); this._stunEl = null;
     this._hudEl?.remove(); this._hudEl = null;
     this._hintEl?.remove(); this._hintEl = null;

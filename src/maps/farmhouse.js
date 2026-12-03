@@ -6,6 +6,8 @@
 // =============================================================
 
 import * as THREE from 'three';
+import { createHelicopterModel, createMountainRange } from '../story/models.js';
+import { buildGableRoof } from '../story/cityModels.js';
 
 function addWallSeg(w, mat, x, y, z, width, height, depth, surface = 'wood') {
   const mesh = w.box(w.root, width, height, depth, mat, x, y, z);
@@ -205,13 +207,12 @@ export default {
     shedFloor.userData.noCast = true;
     w.solidMeshes.push(shedFloor);
 
-    // --- Tejado de la casa y del cobertizo ---
-    const roofMain = w.box(w.root, 21.0, 0.25, 15.0, roofMat, 0, H + 0.15, 0);
-    roofMain.userData.surface = 'wood';
-    w.solidMeshes.push(roofMain);
-    const roofPeak = w.box(w.root, 20.4, 0.85, 8.5, roofMat, 0, H + 0.7, 0);
-    roofPeak.userData.noCast = true;
-    const shedRoof = w.box(w.root, 5.6, 0.22, 6.8, roofMat, 12.5, 2.85, 0);
+    // --- Tejado a dos aguas real de la casa y cobertizo ---
+    buildGableRoof(w, roofMat, plasterMat, darkWoodMat, {
+      x: 0, baseY: H, z: 0, width: 20.2, depth: 14.2, peakH: 2.1, overhang: 0.65, ridgeAlongX: true, solid: true,
+    });
+    const shedRoof = w.box(w.root, 5.8, 0.2, 6.8, roofMat, 12.6, 2.95, 0);
+    shedRoof.rotation.z = -0.12;
     shedRoof.userData.surface = 'wood';
     w.solidMeshes.push(shedRoof);
 
@@ -305,17 +306,16 @@ export default {
       addWallSeg(w, darkWoodMat, 31.2, 0.65, i, 0.25, 1.3, 7.5, 'wood');
     }
 
-    // --- Restos del helicóptero ardiendo a lo lejos (visual + fuego) ---
-    const wreck = w.group(-24, 0, -23, 0.55);
-    const body = w.box(wreck, 5.4, 1.6, 1.9, metalMat, 0, 0.85, 0, 0.18);
-    body.rotation.z = -0.22;
-    w.box(wreck, 4.2, 0.55, 0.55, metalMat, -4.0, 1.0, 0.2, 0.1);
-    w.box(wreck, 6.2, 0.08, 0.35, metalMat, 0.2, 1.7, 0, 0.6);
-    w.box(wreck, 0.35, 0.08, 5.8, metalMat, 0.2, 1.75, 0, -0.4);
+    // --- Restos del helicóptero ardiendo a lo lejos (fuselaje detallado) ---
+    const wreckRig = createHelicopterModel(w, { mode: 'wreck', crew: false });
+    wreckRig.root.position.set(-24, 0.9, -23);
+    wreckRig.root.rotation.set(0.14, 0.55, -0.22);
+    wreckRig.root.userData.noMerge = true;
+    w.root.add(wreckRig.root);
     w.fireBarrel(-23.5, -22.5);
     w.fireBarrel(-25.2, -23.8);
 
-    // --- Estepa infinita y montañas lejanas (fuera del perímetro) ---
+    // --- Estepa infinita y cordillera lejana (fuera del perímetro) ---
     const steppeGeo = w.trackGeo(new THREE.RingGeometry(32, 220, 48));
     const steppeMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x6b5a42, roughness: 0.96 }));
     const steppe = new THREE.Mesh(steppeGeo, steppeMat);
@@ -324,18 +324,20 @@ export default {
     steppe.userData.noCast = true;
     w.root.add(steppe);
 
-    const mtnMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x3b312d, roughness: 0.95 }));
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2;
-      const dist = 115 + (i % 3) * 28;
-      const mh = 18 + (i % 4) * 9;
-      const mr = 24 + (i % 3) * 10;
-      const cone = new THREE.Mesh(w.trackGeo(new THREE.ConeGeometry(mr, mh, 6)), mtnMat);
-      cone.position.set(Math.cos(ang) * dist, mh * 0.45, Math.sin(ang) * dist);
-      cone.rotation.y = i * 0.7;
-      cone.userData.noCast = true;
-      w.root.add(cone);
-    }
+    const mountainRing = createMountainRange(w, {
+      innerRadius: 96,
+      outerRadius: 240,
+      radialSegs: 16,
+      angularSegs: 96,
+      baseY: -0.5,
+      maxHeight: 42,
+      snowStart: 0.65,
+      baseColor: 0x5c493a,
+      rockColor: 0x3b312d,
+      snowColor: 0xd4cfc8,
+      seedOffset: 2.1,
+    });
+    w.root.add(mountainRing);
   },
 
   dispose(w) {

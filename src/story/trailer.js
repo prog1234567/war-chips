@@ -10,30 +10,15 @@ import { CONFIG } from '../config.js';
 import { getAudioCtx, getSfxGain, getMusicGain, initAudio } from '../audio.js';
 import { getFaction } from './factions.js';
 import { storyDialogue } from './dialogue.js';
-
-function createLowPolySoldier(matUniform, matVest, matHelmet, matSkin) {
-  const g = new THREE.Group();
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.52, 0.26), matVest);
-  torso.position.y = 0.72;
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.24), matSkin);
-  head.position.y = 1.12;
-  const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.28), matHelmet);
-  helmet.position.y = 1.22;
-  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.45, 0.18), matUniform);
-  legL.position.set(-0.11, 0.32, 0.18);
-  legL.rotation.x = -Math.PI / 2.4;
-  const legR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.45, 0.18), matUniform);
-  legR.position.set(0.11, 0.32, 0.18);
-  legR.rotation.x = -Math.PI / 2.4;
-  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.42, 0.13), matUniform);
-  armL.position.set(-0.27, 0.72, 0.1);
-  armL.rotation.x = -0.5;
-  const armR = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.42, 0.13), matUniform);
-  armR.position.set(0.27, 0.72, 0.1);
-  armR.rotation.x = -0.5;
-  g.add(torso, head, helmet, legL, legR, armL, armR);
-  return g;
-}
+import {
+  createHelicopterModel,
+  createDetailedSoldier,
+  createMountainRange,
+  createTrailerSkyDome,
+  createCloudCluster,
+  createMissileModel,
+} from './models.js';
+import * as TX from '../textures.js';
 
 class TrailerAudio {
   constructor() {
@@ -251,6 +236,12 @@ export class StoryTrailer {
 
     this._geos = [];
     this._mats = [];
+    this._texs = [];
+    this._envRT = null;
+    this._envBuilt = false;
+    this._skyMat = null;
+    this._ground = null;
+    this._heliRig = null;
     this._smoke = [];
     this._clouds = [];
     this._overlay = null;
@@ -265,119 +256,152 @@ export class StoryTrailer {
 
   _trackGeo(g) { this._geos.push(g); return g; }
   _trackMat(m) { this._mats.push(m); return m; }
+  _trackTex(t) { this._texs.push(t); return t; }
+
+  _buildEnvMap(renderer) {
+    if (this._envBuilt || !renderer) return;
+    this._envBuilt = true;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const geo = new THREE.SphereGeometry(20, 24, 16);
+      const pos = geo.attributes.position;
+      const cols = [];
+      const top = new THREE.Color(0x1b243c);
+      const mid = new THREE.Color(0xb85c34);
+      const low = new THREE.Color(0x3a281c);
+      const c = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i) / 20;
+        if (y > 0) c.copy(mid).lerp(top, Math.pow(y, 0.55));
+        else c.copy(mid).lerp(low, Math.min(1, -y * 3));
+        cols.push(c.r, c.g, c.b);
+      }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+      envScene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+      const sunDisc = new THREE.Mesh(
+        new THREE.SphereGeometry(2.8, 12, 8),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.72, 0.32) })
+      );
+      sunDisc.position.set(-11, 3.5, -11);
+      envScene.add(sunDisc);
+      this._envRT = pmrem.fromScene(envScene, 0.04);
+      this.scene.environment = this._envRT.texture;
+      this.scene.environmentIntensity = 0.85;
+      geo.dispose();
+      sunDisc.geometry.dispose();
+      sunDisc.material.dispose();
+      pmrem.dispose();
+    } catch { /* ignore */ }
+  }
 
   _buildScene() {
-    this.scene.background = new THREE.Color(0x2d1e24);
-    this.scene.fog = new THREE.FogExp2(0x6e4332, 0.006);
+    const sunDir = new THREE.Vector3(-0.7, 0.22, -0.68).normalize();
+    this.scene.fog = new THREE.FogExp2(0x7c4a35, 0.0038);
 
-    const hemi = new THREE.HemisphereLight(0x8899bb, 0x3a281d, 0.75);
-    const sun = new THREE.DirectionalLight(0xff8e4f, 2.2);
-    sun.position.set(-60, 22, -80);
-    this.scene.add(hemi, sun);
+    // Cielo procedural con estrellas, resplandor solar y nubes FBM
+    const sky = createTrailerSkyDome(this, sunDir);
+    this._skyMat = sky.mat;
+    this.scene.add(sky.mesh);
 
-    // --- Estepa y montañas ---
-    const groundMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x6b563c, roughness: 0.96 }));
-    const ground = new THREE.Mesh(this._trackGeo(new THREE.PlaneGeometry(900, 900)), groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -45;
-    this.scene.add(ground);
+    // Iluminación equilibrada (sol cálido + cielo frío + luz de relleno lateral)
+    const hemi = new THREE.HemisphereLight(0x9cb4dd, 0x4f3826, 1.15);
+    const sun = new THREE.DirectionalLight(0xff9858, 2.5);
+    sun.position.copy(sunDir).multiplyScalar(80);
+    const rim = new THREE.DirectionalLight(0x7694cc, 0.85);
+    rim.position.set(55, 18, 65);
+    this.scene.add(hemi, sun, rim);
 
-    const mtnMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x3b2d29, roughness: 0.95 }));
-    for (let i = 0; i < 22; i++) {
-      const a = (i / 22) * Math.PI * 2;
-      const d = 140 + (i % 4) * 35;
-      const h = 28 + (i % 5) * 14;
-      const r = 34 + (i % 3) * 14;
-      const m = new THREE.Mesh(this._trackGeo(new THREE.ConeGeometry(r, h, 6)), mtnMat);
-      m.position.set(Math.cos(a) * d, -45 + h * 0.45, Math.sin(a) * d);
-      this.scene.add(m);
+    // --- Terreno de estepa ondulado con textura procedural ---
+    const sandPBR = TX.sandPBR();
+    const gGeo = this._trackGeo(new THREE.PlaneGeometry(760, 760, 72, 72));
+    const gPos = gGeo.attributes.position;
+    for (let i = 0; i < gPos.count; i++) {
+      const gx = gPos.getX(i);
+      const gy = gPos.getY(i);
+      const h = Math.sin(gx * 0.025) * Math.cos(gy * 0.022) * 3.8 + Math.sin(gx * 0.07 + gy * 0.05) * 1.3;
+      gPos.setZ(i, h);
     }
+    gGeo.computeVertexNormals();
+    const groundMat = this._trackMat(new THREE.MeshStandardMaterial({
+      color: 0x8f7450,
+      map: sandPBR.map,
+      normalMap: sandPBR.normalMap,
+      roughnessMap: sandPBR.roughnessMap,
+      roughness: 0.94,
+      metalness: 0.04,
+    }));
+    const ground = new THREE.Mesh(gGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -44;
+    this.scene.add(ground);
+    this._ground = ground;
 
-    // Nubes bajas
-    const cloudMat = this._trackMat(new THREE.MeshBasicMaterial({ color: 0xd98a64, transparent: true, opacity: 0.35 }));
-    for (let i = 0; i < 18; i++) {
-      const c = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(16 + (i % 3) * 8, 2.2, 10)), cloudMat);
-      c.position.set((Math.random() - 0.5) * 260, -10 + Math.random() * 25, -180 + i * 22);
+    // --- Cordillera montañosa procedural con crestas y nieve (sin pirámides) ---
+    const mountainRing = createMountainRange(this, {
+      innerRadius: 120,
+      outerRadius: 340,
+      radialSegs: 20,
+      angularSegs: 120,
+      baseY: -45,
+      maxHeight: 64,
+      snowStart: 0.55,
+      baseColor: 0x5c4636,
+      rockColor: 0x3b2c27,
+      snowColor: 0xdccfc8,
+      seedOffset: 4.2,
+    });
+    this.scene.add(mountainRing);
+
+    // --- Nubes suaves volumétricas ---
+    const clouds = createCloudCluster(this, 14);
+    for (const c of clouds) {
       this.scene.add(c);
       this._clouds.push(c);
     }
 
-    // --- Helicóptero de transporte (interior + exterior) ---
-    this.heli = new THREE.Group();
+    // --- Helicóptero táctico detallado (interior + exterior + pilotos) ---
+    const rig = createHelicopterModel(this, { mode: 'trailer', crew: true });
+    this._heliRig = rig;
+    this.heli = rig.root;
+    this.mainRotor = rig.mainRotor;
+    this.tailRotor = rig.tailRotor;
+    this.cabinLight = rig.cabinLight;
     this.scene.add(this.heli);
 
-    const hullMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x3f4738, roughness: 0.75, metalness: 0.3 }));
-    const darkMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x1e2226, roughness: 0.8, metalness: 0.4 }));
-    const interiorMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0x262a2e, roughness: 0.88 }));
-
-    // Suelo, techo y mamparos de cabina (para plano interior)
-    const floor = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(2.6, 0.14, 5.4)), interiorMat);
-    floor.position.y = -0.85;
-    const roof = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(2.6, 0.18, 5.4)), hullMat);
-    roof.position.y = 1.15;
-    const sideL = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.14, 2.0, 5.4)), hullMat);
-    sideL.position.set(-1.3, 0.15, 0);
-    const sideR = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.14, 2.0, 3.2)), hullMat);
-    sideR.position.set(1.3, 0.15, -0.8); // puerta lateral abierta a la derecha
-    const nose = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(2.4, 1.7, 1.8)), hullMat);
-    nose.position.set(0, 0.05, -3.4);
-    const tailBoom = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.65, 0.65, 5.2)), hullMat);
-    tailBoom.position.set(0, 0.45, 5.0);
-    const tailFin = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.18, 1.4, 0.9)), hullMat);
-    tailFin.position.set(0, 1.0, 7.3);
-    this.heli.add(floor, roof, sideL, sideR, nose, tailBoom, tailFin);
-
-    // Rotores
-    this.mainRotor = new THREE.Group();
-    this.mainRotor.position.set(0, 1.38, 0);
-    const b1 = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(9.5, 0.05, 0.32)), darkMat);
-    const b2 = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.32, 0.05, 9.5)), darkMat);
-    this.mainRotor.add(b1, b2);
-    this.heli.add(this.mainRotor);
-
-    this.tailRotor = new THREE.Group();
-    this.tailRotor.position.set(0.2, 1.15, 7.4);
-    const tb = new THREE.Mesh(this._trackGeo(new THREE.BoxGeometry(0.05, 1.6, 0.14)), darkMat);
-    this.tailRotor.add(tb);
-    this.heli.add(this.tailRotor);
-
-    // Luz roja interior de cabina
-    this.cabinLight = new THREE.PointLight(0xff2a1a, 3.5, 6);
-    this.cabinLight.position.set(0, 0.85, -0.5);
-    this.heli.add(this.cabinLight);
-
-    // Soldados sentados (facción US)
+    // Soldados sentados en la cabina (facción US)
     const us = getFaction('us');
-    const uMat = this._trackMat(new THREE.MeshStandardMaterial({ color: us.colors.uniform, roughness: 0.9 }));
-    const vMat = this._trackMat(new THREE.MeshStandardMaterial({ color: us.colors.vest, roughness: 0.85 }));
-    const hMat = this._trackMat(new THREE.MeshStandardMaterial({ color: us.colors.helmet, roughness: 0.8 }));
-    const sMat = this._trackMat(new THREE.MeshStandardMaterial({ color: 0xc99c7a, roughness: 0.8 }));
     for (const [sx, sz, ry] of [
-      [-0.82, -1.2, Math.PI / 2],
-      [-0.82, 0.1, Math.PI / 2],
-      [-0.82, 1.3, Math.PI / 2],
-      [0.82, -1.1, -Math.PI / 2],
+      [-0.86, -1.1, Math.PI / 2],
+      [-0.86, 0.15, Math.PI / 2],
+      [-0.86, 1.35, Math.PI / 2],
+      [0.86, -1.35, -Math.PI / 2],
     ]) {
-      const sol = createLowPolySoldier(uMat, vMat, hMat, sMat);
+      const sol = createDetailedSoldier(this, {
+        uniformColor: us.colors.uniform,
+        vestColor: us.colors.vest,
+        helmetColor: us.colors.helmet,
+        pose: 'seated',
+        hasRifle: true,
+      });
       sol.position.set(sx, -0.78, sz);
       sol.rotation.y = ry;
       this.heli.add(sol);
     }
 
-    // Misil antiaéreo (oculto hasta t=19s)
-    const missileMat = this._trackMat(new THREE.MeshBasicMaterial({ color: 0xffaa33 }));
-    this.missile = new THREE.Mesh(this._trackGeo(new THREE.ConeGeometry(0.18, 1.1, 6)), missileMat);
+    // Misil antiaéreo detallado (oculto hasta t=19.5s)
+    this.missile = createMissileModel(this);
     this.missile.visible = false;
     this.scene.add(this.missile);
 
     // Partículas de humo en cabina y cola
-    const smokeMat = this._trackMat(new THREE.MeshBasicMaterial({ color: 0x333333, transparent: true, opacity: 0.55 }));
-    const smokeGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.35, 0));
+    const smokeGeo = this._trackGeo(new THREE.SphereGeometry(0.32, 8, 6));
     for (let i = 0; i < 24; i++) {
-      const sp = new THREE.Mesh(smokeGeo, smokeMat);
+      const sMat = this._trackMat(new THREE.MeshBasicMaterial({ color: 0x2c2a28, transparent: true, opacity: 0.55 }));
+      const sp = new THREE.Mesh(smokeGeo, sMat);
       sp.visible = false;
       this.scene.add(sp);
-      this._smoke.push({ mesh: sp, life: 0, vel: new THREE.Vector3() });
+      this._smoke.push({ mesh: sp, mat: sMat, life: 0, vel: new THREE.Vector3() });
     }
   }
 
@@ -444,21 +468,28 @@ export class StoryTrailer {
       }
       storyDialogue.update(dt);
 
-      // Rotores y nubes
-      const rotorSpeed = t < 31.5 ? 24 : Math.max(0, 24 - (t - 31.5) * 6);
+      // Cielo, rotores y nubes
+      if (this._skyMat) this._skyMat.uniforms.uTime.value = t;
+      const rotorSpeed = t < 31.5 ? 26 : Math.max(0, 26 - (t - 31.5) * 6.5);
       this.mainRotor.rotation.y += dt * rotorSpeed;
       this.tailRotor.rotation.x += dt * rotorSpeed * 1.4;
+      if (this._heliRig?.rotorDisc) {
+        this._heliRig.rotorDisc.material.opacity = Math.min(0.16, (rotorSpeed / 26) * 0.16);
+      }
+      if (this._heliRig?.strobeLight) {
+        this._heliRig.strobeLight.visible = (t % 1.1) < 0.18;
+      }
       for (const c of this._clouds) {
         c.position.z += dt * 36;
-        if (c.position.z > 180) c.position.z = -200;
+        if (c.position.z > 200) c.position.z = -220;
       }
 
       // Alarma luminosa tras impacto
       if (t >= 22.5 && t < 31.5) {
-        const pulse = reduceFlashes ? 2.0 : (Math.sin(t * 14) > 0 ? 7.5 : 0.8);
+        const pulse = reduceFlashes ? 2.2 : (Math.sin(t * 14) > 0 ? 7.8 : 0.9);
         this.cabinLight.intensity = pulse;
       } else {
-        this.cabinLight.intensity = 3.2;
+        this.cabinLight.intensity = 3.4;
       }
 
       // Misil acercándose (19.5s - 22.5s)
@@ -493,7 +524,8 @@ export class StoryTrailer {
           if (s.life > 0) {
             s.life -= dt;
             s.mesh.position.addScaledVector(s.vel, dt);
-            s.mesh.scale.setScalar(1 + (1.1 - s.life) * 1.4);
+            s.mesh.scale.setScalar(0.8 + (1.1 - s.life) * 1.8);
+            s.mat.opacity = Math.max(0, (s.life / 1.1) * 0.55);
             if (s.life <= 0) s.mesh.visible = false;
           }
         }
@@ -501,20 +533,20 @@ export class StoryTrailer {
 
       // Movimiento del helicóptero + cámara por escenas
       if (t < 12.0) {
-        // Escena 1: Interior cabina
+        // Escena 1: Interior cabina mirando hacia los pilotos y el horizonte
         this.heli.rotation.set(Math.sin(t * 0.9) * 0.03, 0, Math.cos(t * 0.7) * 0.04);
         this.camera.position.set(
           0.1 + (Math.random() - 0.5) * 0.025 * shakeMul,
-          0.35 + (Math.random() - 0.5) * 0.025 * shakeMul,
-          1.45
+          0.32 + (Math.random() - 0.5) * 0.025 * shakeMul,
+          1.48
         );
-        this.camera.lookAt(0, 0.25, -1.6);
+        this.camera.lookAt(0, 0.15, -2.5);
       } else if (t < 22.5) {
-        // Escena 2: Exterior sobre la estepa
+        // Escena 2: Exterior sobre la estepa mostrando fuselaje, vainas, rotores y paisaje
         const k = (t - 12.0) / 10.5;
-        this.heli.rotation.set(-0.06, 0, Math.sin(t * 0.8) * 0.05);
-        this.camera.position.set(8 - k * 3.5, 2.2 - k * 1.0, -7.5 + k * 13.0);
-        this.camera.lookAt(0, 0.2, 0.5);
+        this.heli.rotation.set(-0.07, 0, Math.sin(t * 0.8) * 0.05);
+        this.camera.position.set(8.6 - k * 3.0, 2.3 - k * 0.9, -9.2 + k * 15.5);
+        this.camera.lookAt(0, 0.25, 0.8);
       } else if (t < 31.5) {
         // Escena 3: Impacto y caída en espiral dentro de cabina
         const k = (t - 22.5) / 9.0;
@@ -558,6 +590,7 @@ export class StoryTrailer {
   render(renderer) {
     if (!this.active || this.finished) return;
     try {
+      this._buildEnvMap(renderer);
       renderer.render(this.scene, this.camera);
     } catch (err) {
       this.finish(true);
@@ -586,10 +619,16 @@ export class StoryTrailer {
       this._overlay.remove();
       this._overlay = null;
     }
+    if (this._envRT) {
+      this._envRT.dispose();
+      this._envRT = null;
+    }
     for (const g of this._geos) g.dispose();
     for (const m of this._mats) m.dispose();
+    for (const t of this._texs) t.dispose();
     this._geos.length = 0;
     this._mats.length = 0;
+    this._texs.length = 0;
     this.scene.clear();
   }
 }
