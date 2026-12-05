@@ -103,7 +103,13 @@ export class World {
       this.skyMat.uniforms.uCloudDark.value.set(...s.cloudDark);
       this.skyMat.uniforms.uCloudLit.value.set(...s.cloudLit);
       this.skyMat.uniforms.uStarIntensity.value = s.starIntensity;
+      this.skyMat.uniforms.uSunSize.value = 1;
+      this.skyMat.uniforms.uHalo.value = 1;
+      this.skyMat.uniforms.uCloudCover.value = 0.5;
+      this.skyMat.uniforms.uCloudRim.value = 0;
     }
+    this.storyLook = null; // el mapa de la historia lo vuelve a crear en build()
+    this.storyNight = false;
     if (this.hemiLight && this.sunLight) {
       const L = map.lighting;
       this.hemiLight.color.setHex(L.hemiSky);
@@ -359,6 +365,11 @@ export class World {
         uCloudDark: { value: new THREE.Vector3(...s.cloudDark) },
         uCloudLit: { value: new THREE.Vector3(...s.cloudLit) },
         uStarIntensity: { value: s.starIntensity },
+        // Look del Modo Historia (los valores por defecto reproducen el cielo clásico)
+        uSunSize: { value: 1 },
+        uHalo: { value: 1 },
+        uCloudCover: { value: 0.5 },
+        uCloudRim: { value: 0 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -376,6 +387,10 @@ export class World {
         uniform vec3 uCloudDark;
         uniform vec3 uCloudLit;
         uniform float uStarIntensity;
+        uniform float uSunSize;
+        uniform float uHalo;
+        uniform float uCloudCover;
+        uniform float uCloudRim;
         varying vec3 vDir;
 
         float hash(vec2 p) {
@@ -409,8 +424,10 @@ export class World {
 
           // Resplandor solar / lunar
           float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
-          col += uSunGlow * pow(sunDot, 10.0) * 0.55;
-          col += (uSunGlow * 1.35) * smoothstep(0.996, 0.9995, sunDot) * 1.4;
+          float discIn = 1.0 - 0.004 * uSunSize;
+          col += uSunGlow * pow(sunDot, 10.0) * 0.55 * uHalo;
+          col += uSunGlow * pow(sunDot, 48.0 / max(uSunSize, 0.2)) * 0.35 * max(uHalo - 1.0, 0.0);
+          col += (uSunGlow * 1.35) * smoothstep(discIn, 1.0 - 0.0005 * uSunSize, sunDot) * 1.4;
 
           // Estrellas sutiles en el cenit
           if (uStarIntensity > 0.01 && y > 0.14) {
@@ -430,9 +447,19 @@ export class World {
           if (y > 0.02) {
             vec2 cuv = d.xz / (y + 0.18) * 1.35 + vec2(uTime * 0.008, uTime * 0.004);
             float c = fbm(cuv);
-            float cloud = smoothstep(0.46, 0.78, c) * smoothstep(0.02, 0.22, y);
+            float lo = 0.46 + (0.5 - uCloudCover) * 0.4;
+            float cloud = smoothstep(lo, lo + 0.32, c) * smoothstep(0.02, 0.22, y);
             vec3 cloudCol = mix(uCloudDark, uCloudLit, 0.35 + 0.65 * pow(sunDot, 2.0));
+            // Borde iluminado: los contornos finos de la nube brillan hacia el sol
+            float rim = smoothstep(lo - 0.04, lo + 0.06, c) * (1.0 - smoothstep(lo + 0.06, lo + 0.2, c));
+            cloudCol += uSunGlow * rim * pow(sunDot, 4.0) * uCloudRim * 1.2;
             col = mix(col, cloudCol, cloud * 0.72);
+            // Capa alta de cirros, estirada por el viento
+            if (uCloudRim > 0.0) {
+              vec2 ciuv = d.xz / (y + 0.4) * vec2(0.6, 3.2) + vec2(uTime * 0.004, 0.0);
+              float ci = smoothstep(0.55, 0.85, fbm(ciuv)) * smoothstep(0.08, 0.4, y);
+              col = mix(col, uCloudLit * 1.05, ci * 0.28 * uCloudRim);
+            }
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -1317,6 +1344,7 @@ export class World {
     if (this.godrayGroup) {
       this.godrayGroup.visible = Boolean(preset.godrays);
     }
+    this.storyLook?.setQuality(preset);
   }
 
   /** Animación ambiental: el fuego parpadea y las nubes se desplazan. */
@@ -1326,6 +1354,7 @@ export class World {
     if (this._grassUniforms?.length) {
       for (const u of this._grassUniforms) u.value = this.time;
     }
+    if (this.storyLook && this.viewCamera) this.storyLook.update(dt, this.viewCamera);
     for (const f of this.fires) {
       const t = this.time * 12 + f.seed;
       const k = 0.8 + Math.sin(t) * 0.1 + Math.sin(t * 2.7) * 0.08 + Math.random() * 0.06;

@@ -271,6 +271,7 @@ export class StoryModeController {
     this.chaseVehicles?.dispose(); this.chaseVehicles = null;
     this._ramVehicles?.dispose(); this._ramVehicles = null;
     this._clearAllies();
+    this.ctx.world.storyNight = false; // las fases nocturnas lo activan en _applyNightAtmosphere
 
     // Restaurar luz de atardecer en fases diurnas (1-4)
     if (stage.number <= 4 && this.ctx.world.currentMap?.lighting) {
@@ -504,6 +505,7 @@ export class StoryModeController {
 
   _applyNightAtmosphere(factor = 0.55) {
     const w = this.ctx.world;
+    w.storyNight = true; // cielo, niebla y luz de luna (story/steppeLook.js)
     if (w.sunLight) w.sunLight.intensity = 0.75 * factor;
     if (w.hemiLight) w.hemiLight.intensity = 0.85;
   }
@@ -1102,7 +1104,10 @@ export class StoryModeController {
     if (ctx.world.sunLight) {
       const minDusk = CONFIG.story.steppe?.minDusk ?? 0.72;
       const dusk = Math.max(minDusk, 1.0 - (this.stageIdx * 0.08 + this.elapsed / 520));
-      ctx.world.sunLight.intensity = (ctx.world.currentMap?.lighting?.sunIntensity ?? 2.2) * dusk;
+      // De noche, luz de luna más tenue pero sin oscurecer la fase (CONFIG.story.look.nightLight)
+      const night = ctx.world.storyLook?.night ?? 0;
+      const nightLight = CONFIG.story.look?.nightLight ?? 0.62;
+      ctx.world.sunLight.intensity = (ctx.world.currentMap?.lighting?.sunIntensity ?? 2.2) * dusk * (1 - night * (1 - nightLight));
     }
 
     // Carrera de prueba F6

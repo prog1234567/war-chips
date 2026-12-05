@@ -151,6 +151,7 @@ const fx = { aberration: 0, vignette: 0, spike: 0, radial: 0 };
 // ---------- Sistemas ----------
 const input = new Input(renderer.domElement);
 const world = new World(scene);
+world.viewCamera = camera; // la vida del mundo de la historia (humo, polvo) se orienta a la cámara
 world.initEnvMap(renderer);
 const effects = new Effects(scene);
 const ui = new UI();
@@ -2755,6 +2756,7 @@ function updatePlaying(dt) {
 const _tint = new THREE.Color();
 const _rayTargets = [];
 const _sunScreen = new THREE.Vector3();
+const _horizonPt = new THREE.Vector3();
 function updateComboFx(dt, level) {
   const c = CONFIG.combo;
   const pfx = CONFIG.render.postfx;
@@ -2952,8 +2954,50 @@ function frame() {
   } else {
     comboFx.uniforms.uGodrays.value = 0;
   }
+  updateStoryLookFx();
   composer.render();
   perf.captureRenderInfo();
+}
+
+/**
+ * Look del Modo Historia (CONFIG.story.look): exposición, saturación, vibrance,
+ * calidez en sombras/luces, calima en el horizonte y rayos de sol entre el polvo.
+ * Fuera del mapa de la estepa se restaura el etalonaje normal.
+ */
+function updateStoryLookFx() {
+  const U = comboFx.uniforms;
+  const pfx = CONFIG.render.postfx;
+  const look = world.storyLook;
+  if (!look) {
+    U.uLook.value = 0;
+    U.uHeatHaze.value = 0;
+    U.uSaturation.value = pfx.saturation;
+    U.uContrast.value = pfx.contrast;
+    return;
+  }
+  const L = CONFIG.story.look;
+  const q = currentPreset.story ?? {};
+  const night = look.night;
+  const nightGrade = L.nightGrade ?? 0.35;
+  U.uLook.value = 1;
+  U.uExposure.value = L.exposure ?? 1;
+  U.uSaturation.value = pfx.saturation * (L.saturation ?? 1) * (1 - night * nightGrade * 0.6);
+  U.uContrast.value = L.contrast ?? pfx.contrast;
+  U.uVibrance.value = (L.vibrance ?? 0) * (1 - night * 0.5);
+  U.uWarmth.value = (L.warmth ?? 0) * (1 - night) - night * nightGrade * 0.4; // de noche, tono frío
+  U.uShadowWarm.value = (L.shadowWarmth ?? 0) * (1 - night);
+  U.uHighWarm.value = (L.highlightWarmth ?? 0) * (1 - night);
+  U.uLift.value = L.lift ?? 0;
+  U.uHeatHaze.value = q.heatHaze === false ? 0 : (L.heatHaze ?? 0) * (1 - night);
+  // Altura del horizonte en pantalla (la calima ondula justo ahí)
+  camera.getWorldDirection(_camForward);
+  _camForward.y = 0;
+  if (_camForward.lengthSq() < 1e-4) _camForward.set(0, 0, -1);
+  _camForward.normalize();
+  _horizonPt.copy(camera.position).addScaledVector(_camForward, 300).project(camera);
+  U.uHorizonY.value = _horizonPt.y * 0.5 + 0.5;
+  // Rayos de sol más marcados entre el polvo en suspensión
+  U.uGodrays.value = Math.min(1.2, U.uGodrays.value * (0.75 + 0.35 * (L.dust ?? 1)) * (1 - night));
 }
 
 // ---------- Redimensionado ----------

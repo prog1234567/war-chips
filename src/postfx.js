@@ -22,6 +22,16 @@ const ComboFxShader = {
     uSaturation: { value: pfx.saturation },
     uSunPos: { value: new THREE.Vector2(0.5, 0.5) },
     uGodrays: { value: 0 },
+    // Look del Modo Historia (uLook = 0 → etalonaje clásico)
+    uLook: { value: 0 },
+    uExposure: { value: 1 },
+    uVibrance: { value: 0 },
+    uWarmth: { value: 0 },
+    uShadowWarm: { value: 0 },
+    uHighWarm: { value: 0 },
+    uLift: { value: 0 },
+    uHeatHaze: { value: 0 },
+    uHorizonY: { value: 0.5 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -41,6 +51,15 @@ const ComboFxShader = {
     uniform float uSaturation;
     uniform vec2 uSunPos;
     uniform float uGodrays;
+    uniform float uLook;
+    uniform float uExposure;
+    uniform float uVibrance;
+    uniform float uWarmth;
+    uniform float uShadowWarm;
+    uniform float uHighWarm;
+    uniform float uLift;
+    uniform float uHeatHaze;
+    uniform float uHorizonY;
     varying vec2 vUv;
 
     float hash12(vec2 p) {
@@ -51,6 +70,12 @@ const ComboFxShader = {
 
     // Muestra la escena; con radialBlur > 0 promedia hacia el centro (desenfoque de velocidad)
     vec4 scene(vec2 uv) {
+      // Calima: el aire caliente ondula una franja fina sobre el horizonte
+      if (uHeatHaze > 0.001) {
+        float band = exp(-abs(uv.y - uHorizonY) * 38.0);
+        uv.x += sin(uv.y * 420.0 + uTime * 5.0) * 0.0011 * band * uHeatHaze;
+        uv.y += sin(uv.x * 260.0 + uTime * 3.7) * 0.0006 * band * uHeatHaze;
+      }
       if (radialBlur < 0.0005) return texture2D(tDiffuse, uv);
       vec2 d = uv - 0.5;
       vec4 acc = vec4(0.0);
@@ -90,12 +115,26 @@ const ComboFxShader = {
       }
 
       // Grading cinematográfico: contraste suave, saturación y split-tone cálido/frío
+      if (uLook > 0.5) c.rgb *= uExposure;
       float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
       c.rgb = mix(vec3(luma), c.rgb, uSaturation);
+      if (uLook > 0.5) {
+        // Vibrance: satura más lo apagado que lo ya saturado (pieles y cielos no se queman)
+        float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+        float sat = (mx - mn) / max(mx, 1e-4);
+        c.rgb = mix(vec3(luma), c.rgb, 1.0 + uVibrance * (1.0 - sat));
+      }
       c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
       vec3 shadows = vec3(0.95, 0.98, 1.04);
       vec3 highlights = vec3(1.04, 1.00, 0.95);
+      if (uLook > 0.5) {
+        // Sombras con rebote cálido del suelo y luces doradas de hora dorada
+        shadows = vec3(1.0 + 0.10 * uShadowWarm, 1.0 + 0.03 * uShadowWarm, 1.0 - 0.06 * uShadowWarm);
+        highlights = vec3(1.0 + 0.07 * uHighWarm, 1.0 + 0.025 * uHighWarm, 1.0 - 0.08 * uHighWarm);
+        c.rgb *= vec3(1.0 + 0.06 * uWarmth, 1.0 + 0.01 * uWarmth, 1.0 - 0.07 * uWarmth);
+      }
       c.rgb *= mix(shadows, highlights, smoothstep(0.15, 0.85, luma));
+      if (uLook > 0.5) c.rgb += uLift * max(vec3(0.0), 1.0 - c.rgb); // sombras nunca negras del todo
 
       // Viñeta oscura (base cinematográfica + tinte de combo)
       float edge = smoothstep(0.32, 0.88, r);

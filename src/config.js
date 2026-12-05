@@ -58,24 +58,28 @@ export const CONFIG = {
         ssao: false, bloom: false, godrays: false, dof: false,
         particleScale: 0.35, maxDecals: 40, motesPerSecond: 6,
         enemyLodDistance: 14, enemyShadowDistance: 0, particleCap: 0.35, machineLights: false,
+        story: { vegetation: 0.35, flowers: 0.3, life: false, tumbleweeds: 0.3, dust: 0.35, heatHaze: false, terrainDetail: false, cloudRim: false },
       },
       medium: {
         pixelRatio: 1.0, msaa: 2, shadows: true, shadowMapSize: 1024, towerShadows: false,
         ssao: false, bloom: true, godrays: false, dof: false,
         particleScale: 0.65, maxDecals: 80, motesPerSecond: 14,
         enemyLodDistance: 20, enemyShadowDistance: 18, particleCap: 0.6, machineLights: false,
+        story: { vegetation: 0.65, flowers: 0.6, life: true, tumbleweeds: 0.6, dust: 0.65, heatHaze: false, terrainDetail: true, cloudRim: true },
       },
       high: {
         pixelRatio: 1.25, msaa: 4, shadows: true, shadowMapSize: 2048, towerShadows: false,
         ssao: true, bloom: true, godrays: true, dof: true,
         particleScale: 1.0, maxDecals: 140, motesPerSecond: 25,
         enemyLodDistance: 26, enemyShadowDistance: 28, particleCap: 1, machineLights: true,
+        story: { vegetation: 1.0, flowers: 1.0, life: true, tumbleweeds: 1.0, dust: 1.0, heatHaze: true, terrainDetail: true, cloudRim: true },
       },
       ultra: {
         pixelRatio: 1.5, msaa: 4, shadows: true, shadowMapSize: 2048, towerShadows: true,
         ssao: true, bloom: true, godrays: true, dof: true,
         particleScale: 1.25, maxDecals: 200, motesPerSecond: 36,
         enemyLodDistance: 34, enemyShadowDistance: 40, particleCap: 1, machineLights: true,
+        story: { vegetation: 1.4, flowers: 1.4, life: true, tumbleweeds: 1.4, dust: 1.35, heatHaze: true, terrainDetail: true, cloudRim: true },
       },
     },
   },
@@ -810,6 +814,46 @@ export const CONFIG = {
       terrainRes: 128,         // resolución de la malla de terreno (segmentos por lado)
       texSize: 512,            // resolución de textura procedural y normal map del suelo
       minDusk: 0.72,           // límite mínimo de luz al oscurecer el atardecer
+    },
+    // ---------------------------------------------------------------
+    //  LOOK del Modo Historia (desierto y estepa a la hora dorada).
+    //  Todo se aplica en vivo; los recuentos de vegetación/vida se
+    //  multiplican además por el preset de calidad (render.presets.*.story).
+    // ---------------------------------------------------------------
+    look: {
+      // Etapa de color (se aplica antes del tone mapping ACES)
+      exposure: 1.06,          // exposición extra del look (el brillo de Opciones se suma aparte)
+      saturation: 1.1,         // 1 = neutro · más = colores más ricos
+      vibrance: 0.25,          // satura sobre todo los colores apagados (no quema pieles ni neones)
+      contrast: 1.07,
+      warmth: 0.32,            // 0..1 · tono cálido general (ocres y dorados)
+      shadowWarmth: 0.18,      // 0..1 · sombras ámbar en vez de grises
+      highlightWarmth: 0.3,    // 0..1 · luces doradas
+      lift: 0.012,             // levanta los negros (visibilidad en sombras)
+      nightGrade: 0.35,        // de noche: baja saturación y enfría el tono (0 = igual que de día)
+      // Cielo y atmósfera
+      sunSize: 1.6,            // tamaño del disco solar (1 = el de antes)
+      sunHalo: 1.5,            // halo alrededor del sol
+      cloudCover: 0.55,        // 0..1 · cantidad de nubes
+      cloudRim: 0.9,           // bordes de nube iluminados por el sol
+      hazeColor: 0xb7a6b8,     // color de la niebla/perspectiva aérea (lejos: azul-violeta)
+      hazeSkyMix: 0.55,        // cuánto toma la niebla del color del horizonte del cielo
+      fogDensity: 0.0042,
+      nightHaze: 0x2c3550,     // niebla de noche (azulada, no negra)
+      // Mundo
+      vegetation: 1.0,         // multiplicador de hierba, pasto de plumas, ajenjo y saxaul
+      flowers: 1.0,            // multiplicador de parches de amapolas y tulipanes
+      tumbleweeds: 10,         // cardos rodadores activos a la vez
+      dust: 1.0,               // polvo en suspensión y ráfagas de arena
+      wind: 1.0,               // fuerza del viento (hierba, copas, ráfagas y cardos)
+      butterflies: 28,         // mariposas e insectos cerca de las flores (de día)
+      birds: 9,                // aves planeando en el cielo
+      heatHaze: 0.55,          // calima en el horizonte (0 = sin calima)
+      chimneySmoke: true,      // humo en las chimeneas de la aldea
+      facadeWear: 0.8,         // desconchones, óxido y suciedad en la base de las fachadas
+      puddleReflect: 1.0,      // reflejo del cielo en los charcos
+      interiorWarmth: 1.0,     // multiplicador de las lámparas anaranjadas de interiores
+      nightLight: 0.62,        // luz de luna en fases nocturnas (fracción del sol de día; más = noche más clara)
     },
     vehicles: {
       player: {

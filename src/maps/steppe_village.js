@@ -29,6 +29,7 @@ import {
   buildDetailedAAGun,
   buildDetailedSovietVehicle,
 } from '../story/cityModels.js';
+import { SteppeLook, applyWear, applyTerrainDetail } from '../story/steppeLook.js';
 
 // =============================================================
 //  Heightmap determinista (O(1), sin asignaciones)
@@ -197,6 +198,42 @@ function addDoorway(w, wallMat, doorMat, plankMat, id, x, z, alongX, width = 1.8
   return rec;
 }
 
+/** Cartel pintado a mano, descolorido, con letras en cirílico. */
+function signTexture(text, bg, fg) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 86;
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, 256, 86);
+  g.fillStyle = 'rgba(255,255,255,0.18)';
+  for (let i = 0; i < 60; i++) g.fillRect(Math.random() * 256, Math.random() * 86, 2 + Math.random() * 10, 1 + Math.random() * 3);
+  g.fillStyle = fg; g.font = 'bold 44px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, 128, 46);
+  g.strokeStyle = fg; g.lineWidth = 3; g.strokeRect(6, 6, 244, 74);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Alfombra de lana con rombos (granate, añil, ocre). */
+function rugTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 192;
+  const g = c.getContext('2d');
+  g.fillStyle = '#8e2a22'; g.fillRect(0, 0, 128, 192);
+  g.fillStyle = '#1f3a6e'; g.fillRect(8, 8, 112, 176);
+  g.fillStyle = '#8e2a22'; g.fillRect(16, 16, 96, 160);
+  for (let i = 0; i < 4; i++) {
+    const cy = 36 + i * 40;
+    g.fillStyle = i % 2 ? '#e0a83a' : '#f1ece0';
+    g.beginPath(); g.moveTo(64, cy - 16); g.lineTo(88, cy); g.lineTo(64, cy + 16); g.lineTo(40, cy); g.closePath(); g.fill();
+    g.fillStyle = '#1f3a6e';
+    g.beginPath(); g.moveTo(64, cy - 7); g.lineTo(74, cy); g.lineTo(64, cy + 7); g.lineTo(54, cy); g.closePath(); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 function buildClothesline(w, mats, x, z, ry = 0) {
   const y0 = steppeHeightAt(x, z);
   const g = w.group(x, y0, z, ry);
@@ -223,30 +260,31 @@ export default {
   noArenaWalls: true,
   noDeployDecals: true,
   wallColor: 0x8b6b4a,
-  fogColor: 0x6b5140,
+  fogColor: 0xc9a08a, // la sobrescribe CONFIG.story.look (calima con el color del horizonte)
   fogDensity: 0.0036, // niebla muy ligera para máxima visibilidad en la estepa
   sunDir: [-0.72, 0.22, -0.67],
   lighting: {
-    sunColor: 0xff9458,
-    sunIntensity: 2.2,
-    hemiSky: 0x8fa2c4,
-    hemiGround: 0x4a3a2a,
-    hemiIntensity: 1.05,
+    sunColor: 0xffb070,   // sol bajo de hora dorada
+    sunIntensity: 2.6,
+    hemiSky: 0x9fb7e0,    // cielo azul
+    hemiGround: 0x8a6a42, // rebote cálido de la arena
+    hemiIntensity: 1.0,
     floodColor: 0xffaa66,
     floodIntensity: 24,
   },
   sky: {
-    top: [0.05, 0.07, 0.16],
-    mid: [0.68, 0.34, 0.20],
-    low: [0.26, 0.18, 0.13],
-    sunGlow: [1.0, 0.48, 0.22],
-    cloudDark: [0.18, 0.14, 0.20],
-    cloudLit: [0.90, 0.48, 0.28],
-    starIntensity: 1.0,
-    envTop: 0x1b2236,
-    envMid: 0x9b5230,
-    envLow: 0x2b2219,
-    envIntensity: 0.68,
+    // Degradado azul profundo → naranja en el horizonte
+    top: [0.10, 0.24, 0.55],
+    mid: [0.98, 0.60, 0.32],
+    low: [0.52, 0.40, 0.29],
+    sunGlow: [1.0, 0.62, 0.30],
+    cloudDark: [0.44, 0.38, 0.48],
+    cloudLit: [1.0, 0.74, 0.50],
+    starIntensity: 0.12,
+    envTop: 0x3d64a8,
+    envMid: 0xe8a066,
+    envLow: 0x9a7650,
+    envIntensity: 0.8,
   },
   ambience: { motes: 28, smoke: true, moteColor: 0xb89670 },
 
@@ -322,26 +360,49 @@ export default {
         const micro = valueNoise(wx * 0.7, wz * 0.7);
         hBuf[py * texSize + px] = h + micro * 0.25;
 
-        // Color base: hierba seca vs tierra ocre
-        let r = 118 + micro * 24;
-        let g = 104 + micro * 18;
-        let b = 64 + micro * 12;
+        // Color base: arena dorada y tierra ocre
+        let r = 196 + micro * 22;
+        let g = 158 + micro * 18;
+        let b = 102 + micro * 14;
+        const mix3 = (k, cr, cg, cb) => { r += (cr - r) * k; g += (cg - g) * k; b += (cb - b) * k; };
+        const n1 = valueNoise(wx * 0.045 + 11, wz * 0.045 - 7);
+        const n2 = valueNoise(wx * 0.11 - 31, wz * 0.11 + 17);
+        const n3 = valueNoise(wx * 0.028 + 53, wz * 0.028 + 91);
+        // Ocre más rojizo en manchas grandes
+        mix3(smoothstep(0.35, 0.75, n3) * 0.45, 186, 128, 80);
+        // Parches de hierba seca amarilla y, en las zonas más húmedas, verde estepa
+        const grassK = smoothstep(0.42, 0.68, n1);
+        mix3(grassK * 0.75, 168, 150, 76);
+        mix3(grassK * smoothstep(0.55, 0.8, n2) * 0.7, 118, 132, 66);
+        // Arcilla cuarteada color terracota (con grietas)
+        const clayK = smoothstep(0.66, 0.8, n3) * (1 - grassK);
+        if (clayK > 0.01) {
+          const crack = Math.abs(valueNoise(wx * 1.4, wz * 1.4) - 0.5) < 0.035 || Math.abs(valueNoise(wx * 1.4 + 9, wz * 1.4 - 4) - 0.5) < 0.03;
+          mix3(clayK * 0.8, 178, 104, 70);
+          if (crack) mix3(clayK * 0.8, 92, 56, 40);
+        }
+        // Dunas bajas de arena fina en las zonas sin hierba
+        mix3((1 - grassK) * smoothstep(0.55, 0.85, n2) * 0.4, 222, 186, 128);
+        // Grava suelta
+        if (hash2(px, py) > 0.94) mix3(0.5, 128, 112, 96);
 
         // Zonas altas / pendientes -> grava y roca
         const rockK = smoothstep(0.18, 0.48, slope) * 0.8 + smoothstep(1.2, 3.0, h) * 0.35;
         if (rockK > 0.01) {
           const k = Math.min(1, rockK);
-          r = r * (1 - k) + 112 * k;
-          g = g * (1 - k) + 102 * k;
-          b = b * (1 - k) + 90 * k;
+          r = r * (1 - k) + 152 * k;
+          g = g * (1 - k) + 120 * k;
+          b = b * (1 - k) + 94 * k;
         }
 
-        // Canal seco y hondonadas bajas -> arena húmeda
+        // Canal seco y hondonadas -> arena húmeda y costras de sal blanca en el fondo
         if (h < -0.35) {
           const k = Math.min(1, (-0.35 - h) / 0.9);
-          r = r * (1 - k) + 84 * k;
-          g = g * (1 - k) + 70 * k;
-          b = b * (1 - k) + 52 * k;
+          r = r * (1 - k) + 140 * k;
+          g = g * (1 - k) + 112 * k;
+          b = b * (1 - k) + 84 * k;
+          const salt = smoothstep(0.45, 0.62, valueNoise(wx * 0.35, wz * 0.35)) * smoothstep(-0.6, -1.1, h);
+          mix3(salt * 0.85, 232, 228, 214);
         }
 
         // Caminos de tierra/barro con huellas de rodadas
@@ -353,9 +414,9 @@ export default {
             : onNS ? Math.abs(Math.abs(wx + 2) - 0.9)
               : Math.abs(Math.abs(wx + 36) - 0.8);
           const rut = dTrack < 0.28 ? 0.78 : 1.0;
-          r = (106 + micro * 14) * rut;
-          g = (88 + micro * 12) * rut;
-          b = (62 + micro * 8) * rut;
+          r = (158 + micro * 16) * rut;
+          g = (118 + micro * 12) * rut;
+          b = (80 + micro * 8) * rut;
         }
 
         const idx = (py * texSize + px) * 4;
@@ -398,6 +459,8 @@ export default {
       roughness: 0.94,
       metalness: 0.04,
     }));
+    // Detalle fino triplanar (grava, grietas y relieve); se activa según la calidad
+    w._terrainDetail = applyTerrainDetail(w, terrainMat);
 
     const floor = new THREE.Mesh(geo, terrainMat);
     floor.rotation.x = -Math.PI / 2;
@@ -407,10 +470,12 @@ export default {
     w.solidMeshes.push(floor);
 
     // Charcos en el camino oeste-este
+    // Charcos que reflejan el cielo (mapa de entorno procedural)
     const puddleMat = w.mat('sv-puddle', {
-      color: 0x1e2226, alphaMap: TX.puddleAlphaTexture(), roughness: 0.1, metalness: 0.3,
-      transparent: true, opacity: 0.78, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+      color: 0x41505c, alphaMap: TX.puddleAlphaTexture(), roughness: 0.04, metalness: 0.65,
+      transparent: true, opacity: 0.82, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
     });
+    puddleMat.envMapIntensity = 1.6 * (CONFIG.story.look?.puddleReflect ?? 1);
     for (const [px, pz, s] of [[-28, -4.2, 3.2], [-10, -3.7, 2.8], [16, -4.1, 3.4]]) {
       const pm = new THREE.Mesh(w.trackGeo(new THREE.PlaneGeometry(s, s * 0.7)), puddleMat);
       pm.rotation.x = -Math.PI / 2;
@@ -431,32 +496,38 @@ export default {
     const mpbr = TX.paintedMetalPBR(0x565d63);
 
     const mats = {
-      plaster: w.mat('sv-plaster', { color: 0xe6decc, map: cpbr.map, normalMap: cpbr.normalMap, roughnessMap: cpbr.roughnessMap, roughness: 0.92 }),
-      pastelBlue: w.mat('sv-pblue', { color: 0xc2d1d6, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.9 }),
-      pastelOchre: w.mat('sv-pochre', { color: 0xdcc7a4, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.9 }),
-      sovietBrick: w.mat('sv-soviet', { color: 0x948678, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.92 }),
-      sovietTrim: w.mat('sv-strim', { color: 0x5c5750, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.9 }),
-      tinRoof: w.mat('sv-tin', { color: 0x626a70, map: mpbr.map, normalMap: mpbr.normalMap, metalness: 0.35, roughness: 0.72 }),
-      shutterBlue: w.mat('sv-shblue', { color: 0x3b6e8c, map: wpbr.map, normalMap: wpbr.normalMap, roughness: 0.8 }),
-      shutterGreen: w.mat('sv-shgreen', { color: 0x467355, map: wpbr.map, normalMap: wpbr.normalMap, roughness: 0.8 }),
+      plaster: w.mat('sv-plaster', { color: 0xf1ece0, map: cpbr.map, normalMap: cpbr.normalMap, roughnessMap: cpbr.roughnessMap, roughness: 0.92 }),
+      pastelBlue: w.mat('sv-pblue', { color: 0x9cc7e0, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.9 }),
+      pastelOchre: w.mat('sv-pochre', { color: 0xd9a441, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.9 }),
+      pastelPink: w.mat('sv-ppink', { color: 0xe8b9b0, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.9 }),
+      turquoise: w.mat('sv-turq', { color: 0x5fbcb0, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.9 }),
+      sovietBrick: w.mat('sv-soviet', { color: 0xb0654a, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.92 }),
+      sovietTrim: w.mat('sv-strim', { color: 0x8a7a68, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.9 }),
+      tinRoof: w.mat('sv-tin', { color: 0x7d6a5e, map: mpbr.map, normalMap: mpbr.normalMap, metalness: 0.35, roughness: 0.72 }),
+      shutterBlue: w.mat('sv-shblue', { color: 0x2457a6, map: wpbr.map, normalMap: wpbr.normalMap, roughness: 0.8 }),
+      shutterGreen: w.mat('sv-shgreen', { color: 0x1f9a94, map: wpbr.map, normalMap: wpbr.normalMap, roughness: 0.8 }),
       wood: w.mat('sv-wood', { color: 0x856042, map: wpbr.map, normalMap: wpbr.normalMap, roughness: 0.86 }),
       darkWood: w.mat('sv-dwood', { color: 0x563b27, map: wpbr.map, normalMap: wpbr.normalMap, roughness: 0.88 }),
-      metalDoor: w.mat('sv-mdoor', { color: 0x3b444b, metalness: 0.5, roughness: 0.6 }),
+      metalDoor: w.mat('sv-mdoor', { color: 0x3f6f8a, metalness: 0.5, roughness: 0.6 }),
       darkGlass: w.mat('sv-glass', { color: 0x1a2026, roughness: 0.25 }),
-      litWindow: w.basicMat('sv-litwin', { color: 0xffc67a }),
+      litWindow: w.basicMat('sv-litwin', { color: 0xffb860 }),
       moisture: w.mat('sv-moist', { color: 0x685c4a, roughness: 0.98, transparent: true, opacity: 0.45 }),
-      fabric: w.mat('sv-fabric', { color: 0x4f5a4a, roughness: 0.95 }),
+      fabric: w.mat('sv-fabric', { color: 0x9c3a2e, roughness: 0.95 }),
       hay: w.mat('sv-hay', { color: 0xb5954b, roughness: 0.96 }),
       olive: w.mat('sv-olive', { color: 0x4d5638, roughness: 0.85 }),
-      uazBlue: w.mat('sv-uaz', { color: 0x4e6b7a, roughness: 0.75 }),
+      uazBlue: w.mat('sv-uaz', { color: 0x6f9aa8, roughness: 0.62, metalness: 0.25 }), // pintura descolorida
       rubber: w.mat('sv-rubber', { color: 0x1c1c1a, roughness: 0.9 }),
-      rust: w.mat('sv-rust', { color: 0x7a4228, roughness: 0.85 }),
+      rust: w.mat('sv-rust', { color: 0x8a4a26, roughness: 0.85 }),
       mosqueGold: w.mat('sv-mgold', { color: 0xd4a43a, metalness: 0.7, roughness: 0.32 }),
-      yurtFelt: w.mat('sv-yurt', { color: 0xd9d2c0, roughness: 0.95 }),
+      yurtFelt: w.mat('sv-yurt', { color: 0xeee4cc, roughness: 0.95 }),
       yurtRoof: w.mat('sv-yroof', { color: 0x9c8b70, roughness: 0.92 }),
-      stone: w.mat('sv-stone', { color: 0x6f685d, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.95 }),
+      stone: w.mat('sv-stone', { color: 0x9a8670, map: cpbr.map, normalMap: cpbr.normalMap, roughness: 0.95 }),
       rubble: w.mat('sv-rubble', { color: 0x463d34, roughness: 0.96 }),
     };
+    // Desgaste: suciedad en la base, desconchones y óxido (CONFIG.story.look.facadeWear)
+    for (const k of ['plaster', 'pastelBlue', 'pastelOchre', 'pastelPink', 'turquoise', 'sovietBrick', 'stone']) applyWear(mats[k], { grime: 1, chips: k === 'stone' ? 0.3 : 1 });
+    for (const k of ['shutterBlue', 'shutterGreen', 'wood', 'darkWood']) applyWear(mats[k], { grime: 0.5, chips: 0.8, chipColor: 0x8a6a4a });
+    for (const k of ['tinRoof', 'metalDoor', 'uazBlue', 'rust']) applyWear(mats[k], { grime: 0.6, chips: 0.4, chipColor: 0x6a5e56, rust: k === 'rust' ? 0.4 : 1 });
 
     // Puente sobre el canal seco (x = 64, z = -4)
     addWall(w, mats.darkWood, 64, 0.15, -4, 9.0, 0.25, 6.2, 'wood');
@@ -518,7 +589,7 @@ export default {
     w.crate(hx + 12.2, hy, hz - 1.9, 1.0, 0.2);
 
     for (const [lx, lz] of [[hx - 4.5, hz], [hx + 6, hz - 3], [hx + 6, hz + 4]]) {
-      const pt = new THREE.PointLight(0xff9c4a, 4.4, 12, 1.8);
+      const pt = new THREE.PointLight(0xff9440, 4.4 * (CONFIG.story.look?.interiorWarmth ?? 1), 12, 1.8);
       pt.position.set(lx, hy + 2.5, lz);
       w.root.add(pt);
       w.towerLights.push(pt);
@@ -548,8 +619,8 @@ export default {
     buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: -18, z: -18, w: 9, d: 7, wallMat: mats.pastelBlue, shutterMat: mats.shutterBlue, accessible: true, lit: true });
     buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: 16, z: -18, w: 9, d: 7, wallMat: mats.pastelOchre, shutterMat: mats.shutterGreen, accessible: true, lit: true });
     buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: 34, z: 12, w: 8.5, d: 6.5, wallMat: mats.plaster, shutterMat: mats.shutterBlue, lit: true });
-    buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: -50, z: -14, w: 8, d: 6.5, wallMat: mats.pastelOchre, shutterMat: mats.shutterGreen });
-    buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: 14, z: 26, w: 8, d: 6.5, wallMat: mats.pastelBlue, shutterMat: mats.shutterBlue, lit: true });
+    buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: -50, z: -14, w: 8, d: 6.5, wallMat: mats.pastelPink, shutterMat: mats.shutterBlue });
+    buildDetailedSteppeHouse(w, mats, addWall, addWindowWall, steppeHeightAt, { x: 14, z: 26, w: 8, d: 6.5, wallMat: mats.turquoise, shutterMat: mats.shutterBlue, lit: true });
 
     // Bloques soviéticos (3-4 plantas, balcones, escalera metálica, entrada y depósito)
     for (const [bx, bz, floors] of [[-16, -38, 3], [28, -38, 4]]) {
@@ -722,7 +793,7 @@ export default {
     //  6. HORIZONTE: ESTEPA EXTERIOR Y CORDILLERA NEVADA (SIN CONOS)
     // =========================================================
     const outerGeo = w.trackGeo(new THREE.RingGeometry(129, 380, 48));
-    const outerMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x6b5a42, roughness: 0.97 }));
+    const outerMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0xb48e5e, roughness: 0.97 }));
     const outer = new THREE.Mesh(outerGeo, outerMat);
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = -0.04;
@@ -737,27 +808,112 @@ export default {
       baseY: -0.5,
       maxHeight: 62,
       snowStart: 0.52,
-      baseColor: 0x5d4c3b,
-      rockColor: 0x3b3436,
+      baseColor: 0x9a7458,  // laderas ocres; la calima las tiñe de azul-violeta a lo lejos
+      rockColor: 0x6e5c70,
       snowColor: 0xdcdbe0,
       seedOffset: 7.5,
     });
     w.root.add(mountainRing);
+
+    // =========================================================
+    //  7. LOOK DE HORA DORADA Y VIDA (story/steppeLook.js, CONFIG.story.look)
+    // =========================================================
+    this._buildColorfulProps(w, mats);
+    const probe = new THREE.Vector3();
+    const onRoad = (x, z) => Math.abs(z + 4) < 3.2 || Math.abs(x + 2) < 3.2 || (Math.abs(x + 36) < 2.4 && z > -4 && z < 24);
+    const chimneys = [[-18, -18, 9, 7], [16, -18, 9, 7], [34, 12, 8.5, 6.5], [-50, -14, 8, 6.5], [14, 26, 8, 6.5]]
+      .map(([x, z, wd, d]) => new THREE.Vector3(x + wd * 0.28, steppeHeightAt(x, z) + 3.15 + 2.45, z - d * 0.18));
+    chimneys.push(new THREE.Vector3(hx - 6, hy + H + 2.5, hz - 3));
+    w.storyLook = new SteppeLook(w, steppeHeightAt, {
+      chimneys,
+      footpaths: [[-40, 17, -40, -2], [-30, -4, 20, -4], [-2, -20, -2, 30], [-34, 31, -20, 40]],
+      avoid: (x, z) => {
+        if (onRoad(x, z)) return true;
+        if (x > -48 && x < -18 && z > 14 && z < 34) return true; // La casa y su corral
+        probe.set(x, 0, z);
+        const y = steppeHeightAt(x, z);
+        return w.isSpaceBlocked(probe, 0.7, y + 0.05, y + 1.6);
+      },
+    });
+  },
+
+  /** Ropa tendida de colores, alfombras, bidones oxidados, carteles en cirílico y parabólicas. */
+  _buildColorfulProps(w, mats) {
+    const cloth = [0xc0392b, 0x2e86c1, 0xf1c40f, 0x16a085, 0xe67e22, 0x8e44ad, 0xf5f0e6].map((c, i) => w.mat('sv-cloth' + i, { color: c, roughness: 0.92, side: THREE.DoubleSide }));
+    // Alfombras colgadas en balcones y vallas (patrón geométrico pintado en canvas)
+    const rugTex = w.trackTex(rugTexture());
+    const rugMat = w.mat('sv-rug', { map: rugTex, roughness: 0.95, side: THREE.DoubleSide });
+    for (const [x, z, ry] of [[-14, 21.2, 0], [-22, 20.6, 0], [-46, 36.05, 0], [12, -21.6, Math.PI], [36.5, 15.3, 0]]) {
+      const y = steppeHeightAt(x, z);
+      const rug = w.box(w.root, 1.4, 2.0, 0.03, rugMat, x, y + 1.25, z);
+      rug.rotation.y = ry;
+      rug.userData.noCast = true;
+    }
+    // Tendederos extra con ropa de colores
+    for (const [x, z, ry] of [[-12, -12, 0.2], [20, -12.5, -0.3], [30, 18, 1.2], [-46, -8, 0.6]]) {
+      const y = steppeHeightAt(x, z);
+      const g = w.group(x, y, z, ry);
+      w.box(g, 0.08, 2.0, 0.08, mats.darkWood, -2, 1.0, 0);
+      w.box(g, 0.08, 2.0, 0.08, mats.darkWood, 2, 1.0, 0);
+      w.box(g, 4.0, 0.02, 0.02, mats.metalDoor, 0, 1.9, 0).userData.noCast = true;
+      for (let i = 0; i < 5; i++) {
+        const c = cloth[(((i + Math.round(x)) % cloth.length) + cloth.length) % cloth.length];
+        w.box(g, 0.5 + (i % 2) * 0.2, 0.6 + (i % 3) * 0.15, 0.02, c, -1.6 + i * 0.8, 1.55 - (i % 3) * 0.07, 0);
+      }
+    }
+    // Bidones oxidados con franjas de pintura vieja
+    const barrelCols = [mats.rust, mats.shutterBlue, w.mat('sv-barrel-red', { color: 0xa63a22, roughness: 0.6, metalness: 0.4 }), mats.olive];
+    for (const [x, z, n] of [[-20, -10, 3], [22, -11, 2], [-50, -24, 4], [44, -36, 3], [8, 18, 2], [-26, 0, 2]]) {
+      for (let i = 0; i < n; i++) {
+        const bx = x + (i % 2) * 0.75, bz = z + Math.floor(i / 2) * 0.75;
+        const by = steppeHeightAt(bx, bz);
+        const m = barrelCols[(i + n) % barrelCols.length];
+        if (i === 3) w.cyl(w.root, 0.3, 0.9, 10, m, bx + 0.4, by + 0.3, bz + 0.6).rotation.z = Math.PI / 2;
+        else w.cyl(w.root, 0.3, 0.9, 10, m, bx, by + 0.45, bz);
+      }
+    }
+    // Carteles desgastados con texto cirílico
+    const signs = [['МАГАЗИН', '#2457a6', '#f1ece0'], ['ХЛЕБ', '#d9a441', '#3a2a1a'], ['АПТЕКА', '#1f9a94', '#ffffff'], ['ПОЧТА', '#a63a22', '#f5e6c8'], ['ЧАЙХАНА', '#e8b9b0', '#5a2a20']];
+    for (let i = 0; i < signs.length; i++) {
+      const [txt, bg, fg] = signs[i];
+      const [x, z, ry] = [[-6, -10.5, 0], [6, -10.5, 0], [-13, -13.4, 0], [21, -13.4, 0], [9, 3, -0.6]][i];
+      const y = steppeHeightAt(x, z);
+      const tex = w.trackTex(signTexture(txt, bg, fg));
+      const sm = w.trackMat(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }));
+      applyWear(sm, { grime: 0, chips: 1, chipColor: 0x9a8a74 });
+      const g = w.group(x, y, z, ry);
+      w.box(g, 0.08, 2.6, 0.08, mats.rust, -0.9, 1.3, 0);
+      w.box(g, 0.08, 2.6, 0.08, mats.rust, 0.9, 1.3, 0);
+      const board = w.box(g, 2.1, 0.7, 0.05, sm, 0, 2.3, 0.05);
+      board.rotation.z = (i % 2 ? 1 : -1) * 0.03;
+    }
+    // Antenas parabólicas en fachadas y tejados
+    const dishMat = w.mat('sv-dish', { color: 0xe8e4da, roughness: 0.5, metalness: 0.3, side: THREE.DoubleSide });
+    const dishGeo = w.geo('sv-dish', () => new THREE.SphereGeometry(0.45, 14, 6, 0, Math.PI * 2, 0, 0.55));
+    for (const [x, y, z, ry] of [[-18 + 3.2, 4.6, -18 + 3.6, 0.4], [16 - 3, 4.4, -18 + 3.6, -0.3], [34 + 3, 4.4, 12 + 3.3, 0.8], [-16 + 4, 7.5, -38 + 3.4, 0.2], [28 - 4, 10.5, -38 + 3.4, -0.5], [14 - 3, 4.3, 26 + 3.3, 0.6]]) {
+      const by = steppeHeightAt(x, z);
+      const dish = new THREE.Mesh(dishGeo, dishMat);
+      dish.position.set(x, by + y, z);
+      dish.rotation.set(-1.1, ry, 0);
+      w.root.add(dish);
+      w.cyl(w.root, 0.03, 0.6, 5, mats.metalDoor, x, by + y - 0.25, z - 0.1);
+    }
   },
 
   _buildInstancedVegetationAndProps(w, mats) {
     const cfg = CONFIG.story.steppe;
     const q = w._lastPreset;
-    const grassCount = q === CONFIG.render.presets.low ? cfg.grassLow
+    const grassCount = Math.round((q === CONFIG.render.presets.low ? cfg.grassLow
       : (q === CONFIG.render.presets.high || q === CONFIG.render.presets.ultra) ? cfg.grassHigh
-        : cfg.grassMedium;
+        : cfg.grassMedium) * (CONFIG.story.look?.vegetation ?? 1));
 
     // 1. Hierba animada por viento (shader)
     const bladeGeo = w.trackGeo(new THREE.PlaneGeometry(0.28, 0.55, 1, 2));
     bladeGeo.translate(0, 0.275, 0);
     const grassMat = w.trackMat(new THREE.MeshStandardMaterial({
-      color: 0x8e7c4c, roughness: 0.95, side: THREE.DoubleSide,
+      color: 0xffffff, roughness: 0.95, side: THREE.DoubleSide,
     }));
+    const grassCols = [0x948a54, 0x7f8a4e, 0x6f7a46, 0xa49058, 0x88905e, 0x9c8a4c].map((c) => new THREE.Color(c));
     const timeUniform = { value: 0 };
     w._grassUniforms.push(timeUniform);
     grassMat.onBeforeCompile = (shader) => {
@@ -788,6 +944,7 @@ export default {
       const s = 0.7 + Math.random() * 0.75;
       dummy.scale.set(s, s, s);
       dummy.updateMatrix();
+      instGrass.setColorAt(placed, grassCols[Math.floor(Math.random() * grassCols.length)]);
       instGrass.setMatrixAt(placed++, dummy.matrix);
     }
     instGrass.count = placed;
@@ -797,7 +954,7 @@ export default {
     // 2. Arbustos secos instanciados
     const bushN = Math.round((cfg.bushCount ?? 150) * (cfg.propDensity ?? 1));
     const bushGeo = w.trackGeo(new THREE.DodecahedronGeometry(0.55, 0));
-    const bushMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x6b603c, roughness: 0.95 }));
+    const bushMat = w.trackMat(new THREE.MeshStandardMaterial({ color: 0x7d7a48, roughness: 0.95 }));
     const instBush = w.trackInst(new THREE.InstancedMesh(bushGeo, bushMat, bushN));
     let bIdx = 0;
     for (let i = 0; i < bushN * 2 && bIdx < bushN; i++) {
