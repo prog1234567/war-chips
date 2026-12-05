@@ -2884,6 +2884,7 @@ function frame() {
   if (CONFIG.debug.enabled && input.consumePress(CONFIG.debug.collisionKey ?? 'F4')) {
     const on = !world._debugColliders;
     world.setDebugColliders(on);
+    player.setDebugCapsule(on, scene); // cápsula del jugador con el color de su postura
     aiDebug.enabled = on;
     aiDebug.root.visible = on;
     if (bullets._debugLines) bullets._debugLines.visible = on;

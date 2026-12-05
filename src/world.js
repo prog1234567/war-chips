@@ -1483,6 +1483,32 @@ export class World {
     return false;
   }
 
+  /**
+   * Si el cilindro (pos, radius, [feetY+stepMargin, feetY+height]) está dentro de un
+   * obstáculo, mueve `pos` al punto libre más cercano (anillos de 0.25 m hasta
+   * `maxDist`). El margen inferior ignora sacos y escalones que se pueden pisar.
+   * Devuelve true si tuvo que reubicar. No crea objetos.
+   */
+  ensureFree(pos, radius, feetY, height, maxDist = 4, stepMargin = 0.4) {
+    const minY = feetY + stepMargin;
+    const maxY = feetY + height;
+    const r = radius * 0.85; // tolera roces mínimos contra la pared
+    if (!this.isSpaceBlocked(pos, r, minY, maxY)) return false;
+    const ox = pos.x, oz = pos.z;
+    const lim = this.half - radius;
+    for (let d = 0.25; d <= maxDist; d += 0.25) {
+      const n = Math.max(8, Math.round(d * 12));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        pos.x = Math.max(-lim, Math.min(lim, ox + Math.cos(a) * d));
+        pos.z = Math.max(-lim, Math.min(lim, oz + Math.sin(a) * d));
+        if (!this.isSpaceBlocked(pos, radius, minY, maxY)) return true;
+      }
+    }
+    pos.x = ox; pos.z = oz; // sin hueco cercano: no lo movemos
+    return false;
+  }
+
   /** Altura del suelo bajo un círculo (permite subirse a sacos, cajas, dunas y terreno). */
   groundHeightAt(pos, radius, feetY) {
     let ground = this.currentMap?.heightAt ? this.currentMap.heightAt(pos.x, pos.z) : 0;

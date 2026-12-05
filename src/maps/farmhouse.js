@@ -13,7 +13,7 @@ function addWallSeg(w, mat, x, y, z, width, height, depth, surface = 'wood') {
   const mesh = w.box(w.root, width, height, depth, mat, x, y, z);
   mesh.userData.surface = surface;
   w.solidMeshes.push(mesh);
-  w.addCollider(x, y, z, width, height, depth, 0, surface);
+  w.addCollider(x, y - height / 2, z, width, height, depth, 0, surface); // y = centro visual → base
   return mesh;
 }
 

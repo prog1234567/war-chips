@@ -98,6 +98,8 @@ export class PlayerVehicle {
     const sideZ = -Math.sin(this.yaw) * 2.4;
     const exitPos = { x: this.pos.x + sideX, y: this.pos.y, z: this.pos.z + sideZ, yaw: this.yaw };
     this.ctx.world.resolveCircle(exitPos, CONFIG.player.radius, this.pos.y, CONFIG.player.bodyHeight);
+    // Si el lateral del coche da a un muro o a otro vehículo, al hueco libre más cercano
+    this.ctx.world.ensureFree(exitPos, CONFIG.player.radius, this.pos.y, CONFIG.player.bodyHeight);
     this.ctx.player.placeAt(exitPos);
     const cam = this.ctx.player.camera;
     cam.fov = this.ctx.player.baseFov;

@@ -112,7 +112,10 @@ function addWall(w, mat, x, y, z, width, height, depth, surface = 'concrete', ta
   const mesh = w.box(targetGroup ?? w.root, width, height, depth, mat, x, y, z);
   mesh.userData.surface = surface;
   w.solidMeshes.push(mesh);
-  const col = w.addCollider(x, y, z, width, height, depth, 0, surface);
+  // `y` es el CENTRO de la caja visual; addCollider espera la BASE.
+  // (Antes se pasaba el centro y el colisionador quedaba subido media altura:
+  //  agachado, el cuerpo pasaba por debajo de los muros.)
+  const col = w.addCollider(x, y - height / 2, z, width, height, depth, 0, surface);
   return { mesh, col };
 }
 
@@ -682,7 +685,7 @@ export default {
       w.box(ruinedGroup, 5.0, 0.75, 0.35, mats.rubble, dx, dy + 0.38, dz - 1.9);
       w.box(ruinedGroup, 0.35, 1.1, 3.8, mats.rubble, dx - 2.3, dy + 0.55, dz);
       w.box(ruinedGroup, 2.2, 0.4, 2.0, mats.rubble, dx + 0.8, dy + 0.2, dz + 0.5);
-      const col = w.addCollider(dx, dy + 1.3, dz, 5.2, 2.6, 4.2, 0, 'concrete');
+      const col = w.addCollider(dx, dy, dz, 5.2, 2.6, 4.2, 0, 'concrete'); // base en el suelo (dy)
 
       w.destructibleZones.push({
         id, name, x: dx, z: dz, intactGroup, ruinedGroup, col, damaged: false,

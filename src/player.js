@@ -8,6 +8,13 @@ import { CONFIG } from './config.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
+// Reutilizados cada frame (sin crear objetos en el bucle)
+const _camA = new THREE.Vector3();
+const _camB = new THREE.Vector3();
+const _camHit = new THREE.Vector3();
+const CAM_MARGIN = 0.12;          // distancia mínima de la cámara a techos y vigas
+const CAPSULE_COLORS = { stand: 0x7dff6a, crouch: 0xffd23a, slide: 0xff9a2a, dash: 0x4df3ff, air: 0xc46bff };
+
 export class Player {
   constructor(camera, input) {
     this.camera = camera;
@@ -95,6 +102,8 @@ export class Player {
     this.onGround = true;
     this.dashT = 0;
     this.sliding = false;
+    // Si el punto cae dentro de un muro (salida del coche, checkpoint), al hueco libre más cercano
+    this._world?.ensureFree(this.position, this.radius, this.position.y, this.bodyHeight);
     this.updateCamera();
   }
 
@@ -155,6 +164,7 @@ export class Player {
     const input = this.input;
     const on = this.inputEnabled;
     this.time += dt;
+    this._world = world;
 
     this.invulnerable = Math.max(0, this.invulnerable - dt);
     this.slideCooldown = Math.max(0, this.slideCooldown - dt);
@@ -289,16 +299,20 @@ export class Player {
     }
     if (this.dashT <= 0) this.velocity.y -= cfg.gravity * dt;
 
-    // --- Integración con subpasos (el dash no atraviesa paredes) ---
-    const stepLen = Math.hypot(this.velocity.x, this.velocity.z) * dt;
-    const steps = Math.max(1, Math.ceil(stepLen / (cfg.radius * 0.5)));
+    // --- Integración horizontal ---
+    // Andar, agacharse, slide y dash usan el MISMO moveCircle: subpasos cortos y
+    // deslizamiento por ejes, con la altura de colisión de la postura actual.
     const body = this.bodyHeight;
-    for (let s = 0; s < steps; s++) {
-      this.position.x += (this.velocity.x * dt) / steps;
-      this.position.z += (this.velocity.z * dt) / steps;
-      world.resolveCircle(this.position, cfg.radius, this.position.y, body);
+    world.moveCircle(this.position, this.velocity.x * dt, this.velocity.z * dt, cfg.radius, this.position.y, body);
+
+    // --- Vertical: el salto no atraviesa techos ni vigas ---
+    const dy = this.velocity.y * dt;
+    if (dy > 0 && world.isSpaceBlocked(this.position, cfg.radius * 0.9,
+      this.position.y + body, this.position.y + body + dy)) {
+      this.velocity.y = 0;
+    } else {
+      this.position.y += dy;
     }
-    this.position.y += this.velocity.y * dt;
 
     // El suelo puede ser el asfalto o lo alto de sacos/cajas bajas
     const ground = world.groundHeightAt(this.position, cfg.radius * 0.7, this.position.y);
@@ -311,6 +325,9 @@ export class Player {
       this.onGround = false;
     }
     world.resolveCircle(this.position, cfg.radius, this.position.y, body);
+    // Red de seguridad: si aun así quedamos dentro de algo (impulso, relieve, puerta que
+    // se cierra encima), al punto libre más cercano.
+    world.ensureFree(this.position, cfg.radius, this.position.y, body);
 
     // --- FOV dinámico ---
     horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -351,6 +368,50 @@ export class Player {
     }
 
     this.updateCamera();
+    if (this._capsule) this._updateDebugCapsule();
+  }
+
+  /** Postura actual (para la cápsula de depuración). */
+  get posture() {
+    if (this.dashT > 0) return 'dash';
+    if (this.sliding) return 'slide';
+    if (!this.onGround) return 'air';
+    return this.crouchT > 0.5 ? 'crouch' : 'stand';
+  }
+
+  /**
+   * F4: dibuja la cápsula de colisión (color según postura) y, agachado, la de pie
+   * en gris para ver si cabe al levantarse.
+   */
+  setDebugCapsule(on, scene) {
+    if (on && !this._capsule && scene) {
+      const geo = new THREE.EdgesGeometry(new THREE.CylinderGeometry(1, 1, 1, 16, 1, true));
+      const make = (color) => {
+        const m = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.85 }));
+        m.renderOrder = 999;
+        m.frustumCulled = false;
+        scene.add(m);
+        return m;
+      };
+      this._capsule = { body: make(CAPSULE_COLORS.stand), ghost: make(0x888888) };
+    }
+    if (this._capsule) {
+      this._capsule.body.visible = on;
+      this._capsule.ghost.visible = on;
+      if (!on) { this._capsule.body.parent?.remove(this._capsule.body); this._capsule.ghost.parent?.remove(this._capsule.ghost); this._capsule = null; }
+    }
+  }
+
+  _updateDebugCapsule() {
+    const { body, ghost } = this._capsule;
+    const r = this.radius, h = this.bodyHeight;
+    body.material.color.setHex(CAPSULE_COLORS[this.posture]);
+    body.scale.set(r, h, r);
+    body.position.set(this.position.x, this.position.y + h / 2, this.position.z);
+    const standH = CONFIG.player.bodyHeight;
+    ghost.visible = this.crouchT > 0.05;
+    ghost.scale.set(r * 0.9, standH, r * 0.9);
+    ghost.position.set(this.position.x, this.position.y + standH / 2, this.position.z);
   }
 
   startSlide(speed) {
@@ -390,11 +451,16 @@ export class Player {
 
   /** Coloca la cámara en los ojos del jugador con la rotación actual. */
   updateCamera() {
-    this.camera.position.set(
-      this.position.x,
-      this.position.y + this.eyeHeight + (this.bob?.y ?? 0),
-      this.position.z
-    );
+    let eyeY = this.position.y + this.eyeHeight + (this.bob?.y ?? 0);
+    // La cámara nunca entra en techos, vigas ni muros: recorta contra el mundo
+    // desde la cintura hasta los ojos (+ margen).
+    const w = this._world;
+    if (w?.segmentHit) {
+      _camA.set(this.position.x, this.position.y + 0.3, this.position.z);
+      _camB.set(this.position.x, eyeY + CAM_MARGIN, this.position.z);
+      if (w.segmentHit(_camA, _camB, _camHit)) eyeY = Math.max(_camA.y, _camHit.y - CAM_MARGIN);
+    }
+    this.camera.position.set(this.position.x, eyeY, this.position.z);
     this.camera.rotation.set(this.pitch + this.recoilPitch, this.yaw, this.roll ?? 0);
   }
 }
