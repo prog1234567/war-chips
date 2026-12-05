@@ -2837,6 +2837,54 @@ function updateDynamicResolution(dt) {
 
 let loopFailures = 0;
 
+/**
+ * Guardia maestra del depurador visual.
+ *
+ * Se ejecuta cada frame para garantizar que, cuando CONFIG.debug.enabled está
+ * desactivado, NINGÚN elemento de depuración se renderice: cajas de colisión,
+ * celdas/líneas de la IA enemiga, estelas de balas y la cápsula del jugador.
+ *
+ * Evita el estado residual ("stale"): si esos depuradores se activaron con el
+ * depurador habilitado (F4) y después se deshabilitó, seguían visibles para
+ * siempre porque solo el botón de alternancia estaba protegido, no el render.
+ *
+ * Cuando el depurador está activado se respeta el estado de alternancia del
+ * usuario (no se fuerza nada a encender); solo se asegura la visibilidad.
+ */
+function applyDebugVisibility() {
+  const enabled = Boolean(CONFIG.debug.enabled);
+
+  // --- Cajas de colisión del escenario (F4) ---
+  if (world) {
+    if (!enabled) {
+      world._debugColliders = false;
+      world.colliderGroup.visible = false;
+    } else {
+      world.colliderGroup.visible = world._debugColliders;
+    }
+  }
+
+  // --- Estelas de balas (F4) ---
+  if (bullets && bullets._debugLines) {
+    bullets._debugLines.visible = enabled ? bullets._debugLines.visible : false;
+  }
+
+  // --- Celdas y líneas de depuración de la IA enemiga (F4) ---
+  if (aiDebug) {
+    if (!enabled) {
+      aiDebug.enabled = false;
+      aiDebug.root.visible = false;
+    } else {
+      aiDebug.root.visible = aiDebug.enabled;
+    }
+  }
+
+  // --- Cápsula de depuración del jugador (F4): solo se oculta/elimina al desactivar.
+  if (player && player.setDebugCapsule && !enabled) {
+    player.setDebugCapsule(false, scene);
+  }
+}
+
 function loop() {
   requestAnimationFrame(loop);
   const t0 = performance.now();
@@ -2955,6 +3003,7 @@ function frame() {
     comboFx.uniforms.uGodrays.value = 0;
   }
   updateStoryLookFx();
+  applyDebugVisibility();
   composer.render();
   perf.captureRenderInfo();
 }
