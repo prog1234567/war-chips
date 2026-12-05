@@ -370,6 +370,18 @@ coopSync.onRouletteClose = () => {
   roulette.closeCoop();
   ui.setRouletteMode(false);
   if (coopRoom.isHost) finishIntermission(game.pendingRouletteWave || waves.wave);
+  // Volver a capturar el puntero al salir del casino en cooperativo.
+  // finishIntermission() lo hace solo si somos host y no hay cambio de mapa;
+  // aquí nos aseguramos también para el cliente y para evitar que el cursor
+  // se quede suelto tras cerrar la ruleta.
+  if (
+    fsm.is(STATES.PLAYING) &&
+    !game.transitioning &&
+    !perkPicker.isOpen &&
+    game.pendingPicks.length === 0
+  ) {
+    input.requestLock();
+  }
 };
 coopSync.onPaidChestOpened = ({ chestIdx, claimerId, rarity, rewardType, usesLeft }) => {
   if (claimerId === coopRoom.localId) {
@@ -404,9 +416,12 @@ coopSync.onPerkOffers = (msg) => {
   if (!offers.length) return;
   game.pickReq = { title: msg.title, subtitle: msg.subtitle };
   game.freeRerolls = msg.freeRerolls ?? 0;
-  input.exitLock();
   ui.showPrompt(null);
+  // Abrir el picker PRIMERO para que perkPicker.isOpen esté activo cuando se suelte el
+  // puntero. Si se hace al revés, pointerlockchange dispara autoPause() antes de que
+  // el picker esté abierto y el cursor queda libre sin poder recuperarse.
   perkPicker.open({ title: msg.title, subtitle: msg.subtitle, offers, curse, rerollText: rerollText() });
+  input.exitLock();
 };
 coopSync.onEventStart = (id, data) => director.startRemote(id, data);
 coopSync.onEventEnd = (id) => director.endById(id);
